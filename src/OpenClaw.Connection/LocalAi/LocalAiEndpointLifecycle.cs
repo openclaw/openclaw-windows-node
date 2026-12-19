@@ -131,6 +131,16 @@ public interface ILocalAiEndpointLifecycle
         progress?.Report(LocalAiRuntimeStartStage.PublishingProvider);
         return PublishAsync(install, cancellationToken);
     }
+
+    /// <summary>
+    /// Republishes managed routing in place after a publication was cancelled. Durable owners do not
+    /// wait for a cancelled publication that may still land: this republication either reads the route
+    /// already applied, or keeps the pending receipt until its own write against the revision it read is
+    /// journaled, so only one of the two can apply.
+    /// </summary>
+    Task<LocalAiEndpointLifecycleResult> RepublishAfterCancelledPublicationAsync(LocalAiResolvedInstall install,
+        CancellationToken cancellationToken, IProgress<LocalAiRuntimeStartStage>? progress) =>
+        PublishAsync(install, cancellationToken, progress);
 }
 
 internal sealed class NullLocalAiEndpointLifecycle : ILocalAiEndpointLifecycle

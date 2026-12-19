@@ -100,19 +100,28 @@ the Gateway's hot-reload acknowledgment; withdrawals, teardown and reads keep 15
 seconds. If app exit or cancelling the operation, such as closing setup, cancels
 that wait, a frame still queued behind other sends on the shared Gateway
 connection is withdrawn, so it is never written after its owner returns. A frame
-already written keeps waiting only until 15 seconds after its write, the same
+already written keeps the owner waiting only until 15 seconds after its write, the same
 window a 15-second reply timeout gives; a write in progress is never aborted and
 gets up to 15 seconds to finish first. Without an acknowledgment by then, the
-receipt stays pending. If the operation returns while that write is still in
-progress, or its connection fails before a reply, the frame can still reach the
-Gateway and be applied after a later config read, even one sent on a new
-connection after setup close disposes the first. Until the Gateway replies, or
-the 15-second window after the write ends (measured from the failure when the
+receipt stays pending. The Gateway can still apply that frame after a later
+config read: one written without a reply yet, one whose write was still in
+progress when the operation returned, or one whose connection failed before a
+reply, even when the read is sent on a new connection after setup close disposes
+the first. Until the Gateway replies, or the 60-second publication
+acknowledgment window after the write ends (measured from the failure when the
 write was never confirmed), withdrawal (including Stop, setup close and app
 exit), receipt release and model rebind refuse without reading, so the receipt
 stays pending and a listener Companion still trusts keeps running outside app
-exit. Start, Use and Refresh wait for it before reading, as they waited behind
-the publication itself before. Explicit Start or Use afterwards adopts an
+exit. Start, Use and Refresh wait for it before taking the receipt lease and
+reading, as they waited behind the publication itself before, and a Stop sent
+through the runtime still queues behind such a Start or Refresh. The in-place
+republication that restores the endpoint after a cancelled runtime Refresh does
+not wait for any open window. It either finds the route already applied, or
+keeps the pending receipt until its own write, based on the revision it read, is
+journaled, so the late frame and the republication cannot both apply. If the
+late frame lands between that readback and the write, the republication fails
+and the receipt stays pending.
+Explicit Start or Use afterwards adopts an
 applied route through the readback and inference checks below, then Stop
 withdraws it. Before dispatch the pending
 receipt records which provider shape the write sent. A later publish re-entry,

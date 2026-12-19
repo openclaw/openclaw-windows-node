@@ -882,6 +882,53 @@ public sealed partial class LocalAiPortLifecycleTests
     }
 
     [Fact]
+    public async Task Refresh_CanceledPublishRepublishesWithoutWaitingForTheCancelledPublication()
+    {
+        // A cancelled publication can still land for longer than the recovery budget. The in-place
+        // republication must not wait for it, or the endpoint cycle leaves the route withdrawn.
+        using var temp = new TempDirectory("local-ai-port-");
+        LocalAiPaths paths = await PrepareInstallAsync(temp);
+        using var cancellation = new CancellationTokenSource();
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        var lifecycle = new FakeLifecycle(events);
+        var host = new FakeProcessHost(platform, events, selectedPort: 28_789);
+        await using var runtime = CreateRuntime(
+            paths,
+            host,
+            platform,
+            new FakeClient(events),
+            lifecycle,
+            shutdownTimeout: TimeSpan.FromMilliseconds(200));
+        Assert.Equal(LocalAiRuntimeState.Healthy, (await runtime.EnsureStartedAsync()).State);
+        events.Clear();
+        platform.Listeners[0] = platform.Listeners[0] with { Port = 28_790 };
+        bool canceled = false;
+        lifecycle.PublishHandler = async (_, token) =>
+        {
+            if (!canceled)
+            {
+                canceled = true;
+                cancellation.Cancel();
+                cancellation.Token.ThrowIfCancellationRequested();
+            }
+            // An ordinary publish waits for the unresolved publication, beyond the recovery budget.
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return LocalAiEndpointLifecycleResult.Ok();
+        };
+        lifecycle.RepublishHandler = (_, _) => Task.FromResult(LocalAiEndpointLifecycleResult.Ok());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => runtime.RefreshAsync(cancellation.Token).WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.False(host.Process!.HasExited);
+        Assert.Equal(LocalAiRuntimeState.Healthy, runtime.Snapshot.State);
+        Assert.Equal(
+            ["probe:28790", "quiesce:EndpointCycle", "publish:28790", "republish:28790"],
+            events);
+    }
+
+    [Fact]
     public async Task Refresh_CanceledManifestRebindTimesOutAndCompletesTeardown()
     {
         using var temp = new TempDirectory("local-ai-port-");
@@ -4307,6 +4354,17 @@ public sealed partial class LocalAiPortLifecycleTests
             return Task.FromResult(FailPublish
                 ? LocalAiEndpointLifecycleResult.Failed("publish failed")
                 : LocalAiEndpointLifecycleResult.Ok());
+        }
+
+        public Func<LocalAiResolvedInstall, CancellationToken, Task<LocalAiEndpointLifecycleResult>>?
+            RepublishHandler { get; set; }
+        public Task<LocalAiEndpointLifecycleResult> RepublishAfterCancelledPublicationAsync(LocalAiResolvedInstall install,
+            CancellationToken cancellationToken, IProgress<LocalAiRuntimeStartStage>? progress)
+        {
+            if (RepublishHandler is null)
+                return PublishAsync(install, cancellationToken, progress);
+            events.Add($"republish:{install.Endpoint!.Port}");
+            return RepublishHandler(install, cancellationToken);
         }
 
         public Action? OnRebind { get; set; }

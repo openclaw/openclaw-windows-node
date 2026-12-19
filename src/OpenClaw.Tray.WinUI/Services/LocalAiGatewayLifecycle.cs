@@ -52,7 +52,9 @@
 //     without a recorded shape.
 //   - A cancelled publication that can still be applied blocks withdrawal, receipt release and
 //     model rebind until it settles, and Start, Use and Refresh wait for it: a read taken
-//     meanwhile cannot show the write did not land.
+//     meanwhile cannot show the write did not land. Only the in-place republication after a
+//     cancelled runtime refresh skips that wait: it either finds the route applied or keeps the
+//     receipt pending until its own write against the revision it reads is journaled.
 //   - User-edited allowlist entries and provider keys are preserved, never overwritten;
 //     edited routes require live inference verification before withdrawal.
 using System.Text.Json;
@@ -715,9 +717,20 @@ internal sealed class LocalAiGatewayLifecycle(
         _store.Exists ? RunNativeAsync(install, null, cancellationToken, progress) :
             ((ILocalAiEndpointLifecycle)wsl).PublishAsync(install, cancellationToken, progress);
 
+    /// <summary>
+    /// Restores the route in place after a cancelled runtime refresh without waiting for any unresolved
+    /// publication: its readback either finds the route applied, or the pending receipt is kept until a
+    /// write based on that revision is journaled, so the late frame and this write cannot both apply.
+    /// Withdrawal, release and rebind still refuse.
+    /// </summary>
+    public Task<LocalAiEndpointLifecycleResult> RepublishAfterCancelledPublicationAsync(LocalAiResolvedInstall install,
+        CancellationToken cancellationToken, IProgress<LocalAiRuntimeStartStage>? progress) =>
+        _store.Exists ? RunNativeAsync(install, null, cancellationToken, progress, awaitUnresolvedPublication: false) :
+            ((ILocalAiEndpointLifecycle)wsl).RepublishAfterCancelledPublicationAsync(install, cancellationToken, progress);
+
     private async Task<LocalAiEndpointLifecycleResult> RunNativeAsync(
         LocalAiResolvedInstall install, LocalAiQuiesceReason? reason, CancellationToken ct,
-        IProgress<LocalAiRuntimeStartStage>? progress = null)
+        IProgress<LocalAiRuntimeStartStage>? progress = null, bool awaitUnresolvedPublication = true)
     {
         try
         {
@@ -727,9 +740,12 @@ internal sealed class LocalAiGatewayLifecycle(
             ct = publicationWait?.Token ?? ct;
             ct.ThrowIfCancellationRequested();
             progress?.Report(LocalAiRuntimeStartStage.CheckingConfiguration);
-            await using var lease = reason is null
+            await using var lease = reason is null && awaitUnresolvedPublication
                 ? await AcquireAfterUnresolvedPublicationAsync(ct).ConfigureAwait(false)
                 : await _store.AcquireAsync(ct).ConfigureAwait(false);
+            // Without the wait, a cancelled frame may land after this readback. Its settlement then stays
+            // in memory, and only this republication's own journaled write replaces the pending receipt.
+            bool saveSettlement = awaitUnresolvedPublication || !PublicationMayStillLand;
             var binding = _store.Load();
             if (binding is null)
                 return reason is not null ? LocalAiEndpointLifecycleResult.Ok() :
@@ -766,7 +782,7 @@ internal sealed class LocalAiGatewayLifecycle(
                     provider is null && (primary == binding.PreviousPrimary || primary == binding.ModelRef))
                 {
                     binding = binding with { Pending = false, ConfigHash = current.Hash };
-                    _store.Save(binding);
+                    if (saveSettlement) _store.Save(binding);
                 }
                 else if (reason == LocalAiQuiesceReason.Teardown && !binding.Pending &&
                     provider is not null && primary == binding.ModelRef &&
@@ -825,7 +841,7 @@ internal sealed class LocalAiGatewayLifecycle(
                     return LocalAiEndpointLifecycleResult.Failed(PendingRecoveryDetail(binding, install));
                 }
             }
-            _store.Save(binding);
+            if (saveSettlement) _store.Save(binding);
             var routeWrites = new LocalAiGatewayRpcConfigurationTransport(target, transport)
             {
                 CancelledPublicationDrain = CancelledPublicationDrain,

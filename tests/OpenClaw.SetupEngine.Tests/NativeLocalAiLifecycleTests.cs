@@ -1736,6 +1736,158 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
         Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
     }
+
+    [Fact]
+    public async Task InPlaceRepublishAfterACancelledPublicationDoesNotWaitAndKeepsTheBarrier()
+    {
+        // The runtime restores a cancelled refresh in place within a budget shorter than the publication
+        // acknowledgement window. That republication does not wait: it writes against the revision it
+        // reads, so the late frame then loses its base. Every other path still waits or refuses until the
+        // window ends, 60 s after the write.
+        using var fixture = new Fixture();
+        var clock = new ManualClock();
+        fixture.Lifecycle.PublicationTime = clock;
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Rpc.WritePause = () =>
+        {
+            writing.SetResult();
+            return write.Task;
+        };
+        var disconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Rpc.DisconnectAfterWrite = (disconnect.Task, commit.Task);
+        using var owner = new CancellationTokenSource();
+        var publishing = fixture.Lifecycle.PublishAsync(fixture.Install, owner.Token);
+        await writing.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var drainArmed = clock.NextTimer;
+        owner.Cancel();
+        await drainArmed.WaitAsync(TimeSpan.FromSeconds(20));
+        var replyArmed = clock.NextTimer;
+        write.SetResult();
+        await replyArmed.WaitAsync(TimeSpan.FromSeconds(20));
+        clock.Advance(LocalAiGatewayRpcConfigurationTransport.DefaultCancelledPublicationDrain);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publishing.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.False(fixture.Lifecycle.UnresolvedPublication.IsCompleted);
+        Assert.True(fixture.Store.Load()!.Pending);
+
+        var waiting = fixture.Lifecycle.PublishAsync(fixture.Install);
+        Assert.False(waiting.IsCompleted);
+        var republished = await fixture.Lifecycle
+            .RepublishAfterCancelledPublicationAsync(fixture.Install, default, null)
+            .WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.True(republished.Success, republished.Detail);
+        Assert.NotNull(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        Assert.Equal(fixture.Model, fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+        Assert.False(fixture.Store.Load()!.Pending);
+        int reads = fixture.Rpc.Reads;
+        Assert.False((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        Assert.Equal(reads, fixture.Rpc.Reads);
+
+        int writes = fixture.Rpc.Writes;
+        commit.SetResult();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Rpc.LateCommit!.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.Equal(writes, fixture.Rpc.Writes);
+        var settleArmed = clock.NextTimer;
+        disconnect.SetResult();
+        await settleArmed.WaitAsync(TimeSpan.FromSeconds(20));
+
+        clock.Advance(LocalAiGatewayRpcConfigurationTransport.DefaultAbandonedPublicationWindow -
+            LocalAiGatewayRpcConfigurationTransport.DefaultCancelledPublicationDrain - TimeSpan.FromMilliseconds(1));
+        Assert.False(fixture.Lifecycle.UnresolvedPublication.IsCompleted);
+        Assert.False(waiting.IsCompleted);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await fixture.Lifecycle.UnresolvedPublication.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.True((await waiting.WaitAsync(TimeSpan.FromSeconds(20))).Success);
+        Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+    }
+
+    [Theory]
+    [InlineData("before-replacement-read")]
+    [InlineData("at-replacement-dispatch")]
+    public async Task InPlaceRepublishKeepsThePendingReceiptUntilItsOwnWriteIsJournaled(string lands)
+    {
+        // The in-place republication reads while the cancelled frame may still land. If that frame lands
+        // before the republication journals its own write, the republication fails, and the receipt must
+        // stay pending so a later publish adopts the landed route from readback and Stop withdraws it.
+        using var fixture = new Fixture();
+        var clock = new ManualClock();
+        fixture.Lifecycle.PublicationTime = clock;
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Rpc.WritePause = () =>
+        {
+            writing.SetResult();
+            return write.Task;
+        };
+        var disconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Rpc.DisconnectAfterWrite = (disconnect.Task, commit.Task);
+        using var owner = new CancellationTokenSource();
+        var publishing = fixture.Lifecycle.PublishAsync(fixture.Install, owner.Token);
+        await writing.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var drainArmed = clock.NextTimer;
+        owner.Cancel();
+        await drainArmed.WaitAsync(TimeSpan.FromSeconds(20));
+        var replyArmed = clock.NextTimer;
+        write.SetResult();
+        await replyArmed.WaitAsync(TimeSpan.FromSeconds(20));
+        clock.Advance(LocalAiGatewayRpcConfigurationTransport.DefaultCancelledPublicationDrain);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publishing.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.False(fixture.Lifecycle.UnresolvedPublication.IsCompleted);
+
+        async Task LandLateFrame()
+        {
+            commit.SetResult();
+            await fixture.Rpc.LateCommit!.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        if (lands == "before-replacement-read")
+        {
+            int read = 0;
+            fixture.Rpc.ReadConfig = async _ =>
+            {
+                if (++read == 2)
+                {
+                    fixture.Rpc.ReadConfig = null;
+                    await LandLateFrame();
+                }
+                return JsonSerializer.SerializeToElement(new
+                {
+                    hash = fixture.Rpc.Revision.ToString(), config = fixture.Rpc.Config, valid = true,
+                });
+            };
+        }
+        else
+        {
+            fixture.Rpc.MutationPause = async () =>
+            {
+                fixture.Rpc.MutationPause = null;
+                await LandLateFrame();
+            };
+        }
+        var republished = await fixture.Lifecycle
+            .RepublishAfterCancelledPublicationAsync(fixture.Install, default, null)
+            .WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.False(republished.Success);
+        Assert.Equal(1, fixture.Rpc.Writes);
+        Assert.Equal(fixture.Model, fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+        Assert.True(fixture.Store.Load()!.Pending);
+
+        var settleArmed = clock.NextTimer;
+        disconnect.SetResult();
+        await settleArmed.WaitAsync(TimeSpan.FromSeconds(20));
+        clock.Advance(LocalAiGatewayRpcConfigurationTransport.DefaultAbandonedPublicationWindow);
+        await fixture.Lifecycle.UnresolvedPublication.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        Assert.False(fixture.Store.Load()!.Pending);
+        Assert.Equal(1, fixture.Rpc.Writes);
+        Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+        Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+    }
+
     [Fact]
     public async Task LandedWithdrawalWithLostReplyCanBeConfirmedAndReleased()
     {

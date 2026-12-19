@@ -1074,9 +1074,12 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                                 ownership.Endpoint,
                                 recoveryTimeout.Token)
                             .ConfigureAwait(false);
+                        // The recovery budget cannot cover a cancelled publication that may still land
+                        // for the whole acknowledgement window, so the in-place republication does not wait for it.
                         LocalAiEndpointLifecycleResult recovered = await PublishRouteAsync(
                                 install,
-                                recoveryTimeout.Token)
+                                recoveryTimeout.Token,
+                                afterCancelledPublication: true)
                             .ConfigureAwait(false);
                         if (recovered.Success)
                         {
@@ -1637,11 +1640,14 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
 
     private async Task<LocalAiEndpointLifecycleResult> PublishRouteAsync(
         LocalAiResolvedInstall install,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool afterCancelledPublication = false)
     {
         _preserveEndpointOnPublicationFailure = false;
-        LocalAiEndpointLifecycleResult result = await _options.EndpointLifecycle
-            .PublishAsync(install, cancellationToken, _explicitStartProgress)
+        LocalAiEndpointLifecycleResult result = await (afterCancelledPublication
+                ? _options.EndpointLifecycle.RepublishAfterCancelledPublicationAsync(
+                    install, cancellationToken, _explicitStartProgress)
+                : _options.EndpointLifecycle.PublishAsync(install, cancellationToken, _explicitStartProgress))
             .ConfigureAwait(false);
         if (result.Success)
             _gatewayRouteRequiresResolution = false;
