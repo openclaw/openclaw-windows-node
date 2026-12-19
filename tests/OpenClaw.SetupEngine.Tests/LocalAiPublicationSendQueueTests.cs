@@ -38,7 +38,7 @@ public sealed class LocalAiPublicationSendQueueTests
     [InlineData(true)]
     public async Task CancelledPublicationIsWithdrawnWhileQueuedButDrainsOnceWritten(bool written)
     {
-        await using var gateway = await LoopbackGateway.StartAsync(TimeSpan.FromMilliseconds(written ? 300 : 0));
+        await using var gateway = await LoopbackGateway.StartAsync();
         var transport = new GatewayAiSetupTransport(gateway.Client, () => Route);
         var configuration = new LocalAiGatewayRpcConfigurationTransport(
             NativeLocalAiGatewayTarget.Capture(Record, Route), transport)
@@ -61,6 +61,9 @@ public sealed class LocalAiPublicationSendQueueTests
 
         if (written)
         {
+            // The frame is on the wire, so the owner drains its acknowledgement after cancelling.
+            Assert.False(apply.IsCompleted);
+            gateway.ReleasePatchReply();
             await apply.WaitAsync(Deadline);
             Assert.Equal("after-hash", configuration.LastConfirmedHash);
         }
@@ -80,27 +83,27 @@ public sealed class LocalAiPublicationSendQueueTests
     {
         private readonly HttpListener _listener;
         private readonly string _identity;
-        private readonly TimeSpan _patchReplyDelay;
         private readonly SemaphoreSlim _serverSend = new(1, 1);
         private readonly List<string> _methods = [];
         private readonly TaskCompletionSource _patchReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _patchReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private WebSocket? _server;
 
-        private LoopbackGateway(HttpListener listener, string identity, TimeSpan patchReplyDelay)
+        private LoopbackGateway(HttpListener listener, string identity)
         {
             _listener = listener;
             _identity = identity;
-            _patchReplyDelay = patchReplyDelay;
             Client = new OpenClawGatewayClient(GetUrl(listener), "test-token", null, identityPath: identity);
         }
 
         public OpenClawGatewayClient Client { get; }
         public Task PatchReceived => _patchReceived.Task;
+        public void ReleasePatchReply() => _patchReply.TrySetResult();
         public SemaphoreSlim SendLock => (SemaphoreSlim)typeof(WebSocketClientBase)
             .GetField("_sendLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Client)!;
         public string[] Methods { get { lock (_methods) return [.. _methods]; } }
 
-        public static async Task<LoopbackGateway> StartAsync(TimeSpan patchReplyDelay)
+        public static async Task<LoopbackGateway> StartAsync()
         {
             var reserve = new TcpListener(IPAddress.Loopback, 0);
             reserve.Start();
@@ -111,7 +114,7 @@ public sealed class LocalAiPublicationSendQueueTests
             listener.Start();
             var identity = Path.Combine(Path.GetTempPath(), "openclaw-publication-queue-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(identity);
-            var gateway = new LoopbackGateway(listener, identity, patchReplyDelay);
+            var gateway = new LoopbackGateway(listener, identity);
             var accept = AcceptAsync(listener);
             await gateway.Client.ConnectAsync();
             gateway._server = await accept.WaitAsync(Deadline);
@@ -166,7 +169,7 @@ public sealed class LocalAiPublicationSendQueueTests
                     if (method.GetString() == "config.patch")
                     {
                         _patchReceived.TrySetResult();
-                        _ = Task.Delay(_patchReplyDelay).ContinueWith(
+                        _ = _patchReply.Task.ContinueWith(
                             _ => ReplyAsync(id, new { hash = "after-hash" }), TaskScheduler.Default).Unwrap();
                     }
                     else

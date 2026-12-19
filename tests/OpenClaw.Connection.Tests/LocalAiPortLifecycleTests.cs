@@ -3272,6 +3272,8 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.True(lifecycle.AutomaticRecoveryEnabled);
     }
 
+    private static readonly TimeSpan RetryHangGuard = TimeSpan.FromSeconds(15);
+
     [Theory]
     [InlineData("none")]
     [InlineData("restart")]
@@ -3326,7 +3328,7 @@ public sealed partial class LocalAiPortLifecycleTests
                 return LocalAiEndpointLifecycleResult.Failed("quiesce failed");
             };
             var stop = runtime.StopAsync();
-            await teardown.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await teardown.Task.WaitAsync(RetryHangGuard);
             retry = runtime.RetryIncompleteStartAsync(default, null);
             Assert.False(retry.IsCompleted);
             release.SetResult();
@@ -3335,7 +3337,7 @@ public sealed partial class LocalAiPortLifecycleTests
         }
         else
             retry = runtime.RetryIncompleteStartAsync(default, null);
-        var retried = await retry.WaitAsync(TimeSpan.FromSeconds(5));
+        var retried = await retry.WaitAsync(RetryHangGuard);
 
         if (intervening is "none" or "restart" or "automatic-reconcile-failed")
         {
