@@ -711,6 +711,10 @@ internal sealed class LocalAiGatewayLifecycle(
             var current = await rpc.CaptureAsync(ct).ConfigureAwait(false);
             var config = JsonNode.Parse(current.Config.GetRawText())!;
             routeExisted = config["models"]?["providers"]?["llamacpp"] is not null;
+            // The retry may run only on the exact revision that qualified it. A later change is left
+            // to a fresh operation, so reconciliation cannot widen what the retry was approved for.
+            if (retried && current.Hash != binding.ConfigHash)
+                throw new LocalAiGatewayWriteRejectedException(false);
             binding = SettleUnconfirmedPrimary(binding, config);
             bool verifiedRecoveryPublication = false;
             if (reason == LocalAiQuiesceReason.Teardown && binding.AddedAllowlistEntry &&
@@ -789,7 +793,7 @@ internal sealed class LocalAiGatewayLifecycle(
             }
             _store.Save(binding);
             var guarded = new JournaledTransport(new(target, transport), _store, binding,
-                reason == LocalAiQuiesceReason.Teardown);
+                reason == LocalAiQuiesceReason.Teardown, _credentials.GetOrCreate);
             var coordinator = new LocalAiGatewayProviderCoordinator(guarded, _credentials.GetOrCreate, logger, getString);
             var ownedInstall = install with { Manifest = install.Manifest with { GatewayFallbackModel = binding.PreviousPrimary } };
             ct.ThrowIfCancellationRequested();
@@ -897,9 +901,23 @@ internal sealed class LocalAiGatewayLifecycle(
         _ => false,
     };
 
+    // A withdrawal (teardown or endpoint cycle) that deletes the provider may be retried only when
+    // the base shows this installation's own plain key, so an equal reading proves the provider is
+    // ours and unchanged. Masked, missing or other key forms fail closed.
+    private static bool ProviderRemovalIsAmbiguous(JsonObject outgoing, JsonNode before, string credential)
+    {
+        if (outgoing["models"]?["providers"] is not JsonObject providers || !providers.ContainsKey("llamacpp") ||
+            providers["llamacpp"] is not null)
+            return false;
+        var provider = before["models"]?["providers"]?["llamacpp"];
+        if (provider is null) return false;
+        return ContainsMaskedValue(provider) ||
+            !(provider["apiKey"] is JsonValue key && key.TryGetValue<string>(out var value) && value == credential);
+    }
+
     private sealed class JournaledTransport(
         LocalAiGatewayRpcConfigurationTransport rpc, LocalAiNativeBindingStore store,
-        LocalAiNativeBinding binding, bool teardown) : ILocalAiGatewayAtomicConfigurationTransport
+        LocalAiNativeBinding binding, bool teardown, Func<string> credential) : ILocalAiGatewayAtomicConfigurationTransport
     {
         private LocalAiNativeBinding _binding = binding;
         private bool _applied;
@@ -946,6 +964,9 @@ internal sealed class LocalAiGatewayLifecycle(
                 defaults["models"] = new JsonObject { [_binding.ModelRef] = null };
             }
             ct.ThrowIfCancellationRequested();
+            // The receipt exactly as persisted before this write. It can differ from the in-memory one
+            // when an earlier unconfirmed write is still being settled; a rejection restores it as is.
+            var persisted = store.Load();
             rpc.BeforeMutationDispatch = () => store.Save(_binding with { Pending = true });
             try
             {
@@ -957,13 +978,14 @@ internal sealed class LocalAiGatewayLifecycle(
             {
                 // Nothing was written, so the receipt returns to its state before dispatch. A newer
                 // revision is adopted only when it left this route exactly as the write's base saw it.
-                store.Save(_binding);
+                store.Save(persisted ?? _binding);
                 var fresh = await rpc.CaptureAsync(ct).ConfigureAwait(false);
                 var before = JsonNode.Parse(expected.Config.GetRawText())!;
-                // A teardown retry would remove the provider; refuse it when a masked value hides
-                // whether that provider was edited concurrently.
-                bool unchanged = SameOwnedRoute(_binding, before, JsonNode.Parse(fresh.Config.GetRawText())!) &&
-                    !(teardown && ContainsMaskedValue(before["models"]?["providers"]?["llamacpp"]));
+                // No retry while the persisted receipt still records an earlier unconfirmed write, or
+                // when a provider removal cannot prove the provider was left unchanged.
+                bool unchanged = persisted == _binding &&
+                    SameOwnedRoute(_binding, before, JsonNode.Parse(fresh.Config.GetRawText())!) &&
+                    !ProviderRemovalIsAmbiguous(outgoing, before, credential());
                 if (unchanged)
                 {
                     _binding = _binding with { ConfigHash = fresh.Hash };

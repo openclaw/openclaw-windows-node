@@ -1254,6 +1254,7 @@ public sealed class NativeLocalAiLifecycleTests
     [InlineData("publish-allowlist-edited", false, 1)]
     [InlineData("publish-twice", false, 2)]
     [InlineData("teardown-policy", true, 1)]
+    [InlineData("cycle-policy", true, 1)]
     public async Task StaleRejectionAfterAConcurrentWriteIsRetriedOnceWhenTheRouteIsUntouched(
         string scenario, bool success, int rejections)
     {
@@ -1261,7 +1262,9 @@ public sealed class NativeLocalAiLifecycleTests
         // the first and refuses the second as stale, so nothing of ours was written.
         using var fixture = new Fixture();
         await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
-        if (scenario.StartsWith("teardown", StringComparison.Ordinal))
+        bool withdrawal = scenario.StartsWith("teardown", StringComparison.Ordinal) ||
+            scenario.StartsWith("cycle", StringComparison.Ordinal);
+        if (withdrawal)
             Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
         string before = fixture.Rpc.Revision.ToString();
         fixture.Rpc.ConcurrentWrites = scenario == "publish-twice" ? 2 : 1;
@@ -1276,13 +1279,15 @@ public sealed class NativeLocalAiLifecycleTests
             _ => config => config["gateway"] = new JsonObject { ["nodes"] = new JsonObject { ["fileAccess"] = "policy" } },
         };
 
-        var result = scenario.StartsWith("teardown", StringComparison.Ordinal)
-            ? await fixture.Lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.Teardown)
+        var result = withdrawal
+            ? await fixture.Lifecycle.QuiesceAsync(fixture.Install, scenario.StartsWith("cycle", StringComparison.Ordinal)
+                ? LocalAiQuiesceReason.EndpointCycle : LocalAiQuiesceReason.Teardown)
             : await fixture.Lifecycle.PublishAsync(fixture.Install);
 
         Assert.Equal(success, result.Success);
         Assert.Equal(rejections, fixture.Rpc.Rejections);
-        if (scenario == "teardown-policy")
+        // The installation's own plain key proves the provider unchanged, so its removal is retried.
+        if (scenario is "teardown-policy" or "cycle-policy")
             Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
         var binding = fixture.Store.Load()!;
         // A refused write never leaves the receipt unconfirmed.
@@ -1290,6 +1295,42 @@ public sealed class NativeLocalAiLifecycleTests
         if (success) Assert.Equal(fixture.Rpc.Revision.ToString(), binding.ConfigHash);
         if (scenario.EndsWith("-edited", StringComparison.Ordinal)) Assert.Equal(before, binding.ConfigHash);
         if (success) Assert.Equal("policy", fixture.Rpc.Config["gateway"]!["nodes"]!["fileAccess"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task StaleRetryRunsOnlyOnTheRevisionThatQualifiedIt()
+    {
+        // The retry qualified on the revision after the concurrent write. Another change before the
+        // retry reads must stop it rather than be reconciled under the retry's approval.
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        fixture.Rpc.ConcurrentWrites = 1;
+        fixture.Rpc.ConcurrentWrite = config =>
+            config["gateway"] = new JsonObject { ["nodes"] = new JsonObject { ["fileAccess"] = "policy" } };
+        int readsAfterRejection = 0;
+        string? qualified = null;
+        fixture.Rpc.ReadConfig = _ =>
+        {
+            if (fixture.Rpc.Rejections > 0 && ++readsAfterRejection == 2)
+            {
+                qualified = fixture.Rpc.Revision.ToString();
+                fixture.Rpc.Config["gateway"]!["nodes"]!["fileAccess"] = "later";
+                fixture.Rpc.Revision++;
+            }
+            return Task.FromResult(JsonSerializer.SerializeToElement(new
+            { hash = fixture.Rpc.Revision.ToString(), config = fixture.Rpc.Config, valid = true }));
+        };
+        int writes = fixture.Rpc.Writes;
+
+        var result = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.False(result.Success);
+        Assert.Equal(1, fixture.Rpc.Rejections);
+        Assert.Equal(writes, fixture.Rpc.Writes);
+        Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        var binding = fixture.Store.Load()!;
+        Assert.False(binding.Pending);
+        Assert.Equal(qualified, binding.ConfigHash);
     }
 
     [Fact]
@@ -1317,11 +1358,14 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.False(binding.AddedAllowlistEntry);
         Assert.Equal(before, binding.ConfigHash);
     }
-    [Fact]
-    public async Task StaleTeardownRetryIsRefusedWhenTheProviderReadsAsMasked()
+    [Theory]
+    [InlineData(LocalAiQuiesceReason.Teardown)]
+    [InlineData(LocalAiQuiesceReason.EndpointCycle)]
+    public async Task StaleProviderRemovalRetryIsRefusedWhenTheProviderReadsAsMasked(LocalAiQuiesceReason reason)
     {
         // config.get masks the provider key, so an equal masked reading cannot show that another
-        // writer left it alone. The teardown retry must keep the provider, the receipt and its hash.
+        // writer left it alone. Any retry that would delete the provider must keep the provider, the
+        // receipt and its hash. Placeholder values only.
         using var fixture = new Fixture();
         await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
         Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
@@ -1334,7 +1378,7 @@ public sealed class NativeLocalAiLifecycleTests
         fixture.Rpc.ConcurrentWrite = config =>
             config["gateway"] = new JsonObject { ["placeholder"] = "rotated" };
 
-        var result = await fixture.Lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.Teardown);
+        var result = await fixture.Lifecycle.QuiesceAsync(fixture.Install, reason);
 
         Assert.False(result.Success);
         Assert.Equal(1, fixture.Rpc.Rejections);
