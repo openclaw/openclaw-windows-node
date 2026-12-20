@@ -1663,8 +1663,10 @@ Use the current ID printed by `questions`; IDs are not fixed across runs.
 `forbid-questions` makes later `question.list` reads fail with `FORBIDDEN`,
 the Gateway's reply when session-scoped access needs a verified user profile.
 `allow-questions` restores normal reads. Follow either with `disconnect` so the
-app reads again on reconnect. The run's `gateway-requests.jsonl` lists each
-`question.list` in order with its `error:FORBIDDEN` or `ok` outcome.
+app reads again on reconnect. The console `questions` control still lists
+questions while reads are refused; only app requests are refused. After the
+host stops, the run's `gateway-requests.jsonl` lists each `question.list` in
+order with its `error:FORBIDDEN` or `ok` outcome.
 Console controls require an interactive terminal. Redirected/bounded runs still
 support startup `-Interaction` and automated WebSocket clients.
 
