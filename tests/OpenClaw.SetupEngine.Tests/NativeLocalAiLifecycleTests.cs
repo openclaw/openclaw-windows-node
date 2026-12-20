@@ -1318,6 +1318,32 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.Equal(before, binding.ConfigHash);
     }
     [Fact]
+    public async Task StaleTeardownRetryIsRefusedWhenTheProviderReadsAsMasked()
+    {
+        // config.get masks the provider key, so an equal masked reading cannot show that another
+        // writer left it alone. The teardown retry must keep the provider, the receipt and its hash.
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        var provider = fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!;
+        // The Gateway reads its key back masked; the stored revision is the same.
+        provider["apiKey"] = LocalAiGatewayProviderDefinition.CliRedactedApiKey;
+        string before = fixture.Store.Load()!.ConfigHash;
+        fixture.Rpc.ConcurrentWrites = 1;
+        // Another writer may have rotated the key; config.get would still show the same mask.
+        fixture.Rpc.ConcurrentWrite = config =>
+            config["gateway"] = new JsonObject { ["placeholder"] = "rotated" };
+
+        var result = await fixture.Lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.Teardown);
+
+        Assert.False(result.Success);
+        Assert.Equal(1, fixture.Rpc.Rejections);
+        Assert.NotNull(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        var binding = fixture.Store.Load()!;
+        Assert.False(binding.Pending);
+        Assert.Equal(before, binding.ConfigHash);
+    }
+    [Fact]
     public async Task LandedWithdrawalWithLostReplyCanBeConfirmedAndReleased()
     {
         using var fixture = new Fixture();

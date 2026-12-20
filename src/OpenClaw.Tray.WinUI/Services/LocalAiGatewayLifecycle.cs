@@ -887,6 +887,16 @@ internal sealed class LocalAiGatewayLifecycle(
         JsonNode.DeepEquals(before["agents"]?["defaults"]?["models"]?[binding.ModelRef],
             after["agents"]?["defaults"]?["models"]?[binding.ModelRef]);
 
+    // config.get masks secret values, so two equal masked readings cannot show that another writer
+    // left them unchanged. Removing such a provider on a retry could delete a concurrent edit.
+    private static bool ContainsMaskedValue(JsonNode? node) => node switch
+    {
+        JsonObject o => o.Any(p => ContainsMaskedValue(p.Value)),
+        JsonArray a => a.Any(ContainsMaskedValue),
+        JsonValue v => v.TryGetValue<string>(out var s) && s == LocalAiGatewayProviderDefinition.CliRedactedApiKey,
+        _ => false,
+    };
+
     private sealed class JournaledTransport(
         LocalAiGatewayRpcConfigurationTransport rpc, LocalAiNativeBindingStore store,
         LocalAiNativeBinding binding, bool teardown) : ILocalAiGatewayAtomicConfigurationTransport
@@ -949,8 +959,11 @@ internal sealed class LocalAiGatewayLifecycle(
                 // revision is adopted only when it left this route exactly as the write's base saw it.
                 store.Save(_binding);
                 var fresh = await rpc.CaptureAsync(ct).ConfigureAwait(false);
-                bool unchanged = SameOwnedRoute(_binding,
-                    JsonNode.Parse(expected.Config.GetRawText())!, JsonNode.Parse(fresh.Config.GetRawText())!);
+                var before = JsonNode.Parse(expected.Config.GetRawText())!;
+                // A teardown retry would remove the provider; refuse it when a masked value hides
+                // whether that provider was edited concurrently.
+                bool unchanged = SameOwnedRoute(_binding, before, JsonNode.Parse(fresh.Config.GetRawText())!) &&
+                    !(teardown && ContainsMaskedValue(before["models"]?["providers"]?["llamacpp"]));
                 if (unchanged)
                 {
                     _binding = _binding with { ConfigHash = fresh.Hash };
