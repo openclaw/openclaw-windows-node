@@ -3147,7 +3147,7 @@ public sealed class NativeLocalAiLifecycleTests
                 var payload = JsonSerializer.SerializeToElement(parameters);
                 if (ConflictAtDispatch) Revision++;
                 if (payload.GetProperty("baseHash").GetString() != Revision.ToString())
-                    throw new InvalidOperationException("Configuration hash conflict.");
+                    throw OpenClaw.Shared.GatewayRequestErrors.Create("config changed since last load; re-run config.get and retry", "INVALID_REQUEST", null);
                 Assert.Equal(Revision.ToString(), payload.GetProperty("baseHash").GetString());
                 Merge(Config, JsonNode.Parse(payload.GetProperty("raw").GetString()!)!.AsObject());
                 Revision++;

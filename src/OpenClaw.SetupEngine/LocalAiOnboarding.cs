@@ -247,7 +247,10 @@ public sealed class LocalAiOnboardingUse(ISetupLocalAiHost host)
     {
         if (Expected is null || host is not INativeSetupLocalAiHost native)
             return Task.CompletedTask;
-        return _mutation = native.RetryIncompleteNativeStartAsync(ct, progress);
+        // An earlier retry may still be running; the drain must wait for every one of them.
+        var retry = native.RetryIncompleteNativeStartAsync(ct, progress);
+        _mutation = Task.WhenAll(_mutation, retry);
+        return retry;
     }
 
     public async Task DrainAsync()
