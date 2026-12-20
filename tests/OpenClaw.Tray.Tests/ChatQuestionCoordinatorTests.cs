@@ -97,6 +97,84 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(2, gateway.Lists);
     }
 
+    private const string RaceTimeoutVariable = "OPENCLAW_TRAY_TEST_QUESTION_RACE_TIMEOUT_SECONDS";
+    // A lost wake-up never completes, so a generous bound does not weaken the interleaving;
+    // it only absorbs scheduling latency on loaded runners.
+    private static readonly TimeSpan RaceHangGuard =
+        int.TryParse(Environment.GetEnvironmentVariable(RaceTimeoutVariable), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ForbiddenList_StartRacingConnectedCallbackDoesNotReadDeniedConnectionAgain(bool startReadsLast)
+    {
+        // Start and the Connected callback can both admit an automatic read once the callback has cleared any
+        // earlier denial. Whichever of the two reads second must not read a connection the first found denied.
+        // A Connected event that arrives only after a refusal is a connection change and reads once more.
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        // Only the first read is refused, so another read would fail transiently and resume polling.
+        gateway.List = () => gateway.Lists == 1
+            ? Task.FromException<GatewayQuestionList>(Forbidden())
+            : Task.FromException<GatewayQuestionList>(new TimeoutException());
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        if (startReadsLast)
+        {
+            // Start's connection check outside its lock is held while the callback's read is refused.
+            gateway.ConnectedRead = read =>
+            {
+                if (read == 2)
+                    gateway.Status(true);
+            };
+            owner.Start();
+        }
+        else
+        {
+            // The callback is held between admitting its connection and reading, while Start's read is refused.
+            using var checking = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            using var started = new ManualResetEventSlim();
+            gateway.ConnectedRead = read =>
+            {
+                if (read != 2)
+                    return;
+                checking.Set();
+                Assert.True(resume.Wait(RaceHangGuard));
+            };
+            var starting = Task.Factory.StartNew(() =>
+            {
+                try { owner.Start(); }
+                finally { started.Set(); }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Assert.True(checking.Wait(RaceHangGuard));
+            var held = 0;
+            owner.Changed += (_, _) =>
+            {
+                if (Interlocked.Exchange(ref held, 1) != 0)
+                    return;
+                resume.Set();
+                Assert.True(started.Wait(RaceHangGuard));
+            };
+            gateway.Status(true);
+            await starting.WaitAsync(RaceHangGuard);
+        }
+
+        // Step through the whole transient-failure backoff, then idle a minute.
+        foreach (var seconds in new[] { 1, 2, 4, 4, 4, 60 })
+            clock.Advance(TimeSpan.FromSeconds(seconds));
+        Assert.Equal(1, gateway.Lists);
+
+        // A new connection reads again and keeps the transient-failure backoff.
+        gateway.Status(false);
+        gateway.Status(true);
+        Assert.Equal(2, gateway.Lists);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, gateway.Lists);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(4, gateway.Lists);
+    }
+
     [Fact]
     public void UnavailableProfileList_KeepsTransientBackoff()
     {
@@ -133,25 +211,44 @@ public sealed class ChatQuestionCoordinatorTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ForbiddenList_LaterQuestionActivityDoesNotReadAgainUntilReconnect(bool protocolError)
+    [InlineData("question")]
+    [InlineData("protocol")]
+    [InlineData("resolution")]
+    public void ForbiddenList_LaterQuestionActivityDoesNotReadAgainUntilReconnect(string activity)
     {
         var clock = new ManualTimeProvider();
         var gateway = new Gateway();
         using var owner = new ChatQuestionCoordinator(gateway, clock);
         owner.Start();
         gateway.Request(Request());
+        gateway.Request(Request("request-2"));
         gateway.List = () => Task.FromException<GatewayQuestionList>(Forbidden());
         gateway.Status(false);
         gateway.Status(true);
         var lists = gateway.Lists;
-        Assert.Equal(ChatQuestionCoordinator.ReadError, Assert.Single(owner.Snapshot().Prompts).Error);
+        Assert.All(owner.Snapshot().Prompts, prompt => Assert.Equal(ChatQuestionCoordinator.ReadError, prompt.Error));
 
-        if (protocolError) gateway.ProtocolError();
-        else gateway.Request(Request("request-2"));
+        switch (activity)
+        {
+            case "protocol":
+                gateway.ProtocolError();
+                break;
+            case "question":
+                gateway.Request(Request("request-3"));
+                break;
+            default:
+                // The Gateway settles one prompt while the other is still unread.
+                gateway.ResolveEvent("request-1", "expired");
+                Assert.Equal("expired",
+                    owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == "request-1").Request.Status);
+                break;
+        }
         clock.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal(lists, gateway.Lists);
+        Assert.Equal(0, gateway.Reads);
+        var unread = owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == "request-2");
+        Assert.True(unread.NeedsRefresh);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, unread.Error);
 
         gateway.Status(false);
         gateway.Status(true);
@@ -193,6 +290,9 @@ public sealed class ChatQuestionCoordinatorTests
         owner.Start();
         gateway.Request(Request());
         await owner.SubmitAsync("session-a", "main", "request-1", null);
+        // ALREADY_TERMINAL reads that question directly once; a lost reply relies on question.list, which stays refused.
+        var reads = alreadyTerminal ? 1 : 0;
+        Assert.Equal(reads, gateway.Reads);
 
         // A denied connection cannot check the unconfirmed answer, so it shows the read error at once.
         var prompt = Assert.Single(owner.Snapshot().Prompts);
@@ -202,6 +302,7 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(1, gateway.Resolutions);
         clock.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal(1, gateway.Lists);
+        Assert.Equal(reads, gateway.Reads);
 
         gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request()]));
         gateway.Status(false);
@@ -1556,7 +1657,18 @@ public sealed class ChatQuestionCoordinatorTests
 
     private sealed class Gateway : IChatQuestionGateway
     {
-        public bool IsConnected { get; private set; } = true;
+        private bool _connected = true;
+        private int _connectedReads;
+        // Runs at a numbered connection check, where a Gateway callback thread could interleave.
+        internal Action<int>? ConnectedRead;
+        public bool IsConnected
+        {
+            get
+            {
+                ConnectedRead?.Invoke(Interlocked.Increment(ref _connectedReads));
+                return _connected;
+            }
+        }
         public event EventHandler<ConnectionStatus>? StatusChanged;
         public event EventHandler<GatewayQuestionEvent>? QuestionReceived;
         public event EventHandler? QuestionProtocolError;
@@ -1591,7 +1703,7 @@ public sealed class ChatQuestionCoordinatorTests
         internal void ProtocolError() => QuestionProtocolError?.Invoke(this, EventArgs.Empty);
         internal void Status(bool connected)
         {
-            IsConnected = connected;
+            _connected = connected;
             StatusChanged?.Invoke(this, connected ? ConnectionStatus.Connected : ConnectionStatus.Disconnected);
         }
     }

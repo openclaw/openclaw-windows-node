@@ -37,8 +37,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     private bool _started;
     private bool _disposed;
     private bool _connected;
-    // Set by a FORBIDDEN question.list. While set, no retry timer exists and none can be armed;
-    // only a connection change or a refresh that is not denied clears it.
+    // Set by a FORBIDDEN question.list. While set, no retry timer exists, none can be armed and no
+    // read is admitted; only a connection change clears it.
     private bool _accessDenied;
     private string? _error;
 
@@ -84,8 +84,9 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         {
             if (_disposed || !_connected)
                 return Task.CompletedTask;
-            // A retry timer that fired just as a denial landed must not read again.
-            if (!resetRetry && _accessDenied)
+            // No automatic read reaches a denied connection: not a retry timer that fired as the denial landed,
+            // nor Start racing the Connected callback for the same connection. A connection change clears it first.
+            if (_accessDenied)
                 return Task.CompletedTask;
             if (_refreshTask is not null)
                 return _refreshTask;
