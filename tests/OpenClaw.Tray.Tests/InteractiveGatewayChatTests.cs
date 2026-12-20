@@ -558,6 +558,69 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
+    [Fact]
+    public async Task ForbiddenQuestionList_PausesRecoveryUntilConnectionChanges()
+    {
+        // The Gateway refuses question.list for a session without a verified user profile.
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateInteractive(), token,
+            eventDelay: TimeSpan.FromMilliseconds(30));
+        server.Interactive!.Playback.Select("question-choice");
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionsUpdated += (_, sessions) => { if (sessions.Length == 5) ready.TrySetResult(); };
+        await client.ConnectAsync();
+        await ready.Task.WaitAsync(HistoryMergeTimeout);
+        using var bridge = new GatewayClientChatBridge(client);
+        var clock = new ManualTimeProvider();
+        using var questions = new ChatQuestionCoordinator(bridge, clock);
+        questions.Start();
+        await client.SendChatMessageAsync("Synthetic denial proof.", GatewayScenario.EmptySessionKey);
+        await WaitAsync(() => questions.Snapshot().Prompts.Any(p => p.Request.Status == "pending"), HistoryMergeTimeout);
+        var request = Assert.Single(questions.Snapshot().Prompts).Request;
+        string? Notice() => questions.Snapshot().Prompts.SingleOrDefault()?.Error;
+
+        server.ForbidQuestionList();
+        await server.GoOfflineAsync();
+        await WaitAsync(() => !questions.Snapshot().Connected, HistoryMergeTimeout);
+        var reconnectRequests = server.Requests.Count;
+        server.GoOnline();
+        // One refusal is enough: an ordinary read failure shows this notice only after repeated reads.
+        await WaitAsync(() => Notice() == ChatQuestionCoordinator.ReadError
+            && server.Requests.Skip(reconnectRequests).Any(r => r.Method == "question.list" && r.Outcome == "error:FORBIDDEN"),
+            HistoryMergeTimeout);
+
+        // Neither the retry backoff nor a local expiry of the unread question asks again.
+        var lists = server.Requests.Count(r => r.Method == "question.list");
+        foreach (var seconds in new[] { 1, 2, 4, 4 })
+            clock.Advance(TimeSpan.FromSeconds(seconds));
+        clock.Advance(TimeSpan.FromMilliseconds(request.ExpiresAtMs) + TimeSpan.FromSeconds(1));
+        Assert.True(Assert.Single(questions.Snapshot().Prompts).LocallyExpired);
+        foreach (var seconds in new[] { 1, 2, 4, 4 })
+            clock.Advance(TimeSpan.FromSeconds(seconds));
+        // Requests share one ordered socket, so a list sent by those timers is recorded before this read.
+        await client.SendWizardRequestAsync("question.get", new { id = request.Id });
+        Assert.Equal(lists, server.Requests.Count(r => r.Method == "question.list"));
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Notice());
+
+        server.AllowQuestionList();
+        await server.GoOfflineAsync();
+        await WaitAsync(() => !questions.Snapshot().Connected, HistoryMergeTimeout);
+        reconnectRequests = server.Requests.Count;
+        server.GoOnline();
+        // Only a successful read clears the notice.
+        await WaitAsync(() => Notice() is null
+            && server.Requests.Skip(reconnectRequests).Any(r => r.Method == "question.list" && r.Outcome == "ok"),
+            HistoryMergeTimeout);
+        Assert.Equal(request.Id, Assert.Single(questions.Snapshot().Prompts).Request.Id);
+        Assert.Equal(0, server.Requests.Count(r => r.Method == "question.resolve"));
+        Assert.Empty(server.UnexpectedRequests);
+        server.Interactive.ThrowIfFaulted();
+        await client.DisconnectAsync();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

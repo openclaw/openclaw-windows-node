@@ -100,6 +100,88 @@ public sealed class ChatQuestionCoordinatorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void ForbiddenList_LaterQuestionActivityDoesNotReadAgainUntilReconnect(bool protocolError)
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        gateway.List = () => Task.FromException<GatewayQuestionList>(Forbidden());
+        gateway.Status(false);
+        gateway.Status(true);
+        var lists = gateway.Lists;
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Assert.Single(owner.Snapshot().Prompts).Error);
+
+        if (protocolError) gateway.ProtocolError();
+        else gateway.Request(Request("request-2"));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(lists, gateway.Lists);
+
+        gateway.Status(false);
+        gateway.Status(true);
+        Assert.Equal(lists + 1, gateway.Lists);
+    }
+
+    [Fact]
+    public void ForbiddenList_QuestionExpiringUnreadShowsReadErrorWithoutReading()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway { List = () => Task.FromException<GatewayQuestionList>(Forbidden()) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().AddSeconds(30).ToUnixTimeMilliseconds() });
+
+        clock.Advance(TimeSpan.FromSeconds(31));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(expired.LocallyExpired);
+        // Nothing reads its outcome, so the panel must not keep promising a status check.
+        Assert.Equal(ChatQuestionCoordinator.ReadError, expired.Error);
+        Assert.Equal(1, gateway.Lists);
+    }
+
+    [Fact]
+    public async Task ForbiddenList_UncertainAnswerShowsReadErrorAndKeepsFenceUntilReadSucceeds()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            List = () => Task.FromException<GatewayQuestionList>(Forbidden()),
+            Resolve = (_, _) => Task.FromException<string>(new TimeoutException()),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+
+        // The unconfirmed answer gets one status check; the denial then leaves nothing checking it.
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, gateway.Lists);
+        var prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(prompt.AwaitingResolution);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, prompt.Error);
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal(1, gateway.Resolutions);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(2, gateway.Lists);
+
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request()]));
+        gateway.Status(false);
+        gateway.Status(true);
+        prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(prompt.NeedsRefresh);
+        Assert.Equal("The answer was not confirmed. Checking its status.", prompt.Error);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(4, gateway.Lists);
+    }
+
+    private static InvalidOperationException Forbidden() =>
+        GatewayRequestErrors.Create("Session-scoped access requires a verified user profile.", "FORBIDDEN", null);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void Retry_IsCancelledOnDisconnectOrDispose(bool dispose)
     {
         var clock = new ManualTimeProvider();

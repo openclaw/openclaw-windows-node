@@ -37,6 +37,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     private bool _started;
     private bool _disposed;
     private bool _connected;
+    // A FORBIDDEN question.list pauses automatic recovery until the connection changes.
+    private bool _accessDenied;
     private string? _error;
 
     internal ChatQuestionCoordinator(IChatQuestionGateway gateway, TimeProvider? clock = null)
@@ -162,15 +164,12 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             {
                 if (Current(generation) && ReferenceEquals(_refreshTask, completion.Task))
                 {
+                    _accessDenied = denied;
                     if (complete)
                         _failedRefreshes = 0;
                     // No retry follows a denial, so unread prompts get the notice now.
                     else if (denied || ++_failedRefreshes >= FailuresBeforeNotice)
-                        foreach (var (id, prompt) in _prompts.ToArray())
-                            // A question this refresh read is not unread. Local expiry is not a read.
-                            if (prompt is { NeedsRefresh: true, Submitting: false, AwaitingResolution: false }
-                                && !read.Contains(id))
-                                _prompts[id] = prompt with { Error = ReadError };
+                        MarkUnreadLocked(includeUncertain: denied, read);
                     var needsRecovery = _prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting);
                     _refreshTask = null;
                     if (complete && !needsRecovery)
@@ -248,11 +247,28 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     // An in-flight refresh re-arms from its own completion check.
     private void ArmRecoveryLocked()
     {
-        if (_retry is not null || _refreshTask is not null
-            || !_prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting))
+        if (_retry is not null || _refreshTask is not null)
+            return;
+        // Nothing re-reads a denied connection automatically, so no prompt may promise a status check.
+        if (_accessDenied)
+        {
+            MarkUnreadLocked(includeUncertain: true);
+            return;
+        }
+        if (!_prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting))
             return;
         _retryAttempt = 0;
         ScheduleRetryLocked(_generation);
+    }
+
+    // Uncertain answers keep their checking notice while retries can still settle them.
+    private void MarkUnreadLocked(bool includeUncertain, IReadOnlySet<string>? read = null)
+    {
+        foreach (var (id, prompt) in _prompts.ToArray())
+            // A question this refresh read is not unread. Local expiry is not a read.
+            if (prompt is { NeedsRefresh: true, Submitting: false }
+                && (includeUncertain || !prompt.AwaitingResolution) && read?.Contains(id) != true)
+                _prompts[id] = prompt with { Error = ReadError };
     }
 
     private void CancelRetryLocked()
@@ -423,7 +439,9 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         var pending = request.Status == "pending";
         _prompts[request.Id] = new(request,
             Submitting: pending && previous?.Submitting == true,
-            Error: (pending && !recovered) || awaitingResolution ? previous?.Error : null,
+            // A successful read retires a read notice; an uncertain answer is still being checked.
+            Error: awaitingResolution && recovered && previous?.Error == ReadError ? UnconfirmedError
+                : (pending && !recovered) || awaitingResolution ? previous?.Error : null,
             // A pending read past the local deadline waits for the Gateway's own expiry.
             NeedsRefresh: locallyExpired || awaitingResolution
                 || (pending && !recovered && previous?.NeedsRefresh == true),
@@ -466,6 +484,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             _refreshTask = null;
             _retryAttempt = 0;
             _failedRefreshes = 0;
+            _accessDenied = false;
             _connected = status == ConnectionStatus.Connected;
             foreach (var pair in _prompts.ToArray())
                 _prompts[pair.Key] = pair.Value with
@@ -489,7 +508,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             if (_disposed)
                 return;
             _error = ReadError;
-            ScheduleRetryLocked(_generation);
+            if (!_accessDenied)
+                ScheduleRetryLocked(_generation);
         }
         Notify();
     }
