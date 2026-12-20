@@ -621,6 +621,106 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
+    [Fact]
+    public async Task ForbiddenQuestionList_LostAnswerStaysFencedWithoutPollingAndTransientRefusalKeepsRetrying()
+    {
+        // The Gateway receives this answer, but its reply never arrives on the still-open connection.
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        // The fixture's own deadline must outlast the test, so only this client's clock expires the question.
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateInteractive(), token,
+            eventDelay: TimeSpan.FromMilliseconds(30), interactionTimeout: TimeSpan.FromMinutes(5));
+        server.Interactive!.Playback.Select("question-choice");
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionsUpdated += (_, sessions) => { if (sessions.Length == 5) ready.TrySetResult(); };
+        await client.ConnectAsync();
+        await ready.Task.WaitAsync(HistoryMergeTimeout);
+        using var bridge = new GatewayClientChatBridge(client);
+        var clock = new ManualTimeProvider();
+        using var questions = new ChatQuestionCoordinator(bridge, clock);
+        questions.Start();
+        await client.SendChatMessageAsync("Synthetic lost answer proof.", GatewayScenario.EmptySessionKey);
+        await WaitAsync(() => questions.Snapshot().Prompts.Any(p => p.Request.Status == "pending"), HistoryMergeTimeout);
+        var request = Assert.Single(questions.Snapshot().Prompts).Request;
+        ChatQuestionPrompt Prompt() => questions.Snapshot().Prompts.Single(p => p.Request.Id == request.Id);
+        int Lists(string outcome) => server.Requests.Count(r => r.Method == "question.list" && r.Outcome == outcome);
+        int Answers() => server.Requests.Count(r => r.Method == "question.resolve");
+        var answers = new Dictionary<string, string[]> { ["fixture_choice"] = ["Inspect"] };
+        // Only recovery retries create timers after Start; the local deadline timer is only rescheduled.
+        var armed = 0;
+        clock.TimerScheduled += _ => Interlocked.Increment(ref armed);
+
+        await WaitAsync(() => Lists("ok") == 1, HistoryMergeTimeout);
+        server.ForbidQuestionList();
+        var intercepted = server.InterceptNextRequest("question.resolve");
+        var submit = questions.SubmitAsync(GatewayScenario.EmptySessionKey, "main", request.Id, answers);
+        var answer = await intercepted.WaitAsync(HistoryMergeTimeout);
+        // The client's 15-second reply deadline ends the submission; nothing has read the question since.
+        await submit.WaitAsync(HistoryMergeTimeout);
+        Assert.True(questions.Snapshot().Connected);
+        Assert.True(Prompt() is { AwaitingResolution: true, NeedsRefresh: true });
+        Assert.Equal("The answer was not confirmed. Checking its status.", Prompt().Error);
+        Assert.Equal(0, Lists("error:FORBIDDEN"));
+        Assert.Equal(1, Volatile.Read(ref armed));
+
+        // The first status check is refused, so the notice stops promising one and the answer stays fenced.
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await WaitAsync(() => Prompt().Error == ChatQuestionCoordinator.ReadError && Lists("error:FORBIDDEN") == 1,
+            HistoryMergeTimeout);
+        Assert.True(Prompt() is { AwaitingResolution: true, NeedsRefresh: true });
+        await questions.SubmitAsync(GatewayScenario.EmptySessionKey, "main", request.Id, answers);
+
+        // An idle minute, the local deadline and a live question for another session arm no read.
+        for (var idle = TimeSpan.Zero; idle < TimeSpan.FromMinutes(1); idle += TimeSpan.FromSeconds(4))
+            clock.Advance(TimeSpan.FromSeconds(4));
+        // Just past this deadline: the later live question, asked after the reply deadline, is still pending.
+        clock.Advance(DateTimeOffset.FromUnixTimeMilliseconds(request.ExpiresAtMs) - clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        Assert.True(Prompt() is { LocallyExpired: true, AwaitingResolution: true });
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Prompt().Error);
+        server.Interactive.Playback.Select("question-choice");
+        await client.SendChatMessageAsync("Synthetic live question proof.", GatewayScenario.OtherSessionKey);
+        await WaitAsync(() => questions.Snapshot().Prompts.Any(p => p.Request.Id != request.Id && p.Request.Status == "pending"),
+            HistoryMergeTimeout);
+        foreach (var seconds in new[] { 1, 2, 4, 4 })
+            clock.Advance(TimeSpan.FromSeconds(seconds));
+        // Requests share one ordered socket, so a list sent by those timers is recorded before this read.
+        await client.SendWizardRequestAsync("question.get", new { id = request.Id });
+        Assert.Equal(1, Lists("error:FORBIDDEN"));
+        Assert.Equal(1, Volatile.Read(ref armed));
+        Assert.Equal(1, Answers());
+        Assert.Equal(ChatQuestionCoordinator.ReadError, Prompt().Error);
+
+        // A new connection reads again. The Gateway's transient profile refusal keeps the retry schedule.
+        server.RefuseQuestionListUntilProfileLoads();
+        await server.GoOfflineAsync();
+        await WaitAsync(() => !questions.Snapshot().Connected, HistoryMergeTimeout);
+        server.GoOnline();
+        foreach (var (reads, delay) in new[] { (1, 1), (2, 2) })
+        {
+            await WaitAsync(() => Lists("error:UNAVAILABLE") == reads && Volatile.Read(ref armed) == 1 + reads,
+                HistoryMergeTimeout);
+            clock.Advance(TimeSpan.FromSeconds(delay));
+        }
+        await WaitAsync(() => Lists("error:UNAVAILABLE") == 3 && Volatile.Read(ref armed) == 4, HistoryMergeTimeout);
+
+        // Once a read succeeds, the answer may still land, so it keeps checking instead of becoming answerable.
+        var okReads = Lists("ok");
+        server.AllowQuestionList();
+        clock.Advance(TimeSpan.FromSeconds(4));
+        await WaitAsync(() => Prompt().Error == "The answer was not confirmed. Checking its status." && Lists("ok") > okReads,
+            HistoryMergeTimeout);
+        Assert.True(Prompt() is { AwaitingResolution: true, NeedsRefresh: true });
+        await questions.SubmitAsync(GatewayScenario.EmptySessionKey, "main", request.Id, answers);
+        await server.Interactive.ResolveQuestionExternallyAsync(answer);
+        await WaitAsync(() => Prompt() is { Request.Status: "answered", Error: null }, HistoryMergeTimeout);
+        Assert.Equal(1, Answers());
+        Assert.Empty(server.UnexpectedRequests);
+        server.Interactive.ThrowIfFaulted();
+        await client.DisconnectAsync();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

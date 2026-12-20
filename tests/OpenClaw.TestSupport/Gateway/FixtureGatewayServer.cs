@@ -688,6 +688,18 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             throw new FixtureRequestException("FORBIDDEN", "Session-scoped access requires a verified user profile.");
     }
 
+    /// <summary>
+    /// Fails <c>question.list</c> with retryable <c>UNAVAILABLE</c>, as the Gateway does while it cannot load
+    /// the authenticated user profile yet.
+    /// </summary>
+    public void RefuseQuestionListUntilProfileLoads()
+    {
+        lock (_sync) _readResponses["question.list"] = _ =>
+            throw new FixtureRequestException("UNAVAILABLE", "Authenticated profile is unavailable.",
+                detailCode: "AUTHENTICATED_PROFILE_UNAVAILABLE");
+    }
+
+    /// <summary>Restores normal <c>question.list</c> replies after either refusal.</summary>
     public void AllowQuestionList()
     {
         lock (_sync) _readResponses.Remove("question.list");
