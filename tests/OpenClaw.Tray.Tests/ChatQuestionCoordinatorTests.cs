@@ -97,6 +97,41 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(2, gateway.Lists);
     }
 
+    [Fact]
+    public void UnavailableProfileList_KeepsTransientBackoff()
+    {
+        // The Gateway reports a profile it cannot load yet as retryable UNAVAILABLE, not as a FORBIDDEN denial.
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway { List = () => Task.FromException<GatewayQuestionList>(GatewayRequestErrors.Create(
+            "Authenticated profile is unavailable.", "UNAVAILABLE", "AUTHENTICATED_PROFILE_UNAVAILABLE")) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        foreach (var (seconds, lists) in new[] { (1, 2), (2, 3), (4, 4), (4, 5) })
+        {
+            clock.Advance(TimeSpan.FromSeconds(seconds));
+            Assert.Equal(lists, gateway.Lists);
+        }
+    }
+
+    [Fact]
+    public async Task ForbiddenList_CancelsRetryArmedWhileItWasInFlight()
+    {
+        var clock = new ManualTimeProvider();
+        var list = new TaskCompletionSource<GatewayQuestionList>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.List = () => list.Task;
+        var refreshing = owner.RefreshAsync();
+        // The protocol error arms a retry before the read is refused.
+        gateway.ProtocolError();
+
+        list.SetException(Forbidden());
+        await refreshing;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(2, gateway.Lists);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -141,30 +176,32 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(1, gateway.Lists);
     }
 
-    [Fact]
-    public async Task ForbiddenList_UncertainAnswerShowsReadErrorAndKeepsFenceUntilReadSucceeds()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ForbiddenList_UncertainAnswerShowsReadErrorAndKeepsFenceUntilReadSucceeds(bool alreadyTerminal)
     {
         var clock = new ManualTimeProvider();
         var gateway = new Gateway
         {
             List = () => Task.FromException<GatewayQuestionList>(Forbidden()),
-            Resolve = (_, _) => Task.FromException<string>(new TimeoutException()),
+            Resolve = (_, _) => Task.FromException<string>(
+                alreadyTerminal ? new GatewayQuestionAlreadyTerminalException() : new TimeoutException()),
+            Get = id => Task.FromResult(Request(id)),
         };
         using var owner = new ChatQuestionCoordinator(gateway, clock);
         owner.Start();
         gateway.Request(Request());
         await owner.SubmitAsync("session-a", "main", "request-1", null);
 
-        // The unconfirmed answer gets one status check; the denial then leaves nothing checking it.
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(2, gateway.Lists);
+        // A denied connection cannot check the unconfirmed answer, so it shows the read error at once.
         var prompt = Assert.Single(owner.Snapshot().Prompts);
         Assert.True(prompt.AwaitingResolution);
         Assert.Equal(ChatQuestionCoordinator.ReadError, prompt.Error);
         await owner.SubmitAsync("session-a", "main", "request-1", null);
         Assert.Equal(1, gateway.Resolutions);
         clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.Equal(2, gateway.Lists);
+        Assert.Equal(1, gateway.Lists);
 
         gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request()]));
         gateway.Status(false);
@@ -173,7 +210,7 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.True(prompt.NeedsRefresh);
         Assert.Equal("The answer was not confirmed. Checking its status.", prompt.Error);
         clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(4, gateway.Lists);
+        Assert.Equal(3, gateway.Lists);
     }
 
     private static InvalidOperationException Forbidden() =>

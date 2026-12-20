@@ -37,7 +37,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     private bool _started;
     private bool _disposed;
     private bool _connected;
-    // A FORBIDDEN question.list pauses automatic recovery until the connection changes.
+    // Set by a FORBIDDEN question.list. While set, no retry timer exists and none can be armed;
+    // only a connection change or a refresh that is not denied clears it.
     private bool _accessDenied;
     private string? _error;
 
@@ -82,6 +83,9 @@ internal sealed class ChatQuestionCoordinator : IDisposable
         lock (_gate)
         {
             if (_disposed || !_connected)
+                return Task.CompletedTask;
+            // A retry timer that fired just as a denial landed must not read again.
+            if (!resetRetry && _accessDenied)
                 return Task.CompletedTask;
             if (_refreshTask is not null)
                 return _refreshTask;
@@ -165,6 +169,9 @@ internal sealed class ChatQuestionCoordinator : IDisposable
                 if (Current(generation) && ReferenceEquals(_refreshTask, completion.Task))
                 {
                     _accessDenied = denied;
+                    // A retry armed while this read was in flight would only be refused again.
+                    if (denied)
+                        CancelRetryLocked();
                     if (complete)
                         _failedRefreshes = 0;
                     // No retry follows a denial, so unread prompts get the notice now.
@@ -229,6 +236,12 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     {
         if (!Current(generation) || _retry is not null)
             return;
+        // Nothing re-reads a denied connection automatically, so no prompt may promise a status check.
+        if (_accessDenied)
+        {
+            MarkUnreadLocked(includeUncertain: true);
+            return;
+        }
         var delay = TimeSpan.FromSeconds(1 << _retryAttempt);
         _retryAttempt = Math.Min(_retryAttempt + 1, MaxRetryShift);
         var version = ++_retryVersion;
@@ -247,15 +260,8 @@ internal sealed class ChatQuestionCoordinator : IDisposable
     // An in-flight refresh re-arms from its own completion check.
     private void ArmRecoveryLocked()
     {
-        if (_retry is not null || _refreshTask is not null)
-            return;
-        // Nothing re-reads a denied connection automatically, so no prompt may promise a status check.
-        if (_accessDenied)
-        {
-            MarkUnreadLocked(includeUncertain: true);
-            return;
-        }
-        if (!_prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting))
+        if (_retry is not null || _refreshTask is not null
+            || !_prompts.Values.Any(prompt => prompt.NeedsRefresh && !prompt.Submitting))
             return;
         _retryAttempt = 0;
         ScheduleRetryLocked(_generation);
@@ -508,8 +514,7 @@ internal sealed class ChatQuestionCoordinator : IDisposable
             if (_disposed)
                 return;
             _error = ReadError;
-            if (!_accessDenied)
-                ScheduleRetryLocked(_generation);
+            ScheduleRetryLocked(_generation);
         }
         Notify();
     }
