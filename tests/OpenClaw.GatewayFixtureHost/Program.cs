@@ -218,13 +218,21 @@ internal static class Program
             {
                 case "help":
                     Console.WriteLine($"Next response: {string.Join(", ", FixturePlayback.Scenarios)}");
-                    Console.WriteLine("Controls: pause, step, resume, disconnect, questions, resolve <question.resolve JSON params>");
+                    Console.WriteLine("Controls: pause, step, resume, disconnect, questions, resolve <question.resolve JSON params>, forbid-questions, allow-questions");
                     Console.WriteLine("Scenarios apply to the next accepted send, then return to streaming. Stop/answers remain available while paused.");
                     break;
                 case "pause": runtime.Playback.Pause(); break;
                 case "step": runtime.Playback.Step(); break;
                 case "resume": runtime.Playback.Resume(); break;
                 case "disconnect": await run.Gateway.CloseConnectionsAsync(ct); break;
+                case "forbid-questions":
+                    run.Gateway.ForbidQuestionList();
+                    Console.WriteLine("question.list now returns FORBIDDEN. Use disconnect to make the app read again.");
+                    break;
+                case "allow-questions":
+                    run.Gateway.AllowQuestionList();
+                    Console.WriteLine("question.list is allowed again. Use disconnect to make the app read again.");
+                    break;
                 case "questions":
                     Console.WriteLine(JsonSerializer.Serialize(await runtime.RespondAsync("question.list", JsonSerializer.SerializeToElement(new { }), ct)));
                     break;

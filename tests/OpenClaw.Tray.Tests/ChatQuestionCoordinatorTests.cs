@@ -213,6 +213,30 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(3, gateway.Lists);
     }
 
+    [Fact]
+    public async Task ForbiddenList_DenialDuringUncertainAnswerRecoveryShowsReadError()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway { Resolve = (_, _) => Task.FromException<string>(new TimeoutException()) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal("The answer was not confirmed. Checking its status.", Assert.Single(owner.Snapshot().Prompts).Error);
+
+        // The read that would settle the answer is refused, so nothing is left checking it.
+        gateway.List = () => Task.FromException<GatewayQuestionList>(Forbidden());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, gateway.Lists);
+        var prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(prompt.AwaitingResolution);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, prompt.Error);
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal(1, gateway.Resolutions);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(2, gateway.Lists);
+    }
+
     private static InvalidOperationException Forbidden() =>
         GatewayRequestErrors.Create("Session-scoped access requires a verified user profile.", "FORBIDDEN", null);
 
