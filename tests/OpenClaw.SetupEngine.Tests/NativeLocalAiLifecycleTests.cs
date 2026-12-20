@@ -1387,6 +1387,51 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.False(binding.Pending);
         Assert.Equal(before, binding.ConfigHash);
     }
+
+    [Fact]
+    public async Task StaleMigrationRetryIsDeclinedWhenAMaskedProviderCannotProveAConcurrentKeyEditAbsent()
+    {
+        // config.get masks the provider key, so a concurrent edit of only that key reads back
+        // unchanged. Adopting that revision would let a later teardown delete the edit without the
+        // credential proof an edited provider needs, so the upgrade is not retried. Placeholder values only.
+        using var fixture = new Fixture();
+        await SeedLegacyPublishedProviderAsync(fixture);
+        fixture.Rpc.ReadConfig = _ =>
+        {
+            var masked = fixture.Rpc.Config.DeepClone().AsObject();
+            if (masked["models"]!["providers"]!["llamacpp"] is JsonObject provider)
+                provider["apiKey"] = LocalAiGatewayProviderDefinition.CliRedactedApiKey;
+            return Task.FromResult(JsonSerializer.SerializeToElement(new
+            { hash = fixture.Rpc.Revision.ToString(), config = masked, valid = true }));
+        };
+        await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
+        fixture.Rpc.ConcurrentWrites = 1;
+        fixture.Rpc.ConcurrentWrite = config =>
+            config["models"]!["providers"]!["llamacpp"]!["apiKey"] = "rotated-placeholder";
+        // Inference verified this revision before the upgrade; only that revision may be owned.
+        string verified = fixture.Rpc.Revision.ToString();
+
+        var published = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.False(published.Success);
+        Assert.True(published.PreserveEndpoint);
+        Assert.Equal(1, fixture.Rpc.Rejections);
+        Assert.Equal(0, fixture.Rpc.Writes);
+        var binding = fixture.Store.Load()!;
+        Assert.False(binding.Pending);
+        Assert.Equal(verified, binding.ConfigHash);
+        Assert.NotEqual(fixture.Rpc.Revision.ToString(), binding.ConfigHash);
+
+        // The unadopted change still requires live proof before withdrawal; without it the edit stays.
+        fixture.Rpc.VerificationSucceeds = false;
+        var withdrawn = await fixture.Lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.Teardown);
+
+        Assert.False(withdrawn.Success);
+        Assert.Equal(0, fixture.Rpc.Writes);
+        Assert.Equal("rotated-placeholder",
+            fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!["apiKey"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task LandedWithdrawalWithLostReplyCanBeConfirmedAndReleased()
     {
@@ -2262,8 +2307,10 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.Equal(0, fixture.Rpc.Writes);
     }
 
-    [Fact]
-    public async Task NativeRecoveryMigratesExactLegacyQwenProviderAfterInference()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // a concurrent unrelated write wins the upgrade once; the retry publishes
+    public async Task NativeRecoveryMigratesExactLegacyQwenProviderAfterInference(bool stale)
     {
         using var fixture = new Fixture();
         await SeedLegacyPublishedProviderAsync(fixture);
@@ -2271,12 +2318,21 @@ public sealed class NativeLocalAiLifecycleTests
 
         await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
         Assert.Equal(fixture.Install.Endpoint!.Port, fixture.Lifecycle.GetRecoveryPort(fixture.Install));
+        if (stale)
+        {
+            fixture.Rpc.ConcurrentWrites = 1;
+            fixture.Rpc.ConcurrentWrite = config =>
+                config["gateway"] = new JsonObject { ["nodes"] = new JsonObject { ["fileAccess"] = "policy" } };
+        }
         var published = await fixture.Lifecycle.PublishAsync(fixture.Install);
 
         Assert.True(published.Success, published.Detail);
+        Assert.Equal(stale ? 1 : 0, fixture.Rpc.Rejections);
         Assert.False(fixture.Store.Load()!.Pending);
         Assert.Equal(1, fixture.Rpc.Verifications);
         Assert.Equal(1, fixture.Rpc.Writes);
+        // The verified recovery ends once its publication succeeds, also through the retry.
+        Assert.Null(fixture.Lifecycle.GetRecoveryPort(fixture.Install));
         Assert.True(LocalAiGatewayProviderDefinition.MatchesProviderJson(
             fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]!.ToJsonString(),
             fixture.Install, credential));

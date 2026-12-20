@@ -48,6 +48,7 @@
 //   - A Pending receipt blocks all mutations except explicit endpoint recovery.
 //   - User-edited allowlist entries and provider keys are preserved, never overwritten;
 //     edited routes require live inference verification before withdrawal.
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenClaw.Connection;
@@ -677,22 +678,26 @@ internal sealed class LocalAiGatewayLifecycle(
         LocalAiResolvedInstall install, LocalAiQuiesceReason? reason, CancellationToken ct,
         IProgress<LocalAiRuntimeStartStage>? progress = null)
     {
+        // A recovery verified by the first attempt still ends when its retry publishes.
+        var verifiedRecoveryPublication = new StrongBox<bool>();
         try
         {
-            return await RunNativeOnceAsync(install, reason, ct, progress, retried: false).ConfigureAwait(false);
+            return await RunNativeOnceAsync(install, reason, ct, progress, retried: false,
+                verifiedRecoveryPublication).ConfigureAwait(false);
         }
         catch (LocalAiGatewayWriteRejectedException)
         {
             // Another writer, such as the file-access policy sync, landed first and left this
             // route untouched. The receipt now holds that revision: run the operation once more.
             logger.Info("A concurrent Gateway config write landed first; retrying the Local AI change once on the new revision.");
-            return await RunNativeOnceAsync(install, reason, ct, progress, retried: true).ConfigureAwait(false);
+            return await RunNativeOnceAsync(install, reason, ct, progress, retried: true,
+                verifiedRecoveryPublication).ConfigureAwait(false);
         }
     }
 
     private async Task<LocalAiEndpointLifecycleResult> RunNativeOnceAsync(
         LocalAiResolvedInstall install, LocalAiQuiesceReason? reason, CancellationToken ct,
-        IProgress<LocalAiRuntimeStartStage>? progress, bool retried)
+        IProgress<LocalAiRuntimeStartStage>? progress, bool retried, StrongBox<bool> verifiedRecoveryPublication)
     {
         bool routeExisted = false;
         try
@@ -716,7 +721,6 @@ internal sealed class LocalAiGatewayLifecycle(
             if (retried && current.Hash != binding.ConfigHash)
                 throw new LocalAiGatewayWriteRejectedException(false);
             binding = SettleUnconfirmedPrimary(binding, config);
-            bool verifiedRecoveryPublication = false;
             if (reason == LocalAiQuiesceReason.Teardown && binding.AddedAllowlistEntry &&
                 config["agents"]?["defaults"]?["models"]?[binding.ModelRef] is { } entry &&
                 entry is not JsonObject { Count: 0 })
@@ -783,7 +787,7 @@ internal sealed class LocalAiGatewayLifecycle(
                         _endpointRecovery = null;
                         return LocalAiEndpointLifecycleResult.Ok();
                     }
-                    verifiedRecoveryPublication = true;
+                    verifiedRecoveryPublication.Value = true;
                 }
                 else
                 {
@@ -803,7 +807,7 @@ internal sealed class LocalAiGatewayLifecycle(
                 : await coordinator.PublishAsync(ownedInstall, ct).ConfigureAwait(false);
             if (result.Success && reason == LocalAiQuiesceReason.Teardown)
                 await guarded.CompleteTeardownAsync(ct).ConfigureAwait(false);
-            if (result.Success && verifiedRecoveryPublication)
+            if (result.Success && verifiedRecoveryPublication.Value)
                 _endpointRecovery = null;
             return result;
         }
@@ -892,7 +896,7 @@ internal sealed class LocalAiGatewayLifecycle(
             after["agents"]?["defaults"]?["models"]?[binding.ModelRef]);
 
     // config.get masks secret values, so two equal masked readings cannot show that another writer
-    // left them unchanged. Removing such a provider on a retry could delete a concurrent edit.
+    // left them unchanged. Adopting such a provider on a retry could hide a concurrent edit.
     private static bool ContainsMaskedValue(JsonNode? node) => node switch
     {
         JsonObject o => o.Any(p => ContainsMaskedValue(p.Value)),
@@ -901,14 +905,13 @@ internal sealed class LocalAiGatewayLifecycle(
         _ => false,
     };
 
-    // A withdrawal (teardown or endpoint cycle) that deletes the provider may be retried only when
-    // the base shows this installation's own plain key, so an equal reading proves the provider is
-    // ours and unchanged. Masked, missing or other key forms fail closed.
-    private static bool ProviderRemovalIsAmbiguous(JsonObject outgoing, JsonNode before, string credential)
+    // A newer revision may be adopted over an existing provider only when the base shows this
+    // installation's own plain key, so an equal reading proves the provider is ours and unchanged.
+    // Masked, missing or other key forms fail closed whatever the write does: a removal could delete
+    // a concurrent edit, and an adopted revision would let a later withdrawal skip the credential
+    // proof that an edited provider requires.
+    private static bool ProviderOwnershipIsAmbiguous(JsonNode before, string credential)
     {
-        if (outgoing["models"]?["providers"] is not JsonObject providers || !providers.ContainsKey("llamacpp") ||
-            providers["llamacpp"] is not null)
-            return false;
         var provider = before["models"]?["providers"]?["llamacpp"];
         if (provider is null) return false;
         return ContainsMaskedValue(provider) ||
@@ -1023,10 +1026,10 @@ internal sealed class LocalAiGatewayLifecycle(
                 var fresh = await rpc.CaptureAsync(ct).ConfigureAwait(false);
                 var before = JsonNode.Parse(expected.Config.GetRawText())!;
                 // No retry while the persisted receipt still records an earlier unconfirmed write, or
-                // when a provider removal cannot prove the provider was left unchanged.
+                // when an existing provider cannot be proven unchanged.
                 bool unchanged = persisted == _binding &&
                     SameOwnedRoute(_binding, before, JsonNode.Parse(fresh.Config.GetRawText())!) &&
-                    !ProviderRemovalIsAmbiguous(outgoing, before, credential());
+                    !ProviderOwnershipIsAmbiguous(before, credential());
                 if (unchanged)
                 {
                     _binding = _binding with { ConfigHash = fresh.Hash };
