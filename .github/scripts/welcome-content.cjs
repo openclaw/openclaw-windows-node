@@ -35,8 +35,13 @@ function catalogObject(source, property, indent, prefix, references = new Map())
       check(next() === ":", "Invalid welcome catalog property");
       const name = parent + "." + key;
       const value = next();
+      if (name === "setup.hint") {
+        check(value.startsWith('"') || value === "en.newSession.hint",
+          "Unsupported welcome hint; update its source reader");
+      }
       if (value === "{") object(name);
-      else {
+      // Setup also forwards unrelated runtime messages, which are not welcome copy.
+      else if (prefix !== "setup" || value !== "runtime." + key) {
         const text = value.startsWith('"') ? JSON.parse(value) : references.get(value.replace(/^en\./, ""));
         check(typeof text === "string" && text.trim() && text.length <= 8192,
           "Missing static welcome text; update the source reader");
@@ -56,28 +61,39 @@ async function readWelcomeContent(github, commit) {
   check(/^[a-f0-9]{40}$/.test(commit), "Welcome source requires an immutable commit");
   const files = ["locales/en.ts", "locales/en-command-palette.ts", "locales/en-new-session-setup.ts",
     ...LOCALES.slice(1).map((locale) => ".i18n/" + locale + ".tm.jsonl")];
-  const source = Object.fromEntries(await Promise.all(files.map(async (file) => {
+  async function read(file) {
     const { data } = await github.request("GET /repos/{owner}/{repo}/contents/{path}", {
       owner: "openclaw", repo: "openclaw", path: DIRECTORY + file, ref: commit,
       headers: { accept: "application/vnd.github.raw+json" }, request: { timeout: 60000 },
     });
     check(typeof data === "string" && Buffer.byteLength(data) <= 16 * 1024 * 1024,
       "Welcome source is missing or exceeds its size budget");
-    return [file, data];
-  })));
+    return data;
+  }
+  const source = Object.fromEntries(await Promise.all(files.map(async (file) => [file, await read(file)])));
   const base = new Map([
     ...catalogObject(source["locales/en.ts"], "newSession", 2, "newSession"),
     ...catalogObject(source["locales/en.ts"], "welcome", 4, "chat.welcome"),
   ]);
-  const hint = [...source["locales/en-new-session-setup.ts"].matchAll(
-    /^    hint:\s*("(?:\\.|[^"\\])*"|en\.newSession\.hint)\s*,\s*$/gm,
-  )];
-  check(hint.length === 1, "Welcome hint moved; update its source reader");
+  const setup = catalogObject(source["locales/en-new-session-setup.ts"], "newSession", 2, "setup", base);
+  const palette = source["locales/en-command-palette.ts"];
+  const declarations = palette.match(/^    welcome:.*$/gm);
+  check(declarations?.length === 1, "Welcome catalog moved or is ambiguous; update its source reader");
+  const split = declarations[0].trim() === "welcome: registerChatWelcomeEnglish.catalog.chat.welcome,";
+  if (split) {
+    check(/^import \{ registerChatWelcomeEnglish \} from "\.\/en-chat-welcome\.ts";$/m.test(palette),
+      "Unsupported welcome catalog import; update its source reader");
+  }
+  const welcome = split ? await read("locales/en-chat-welcome.ts") : palette;
+  const messages = catalogObject(welcome, "welcome", 4, "chat.welcome", base);
+  // The split catalog no longer has a generic hint. Report its removal, not the device-only hint.
+  check(setup.has("setup.hint") || (split && setup.has("setup.title") && !base.has("newSession.hint")),
+    "Welcome hint moved; update its source reader");
   const english = new Map([
-    ["newSession.hint", hint[0][1].startsWith('"') ? JSON.parse(hint[0][1]) : base.get("newSession.hint")],
     ...[...base].filter(([key]) => key.startsWith("chat.welcome.")),
-    ...catalogObject(source["locales/en-command-palette.ts"], "welcome", 4, "chat.welcome", base),
+    ...messages,
   ]);
+  if (setup.has("setup.hint")) english.set("newSession.hint", setup.get("setup.hint"));
   check(english.size <= 128 && english.has("chat.welcome.recentSessions")
     && [...english.values()].every((text) => typeof text === "string" && text.trim()),
   "Welcome source is missing or empty; review the copy owner");
