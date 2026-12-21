@@ -45,16 +45,7 @@
 //
 // Invariants:
 //   - Only one receipt at a time; ownership never silently migrates to another Gateway.
-//   - A Pending receipt blocks all mutations except explicit endpoint recovery. A publish
-//     re-entry may settle a pending publication without writing only when the receipt recorded
-//     the provider shape it sent and the Gateway shows exactly that route, verified by inference
-//     and an unchanged revision. That shortcut never settles a pending withdrawal or a receipt
-//     without a recorded shape.
-//   - A cancelled publication that can still be applied blocks withdrawal, receipt release and
-//     model rebind until it settles, and Start, Use and Refresh wait for it: a read taken
-//     meanwhile cannot show the write did not land. Only the in-place republication after a
-//     cancelled runtime refresh skips that wait: it either finds the route applied or keeps the
-//     receipt pending until its own write against the revision it reads is journaled.
+//   - A Pending receipt blocks all mutations except explicit endpoint recovery.
 //   - User-edited allowlist entries and provider keys are preserved, never overwritten;
 //     edited routes require live inference verification before withdrawal.
 using System.Text.Json;
@@ -90,37 +81,6 @@ internal sealed class LocalAiGatewayLifecycle(
     private readonly object _recoveryGate = new();
     private bool _shuttingDown;
     private readonly CancellationTokenSource _publicationShutdown = new();
-    // A cancelled publication whose frame can still be applied after a read. Until it settles,
-    // withdrawal, release and rebind refuse, and Start, Use and Refresh wait as the publication's own
-    // store lease made them wait, instead of trusting a read the late write can follow.
-    private Task? _unresolvedPublication;
-    private bool PublicationMayStillLand => Volatile.Read(ref _unresolvedPublication) is { IsCompleted: false };
-
-    private async Task WaitForUnresolvedPublicationAsync(CancellationToken ct)
-    {
-        if (Volatile.Read(ref _unresolvedPublication) is not { IsCompleted: false } pending) return;
-        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, _publicationShutdown.Token);
-        await pending.WaitAsync(wait.Token).ConfigureAwait(false);
-    }
-    // Waits for an unresolved publication before taking the receipt lease, so Stop, release and rebind
-    // are not queued behind the wait. Only a holder of the lease records a new unresolved publication,
-    // so one seen under the lease is released and awaited again.
-    private async Task<FileStream> AcquireAfterUnresolvedPublicationAsync(CancellationToken ct)
-    {
-        while (true)
-        {
-            await WaitForUnresolvedPublicationAsync(ct).ConfigureAwait(false);
-            var lease = await _store.AcquireAsync(ct).ConfigureAwait(false);
-            if (!PublicationMayStillLand) return lease;
-            await lease.DisposeAsync().ConfigureAwait(false);
-        }
-    }
-    internal Task UnresolvedPublication => Volatile.Read(ref _unresolvedPublication) ?? Task.CompletedTask;
-    internal TimeSpan CancelledPublicationDrain { get; set; } =
-        LocalAiGatewayRpcConfigurationTransport.DefaultCancelledPublicationDrain;
-    internal TimeSpan AbandonedPublicationWindow { get; set; } =
-        LocalAiGatewayRpcConfigurationTransport.DefaultAbandonedPublicationWindow;
-    internal TimeProvider PublicationTime { get; set; } = TimeProvider.System;
     private sealed record EndpointRecovery(string GatewayId, string ModelRef, Uri Endpoint, string ConfigHash);
     private EndpointRecovery? _endpointRecovery;
 
@@ -260,8 +220,6 @@ internal sealed class LocalAiGatewayLifecycle(
     private async Task<(LocalAiGatewayConfigurationSnapshot Current, LocalAiNativeBinding Binding)> CaptureWithdrawnAsync(
         LocalAiNativeBinding binding, CancellationToken ct)
     {
-        if (PublicationMayStillLand)
-            throw new InvalidOperationException(UnconfirmedGatewayChangeDetail);
         var (target, transport) = await GetTransportAsync(binding, ct).ConfigureAwait(false);
         var current = await new LocalAiGatewayRpcConfigurationTransport(target, transport).CaptureAsync(ct).ConfigureAwait(false);
         var config = JsonNode.Parse(current.Config.GetRawText())!;
@@ -300,7 +258,7 @@ internal sealed class LocalAiGatewayLifecycle(
             return;
         }
         if (binding.ModelRef != LocalAiGatewayProviderDefinition.BuildPrimaryModel(previous) ||
-            binding.Pending || binding.AutomaticRecoveryEnabled || binding.RebindFrom is not null || PublicationMayStillLand)
+            binding.Pending || binding.AutomaticRecoveryEnabled || binding.RebindFrom is not null)
             throw new InvalidOperationException("The native Local AI ownership receipt is not safe to change.");
         var (target, transport) = await GetTransportAsync(binding, ct).ConfigureAwait(false);
         var current = await new LocalAiGatewayRpcConfigurationTransport(target, transport).CaptureAsync(ct).ConfigureAwait(false);
@@ -642,7 +600,7 @@ internal sealed class LocalAiGatewayLifecycle(
         IGatewayAiSetupTransport transport, CancellationToken ct)
     {
         _endpointRecovery = null;
-        await using var lease = await AcquireAfterUnresolvedPublicationAsync(ct).ConfigureAwait(false);
+        await using var lease = await _store.AcquireAsync(ct).ConfigureAwait(false);
         var rpc = new LocalAiGatewayRpcConfigurationTransport(target, transport);
         var current = await rpc.CaptureAsync(ct).ConfigureAwait(false);
         var binding = _store.Load();
@@ -717,20 +675,9 @@ internal sealed class LocalAiGatewayLifecycle(
         _store.Exists ? RunNativeAsync(install, null, cancellationToken, progress) :
             ((ILocalAiEndpointLifecycle)wsl).PublishAsync(install, cancellationToken, progress);
 
-    /// <summary>
-    /// Restores the route in place after a cancelled runtime refresh without waiting for any unresolved
-    /// publication: its readback either finds the route applied, or the pending receipt is kept until a
-    /// write based on that revision is journaled, so the late frame and this write cannot both apply.
-    /// Withdrawal, release and rebind still refuse.
-    /// </summary>
-    public Task<LocalAiEndpointLifecycleResult> RepublishAfterCancelledPublicationAsync(LocalAiResolvedInstall install,
-        CancellationToken cancellationToken, IProgress<LocalAiRuntimeStartStage>? progress) =>
-        _store.Exists ? RunNativeAsync(install, null, cancellationToken, progress, awaitUnresolvedPublication: false) :
-            ((ILocalAiEndpointLifecycle)wsl).RepublishAfterCancelledPublicationAsync(install, cancellationToken, progress);
-
     private async Task<LocalAiEndpointLifecycleResult> RunNativeAsync(
         LocalAiResolvedInstall install, LocalAiQuiesceReason? reason, CancellationToken ct,
-        IProgress<LocalAiRuntimeStartStage>? progress = null, bool awaitUnresolvedPublication = true)
+        IProgress<LocalAiRuntimeStartStage>? progress = null)
     {
         try
         {
@@ -740,21 +687,11 @@ internal sealed class LocalAiGatewayLifecycle(
             ct = publicationWait?.Token ?? ct;
             ct.ThrowIfCancellationRequested();
             progress?.Report(LocalAiRuntimeStartStage.CheckingConfiguration);
-            await using var lease = reason is null && awaitUnresolvedPublication
-                ? await AcquireAfterUnresolvedPublicationAsync(ct).ConfigureAwait(false)
-                : await _store.AcquireAsync(ct).ConfigureAwait(false);
-            // Without the wait, a cancelled frame may land after this readback. Its settlement then stays
-            // in memory, and only this republication's own journaled write replaces the pending receipt.
-            bool saveSettlement = awaitUnresolvedPublication || !PublicationMayStillLand;
+            await using var lease = await _store.AcquireAsync(ct).ConfigureAwait(false);
             var binding = _store.Load();
             if (binding is null)
                 return reason is not null ? LocalAiEndpointLifecycleResult.Ok() :
                     LocalAiEndpointLifecycleResult.Failed("Choose Use Local AI for the selected native Gateway before publishing its endpoint.");
-            if (reason is not null && PublicationMayStillLand)
-            {
-                logger.Warn("A cancelled native Local AI publication may still be applied; its route is kept until it settles.");
-                return LocalAiEndpointLifecycleResult.Failed(PendingRecoveryDetail(binding, install));
-            }
             var (target, transport) = await GetTransportAsync(binding, ct).ConfigureAwait(false);
             if (binding.ModelRef != LocalAiGatewayProviderDefinition.BuildPrimaryModel(install))
                 throw new InvalidOperationException("The Local AI installation differs from its saved Gateway owner.");
@@ -782,7 +719,7 @@ internal sealed class LocalAiGatewayLifecycle(
                     provider is null && (primary == binding.PreviousPrimary || primary == binding.ModelRef))
                 {
                     binding = binding with { Pending = false, ConfigHash = current.Hash };
-                    if (saveSettlement) _store.Save(binding);
+                    _store.Save(binding);
                 }
                 else if (reason == LocalAiQuiesceReason.Teardown && !binding.Pending &&
                     provider is not null && primary == binding.ModelRef &&
@@ -841,34 +778,17 @@ internal sealed class LocalAiGatewayLifecycle(
                     return LocalAiEndpointLifecycleResult.Failed(PendingRecoveryDetail(binding, install));
                 }
             }
-            if (saveSettlement) _store.Save(binding);
-            var routeWrites = new LocalAiGatewayRpcConfigurationTransport(target, transport)
-            {
-                CancelledPublicationDrain = CancelledPublicationDrain,
-                AbandonedPublicationWindow = AbandonedPublicationWindow,
-                Time = PublicationTime,
-            };
-            var guarded = new JournaledTransport(routeWrites, _store, binding,
+            _store.Save(binding);
+            var guarded = new JournaledTransport(
+                new(target, transport) { EndpointCycle = reason == LocalAiQuiesceReason.EndpointCycle }, _store, binding,
                 reason == LocalAiQuiesceReason.Teardown);
             var coordinator = new LocalAiGatewayProviderCoordinator(guarded, _credentials.GetOrCreate, logger, getString);
             var ownedInstall = install with { Manifest = install.Manifest with { GatewayFallbackModel = binding.PreviousPrimary } };
             ct.ThrowIfCancellationRequested();
             if (reason is null) progress?.Report(LocalAiRuntimeStartStage.PublishingProvider);
-            LocalAiEndpointLifecycleResult result;
-            try
-            {
-                result = reason is { } withdrawal
-                    ? await coordinator.QuiesceAsync(ownedInstall, withdrawal, ct).ConfigureAwait(false)
-                    : await coordinator.PublishAsync(ownedInstall, ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                if (routeWrites.UnresolvedPublication is { } unresolved)
-                    Volatile.Write(ref _unresolvedPublication,
-                        Volatile.Read(ref _unresolvedPublication) is { IsCompleted: false } earlier
-                            ? Task.WhenAll(earlier, unresolved)
-                            : unresolved);
-            }
+            var result = reason is { } withdrawal
+                ? await coordinator.QuiesceAsync(ownedInstall, withdrawal, ct).ConfigureAwait(false)
+                : await coordinator.PublishAsync(ownedInstall, ct).ConfigureAwait(false);
             if (result.Success && reason == LocalAiQuiesceReason.Teardown)
                 await guarded.CompleteTeardownAsync(ct).ConfigureAwait(false);
             if (result.Success && verifiedRecoveryPublication)

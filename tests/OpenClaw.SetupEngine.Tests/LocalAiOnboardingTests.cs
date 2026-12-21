@@ -942,7 +942,6 @@ public sealed class LocalAiOnboardingTests
     internal sealed class FakeRuntime(LocalAiRuntimeSnapshot snapshot) : ILocalAiRuntime
     {
         public int Calls { get; private set; }
-        public int Retries { get; private set; }
         public int WithdrawOnlyCalls { get; private set; }
         public Action? OnStart { get; init; }
         public Func<Task>? OnStartAsync { get; init; }
@@ -969,12 +968,6 @@ public sealed class LocalAiOnboardingTests
             var result = Snapshot;
             AfterStart?.Invoke();
             return result;
-        }
-        public Task<LocalAiRuntimeSnapshot> RetryIncompleteStartAsync(CancellationToken cancellationToken,
-            IProgress<LocalAiRuntimeStartStage>? progress)
-        {
-            Retries++;
-            return EnsureStartedAsync(cancellationToken, progress);
         }
         public Task<LocalAiRuntimeSnapshot> StopAsync(CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException("Observation must not stop a runtime.");

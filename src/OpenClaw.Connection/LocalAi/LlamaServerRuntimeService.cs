@@ -143,9 +143,6 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
     private bool _explicitStopRequested;
     private bool _automaticResumeSuppressed;
     private bool _gatewayRouteRequiresResolution;
-    // Set by an admitted Start or Restart that did not complete; cleared by a newer Stop or
-    // model replacement. Only RetryIncompleteStartAsync reads it, under the operation gate.
-    private bool _incompleteStartRetryable;
     private bool _disposed;
     private bool _acceptExitTasks = true;
     private int _disposeStarted;
@@ -237,7 +234,6 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
 
             // The old route is withdrawn with the old receipt before the new one is saved, so
             // the Gateway never routes a primary model the receipt no longer describes.
-            _incompleteStartRetryable = false;
             _automaticResumeSuppressed = true;
             await _options.EndpointLifecycle.SetAutomaticRecoveryEnabledAsync(false, cancellationToken).ConfigureAwait(false);
             _explicitStopRequested = true;
@@ -357,32 +353,10 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
     }
 
     /// <summary>Starts the runtime while reporting startup stages through the supplied progress sink.</summary>
-    public Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
-        IProgress<LocalAiRuntimeStartStage>? progress) =>
-        StartAsync(cancellationToken, progress, retryIncompleteOnly: false);
-
-    /// <summary>
-    /// Repeats an admitted Start or Restart that left its Gateway route unresolved. Returns the
-    /// current snapshot without starting when a newer Stop or model replacement superseded it.
-    /// </summary>
-    public Task<LocalAiRuntimeSnapshot> RetryIncompleteStartAsync(CancellationToken cancellationToken,
-        IProgress<LocalAiRuntimeStartStage>? progress) =>
-        StartAsync(cancellationToken, progress, retryIncompleteOnly: true);
-
-    private async Task<LocalAiRuntimeSnapshot> StartAsync(CancellationToken cancellationToken,
-        IProgress<LocalAiRuntimeStartStage>? progress, bool retryIncompleteOnly)
+    public async Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
+        IProgress<LocalAiRuntimeStartStage>? progress)
     {
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        if (retryIncompleteOnly && !(_incompleteStartRetryable && _gatewayRouteRequiresResolution))
-        {
-            // Decided under the gate, so a Stop admitted before this retry always wins.
-            try
-            {
-                ThrowIfDisposed();
-                return Snapshot;
-            }
-            finally { _operationGate.Release(); }
-        }
         // Held only by this explicit Start under the existing operation gate.
         _explicitStartProgress = progress is null ? null : new(progress, cancellationToken);
         bool admitted = false;
@@ -418,7 +392,6 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         {
             try
             {
-                if (admitted) _incompleteStartRetryable = !completedSuccessfully;
                 if (admitted && !completedSuccessfully) SuppressIncompleteStart();
             }
             finally
@@ -500,8 +473,6 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         try
         {
             ThrowIfDisposed();
-            // A newer Stop supersedes an incomplete start's retry, even when the Stop itself fails.
-            _incompleteStartRetryable = false;
             if (_managedProcess is null && !_gatewayRouteRequiresResolution)
                 await _options.EndpointLifecycle.PrepareUnownedStopAsync(cancellationToken).ConfigureAwait(false);
             _automaticResumeSuppressed = true;
@@ -626,7 +597,6 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         }
         finally
         {
-            if (admitted) _incompleteStartRetryable = !completedSuccessfully;
             if (admitted && !completedSuccessfully)
                 SuppressIncompleteStart();
             _operationGate.Release();
@@ -1074,12 +1044,9 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                                 ownership.Endpoint,
                                 recoveryTimeout.Token)
                             .ConfigureAwait(false);
-                        // The recovery budget cannot cover a cancelled publication that may still land
-                        // for the whole acknowledgement window, so the in-place republication does not wait for it.
                         LocalAiEndpointLifecycleResult recovered = await PublishRouteAsync(
                                 install,
-                                recoveryTimeout.Token,
-                                afterCancelledPublication: true)
+                                recoveryTimeout.Token)
                             .ConfigureAwait(false);
                         if (recovered.Success)
                         {
@@ -1640,14 +1607,11 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
 
     private async Task<LocalAiEndpointLifecycleResult> PublishRouteAsync(
         LocalAiResolvedInstall install,
-        CancellationToken cancellationToken,
-        bool afterCancelledPublication = false)
+        CancellationToken cancellationToken)
     {
         _preserveEndpointOnPublicationFailure = false;
-        LocalAiEndpointLifecycleResult result = await (afterCancelledPublication
-                ? _options.EndpointLifecycle.RepublishAfterCancelledPublicationAsync(
-                    install, cancellationToken, _explicitStartProgress)
-                : _options.EndpointLifecycle.PublishAsync(install, cancellationToken, _explicitStartProgress))
+        LocalAiEndpointLifecycleResult result = await _options.EndpointLifecycle
+            .PublishAsync(install, cancellationToken, _explicitStartProgress)
             .ConfigureAwait(false);
         if (result.Success)
             _gatewayRouteRequiresResolution = false;

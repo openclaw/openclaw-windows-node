@@ -95,54 +95,6 @@ the original port and artifacts, or inspect and withdraw the Local AI route usin
 the original Gateway's configuration tools. Matching redacted provider metadata
 alone is insufficient authority to delete a potentially externally edited route.
 
-A native `config.patch` that publishes the provider waits up to 60 seconds for
-the Gateway's hot-reload acknowledgment; withdrawals, teardown and reads keep 15
-seconds. If app exit or cancelling the operation, such as closing setup, cancels
-that wait, a frame still queued behind other sends on the shared Gateway
-connection is withdrawn, so it is never written after its owner returns. A frame
-already written keeps the owner waiting only until 15 seconds after its write, the same
-window a 15-second reply timeout gives; a write in progress is never aborted and
-gets up to 15 seconds to finish first. Without an acknowledgment by then, the
-receipt stays pending. The Gateway can still apply that frame after a later
-config read: one written without a reply yet, one whose write was still in
-progress when the operation returned, or one whose connection failed before a
-reply, even when the read is sent on a new connection after setup close disposes
-the first. Until the Gateway replies, or the 60-second publication
-acknowledgment window after the write ends (measured from the failure when the
-write was never confirmed), withdrawal (including Stop, setup close and app
-exit), receipt release and model rebind refuse without reading, so the receipt
-stays pending and a listener Companion still trusts keeps running outside app
-exit. Start, Use and Refresh wait for it before taking the receipt lease and
-reading, as they waited behind the publication itself before, and a Stop sent
-through the runtime still queues behind such a Start or Refresh. The in-place
-republication that restores the endpoint after a cancelled runtime Refresh does
-not wait for any open window. It either finds the route already applied, or
-keeps the pending receipt until its own write, based on the revision it read, is
-journaled, so the late frame and the republication cannot both apply. If the
-late frame lands between that readback and the write, the republication fails
-and the receipt stays pending.
-Explicit Start or Use afterwards adopts an
-applied route through the readback and inference checks below, then Stop
-withdraws it. Before dispatch the pending
-receipt records which provider shape the write sent. A later publish re-entry,
-including a runtime refresh that is not explicit Start/Use, may settle that
-pending publication without writing again only when the Gateway shows exactly that
-provider for this listener, the owned primary and any Companion-added allowlist
-entry still empty, and the exact inference check (which proves the credential)
-and an unchanged revision both pass. This shortcut never settles a pending
-withdrawal or a receipt that recorded no provider shape; those still settle only
-through the existing unchanged-revision or withdrawn-route checks, or explicit
-recovery. When setup Refresh finds a Use that left the managed runtime with
-unresolved routing, it retries that start explicitly through the same Use owner,
-so closing setup drains the retry before releasing the Gateway connection. The
-runtime decides under its operation gate whether that retry may run: only while
-an admitted Start or Restart that did not complete is still its latest explicit
-run decision and routing remains unresolved. A newer Stop or model replacement,
-even one that fails or that was admitted while the retry awaited authorization,
-makes the retry return without starting, publishing or re-enabling automatic
-recovery; explicit Start or Use still works. Automatic stopped-route
-reconciliation after reconnect does not supersede the retry.
-
 Native automatic startup waits for the manager-owned connection and an existing
 confirmed selection. Observation and artifact acquisition never switch models.
 Legacy Windows artifact receipts alone do not authorize background WSL startup.

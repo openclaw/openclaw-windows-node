@@ -190,12 +190,6 @@ public interface ILocalAiRuntime : IAsyncDisposable
         progress?.Report(LocalAiRuntimeStartStage.StartingRuntime);
         return EnsureStartedAsync(cancellationToken);
     }
-    /// <summary>
-    /// Repeats an admitted Start or Restart that left its Gateway route unresolved, unless a newer
-    /// Stop or model replacement superseded it. Runtimes that do not track that start do nothing.
-    /// </summary>
-    Task<LocalAiRuntimeSnapshot> RetryIncompleteStartAsync(CancellationToken cancellationToken,
-        IProgress<LocalAiRuntimeStartStage>? progress) => Task.FromResult(Snapshot);
     /// <summary>Resumes an eligible stopped runtime.</summary>
     Task<LocalAiRuntimeSnapshot> ResumeAsync(CancellationToken cancellationToken = default);
     /// <summary>Reconciles a stopped runtime with its durable Gateway route.</summary>
