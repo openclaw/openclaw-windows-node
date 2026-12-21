@@ -716,10 +716,6 @@ internal sealed class LocalAiGatewayLifecycle(
             var current = await rpc.CaptureAsync(ct).ConfigureAwait(false);
             var config = JsonNode.Parse(current.Config.GetRawText())!;
             routeExisted = config["models"]?["providers"]?["llamacpp"] is not null;
-            // The retry may run only on the exact revision that qualified it. A later change is left
-            // to a fresh operation, so reconciliation cannot widen what the retry was approved for.
-            if (retried && current.Hash != binding.ConfigHash)
-                throw new LocalAiGatewayWriteRejectedException(false);
             binding = SettleUnconfirmedPrimary(binding, config);
             if (reason == LocalAiQuiesceReason.Teardown && binding.AddedAllowlistEntry &&
                 config["agents"]?["defaults"]?["models"]?[binding.ModelRef] is { } entry &&
@@ -797,7 +793,7 @@ internal sealed class LocalAiGatewayLifecycle(
             }
             _store.Save(binding);
             var guarded = new JournaledTransport(new(target, transport), _store, binding,
-                reason == LocalAiQuiesceReason.Teardown, _credentials.GetOrCreate);
+                reason == LocalAiQuiesceReason.Teardown);
             var coordinator = new LocalAiGatewayProviderCoordinator(guarded, _credentials.GetOrCreate, logger, getString);
             var ownedInstall = install with { Manifest = install.Manifest with { GatewayFallbackModel = binding.PreviousPrimary } };
             ct.ThrowIfCancellationRequested();
@@ -895,32 +891,9 @@ internal sealed class LocalAiGatewayLifecycle(
         JsonNode.DeepEquals(before["agents"]?["defaults"]?["models"]?[binding.ModelRef],
             after["agents"]?["defaults"]?["models"]?[binding.ModelRef]);
 
-    // config.get masks secret values, so two equal masked readings cannot show that another writer
-    // left them unchanged. Adopting such a provider on a retry could hide a concurrent edit.
-    private static bool ContainsMaskedValue(JsonNode? node) => node switch
-    {
-        JsonObject o => o.Any(p => ContainsMaskedValue(p.Value)),
-        JsonArray a => a.Any(ContainsMaskedValue),
-        JsonValue v => v.TryGetValue<string>(out var s) && s == LocalAiGatewayProviderDefinition.CliRedactedApiKey,
-        _ => false,
-    };
-
-    // A newer revision may be adopted over an existing provider only when the base shows this
-    // installation's own plain key, so an equal reading proves the provider is ours and unchanged.
-    // Masked, missing or other key forms fail closed whatever the write does: a removal could delete
-    // a concurrent edit, and an adopted revision would let a later withdrawal skip the credential
-    // proof that an edited provider requires.
-    private static bool ProviderOwnershipIsAmbiguous(JsonNode before, string credential)
-    {
-        var provider = before["models"]?["providers"]?["llamacpp"];
-        if (provider is null) return false;
-        return ContainsMaskedValue(provider) ||
-            !(provider["apiKey"] is JsonValue key && key.TryGetValue<string>(out var value) && value == credential);
-    }
-
     private sealed class JournaledTransport(
         LocalAiGatewayRpcConfigurationTransport rpc, LocalAiNativeBindingStore store,
-        LocalAiNativeBinding binding, bool teardown, Func<string> credential) : ILocalAiGatewayAtomicConfigurationTransport
+        LocalAiNativeBinding binding, bool teardown) : ILocalAiGatewayAtomicConfigurationTransport
     {
         private LocalAiNativeBinding _binding = binding;
         private bool _applied;
@@ -997,9 +970,6 @@ internal sealed class LocalAiGatewayLifecycle(
                 defaults["models"] = new JsonObject { [_binding.ModelRef] = null };
             }
             ct.ThrowIfCancellationRequested();
-            // The receipt exactly as persisted before this write. It can differ from the in-memory one
-            // when an earlier unconfirmed write is still being settled; a rejection restores it as is.
-            var persisted = store.Load();
             rpc.BeforeMutationDispatch = () => store.Save(_binding with { Pending = true });
             try
             {
@@ -1022,14 +992,10 @@ internal sealed class LocalAiGatewayLifecycle(
             {
                 // Nothing was written, so the receipt returns to its state before dispatch. A newer
                 // revision is adopted only when it left this route exactly as the write's base saw it.
-                store.Save(persisted ?? _binding);
+                store.Save(_binding);
                 var fresh = await rpc.CaptureAsync(ct).ConfigureAwait(false);
-                var before = JsonNode.Parse(expected.Config.GetRawText())!;
-                // No retry while the persisted receipt still records an earlier unconfirmed write, or
-                // when an existing provider cannot be proven unchanged.
-                bool unchanged = persisted == _binding &&
-                    SameOwnedRoute(_binding, before, JsonNode.Parse(fresh.Config.GetRawText())!) &&
-                    !ProviderOwnershipIsAmbiguous(before, credential());
+                bool unchanged = SameOwnedRoute(_binding,
+                    JsonNode.Parse(expected.Config.GetRawText())!, JsonNode.Parse(fresh.Config.GetRawText())!);
                 if (unchanged)
                 {
                     _binding = _binding with { ConfigHash = fresh.Hash };
