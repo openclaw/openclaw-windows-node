@@ -87,6 +87,87 @@ function receiver() {
   return { state, send: (options = {}) => notifyWelcomeChange({ github, context, reportOnly: false, ...options }) };
 }
 
+function splitSources() {
+  const files = sources({ recent: "Recent sessions" });
+  files["locales/en.ts"] = files["locales/en.ts"].replace('hint: "Choose a workspace.", ', "");
+  files["locales/en-new-session-setup.ts"] = `const enNewSessionSetup = {
+  newSession: {
+    requiredWorkerHint: "Choose a device.",
+    requiredWorkerChanged: runtime.requiredWorkerChanged,
+    title: en.newSession.title,
+  },
+};`;
+  const catalog = files["locales/en-command-palette.ts"].replace("enCommandPalette", "catalog");
+  files["locales/en-chat-welcome.ts"] = `import { mergeCatalog } from "../lib/merge-catalog.ts";
+import type { TranslationMap } from "../lib/types.ts";
+import { en } from "./en.ts";
+
+${catalog.replace("};", "} satisfies TranslationMap;")}
+
+export const registerChatWelcomeEnglish = Object.assign(() => mergeCatalog(en, catalog), {
+  catalog,
+});`;
+  files["locales/en-command-palette.ts"] = `import { registerChatWelcomeEnglish } from "./en-chat-welcome.ts";
+const enCommandPalette = {
+  chat: {
+    welcome: registerChatWelcomeEnglish.catalog.chat.welcome,
+  },
+};`;
+  return files;
+}
+
+test("split welcome catalog reports removed hints and changed copy against the inline baseline", async () => {
+  const h = receiver();
+  await h.send();
+  h.state.head = after;
+  h.state.sources[after] = splitSources();
+  const result = await h.send({ reportOnly: true });
+  assert.equal(result.action, "would-notify");
+  assert.deepEqual(result.changedKeys, ["en", "fr", "nl", "pt-BR", "zh-CN", "zh-TW"].flatMap(
+    (locale) => [locale + ":chat.welcome.recentSessions", locale + ":newSession.hint"]));
+  assert.equal(h.state.writes.length, 1);
+});
+
+test("a disconnected split welcome registration cannot reuse a stale fingerprint or record a baseline", async () => {
+  for (const [from, to] of [
+    ["  catalog,", '  catalog: { chat: { welcome: { recentSessions: "Different" } } },'],
+    ["mergeCatalog(en, catalog)", "mergeCatalog(en, {})"],
+    ["const catalog =", 'const catalog = { chat: { welcome: {} } };\nconst unused ='],
+  ]) {
+    const h = receiver();
+    h.state.sources[before] = splitSources();
+    await h.send();
+    h.state.head = after;
+    const files = splitSources();
+    files["locales/en-chat-welcome.ts"] = files["locales/en-chat-welcome.ts"].replace(from, to);
+    h.state.sources[after] = files;
+    await assert.rejects(h.send(), /welcome catalog/i);
+    assert.equal(h.state.writes.length, 1);
+    h.state.comments = [];
+    await assert.rejects(h.send(), /welcome catalog/i);
+    assert.equal(h.state.writes.length, 1);
+  }
+});
+
+test("unknown welcome aliases or unsupported hints are not treated as removed copy", async () => {
+  for (const [file, from, to, error] of [
+    ["en-command-palette", "registerChatWelcomeEnglish.catalog", "other.catalog", /Welcome catalog moved/],
+    ["en-command-palette", "./en-chat-welcome.ts", "./other.ts", /Unsupported welcome catalog import/],
+    ["en-command-palette", "    welcome:", "    welcome: {},\n    welcome:", /ambiguous/],
+    ["en-new-session-setup", "title: en.newSession.title,", "hint: runtime.hint,", /Unsupported welcome hint/],
+    ["en-new-session-setup", "newSession: {", "other: {", /Welcome catalog moved/],
+    ["en", 'title: "New session"', 'title: "New session", hint: "Still here"', /Welcome hint moved/],
+  ]) {
+    const h = receiver();
+    const files = splitSources();
+    const key = `locales/${file}.ts`;
+    files[key] = files[key].replace(from, to);
+    h.state.sources[before] = files;
+    await assert.rejects(h.send(), error);
+    assert.equal(h.state.writes.length, 0);
+  }
+});
+
 test("nightly monitoring records one baseline, stays quiet for unchanged content, and preserves tracker notes", async () => {
   const h = receiver();
   assert.equal((await h.send()).action, "baseline-recorded");
