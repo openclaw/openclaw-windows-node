@@ -12,7 +12,7 @@ function check(ok, message) {
 
 // Read static catalog literals and en.* aliases, never execute upstream source.
 // A new expression shape fails visibly so the monitor cannot silently miss copy.
-function catalogObject(source, property, indent, prefix, references = new Map()) {
+function catalogObject(source, property, indent, prefix, references = new Map(), split = false) {
   const matches = [...source.matchAll(new RegExp("^" + " ".repeat(indent) + property + ":\\s*(?=\\{)", "gm"))];
   check(matches.length === 1, "Welcome catalog moved or is ambiguous; update its source reader");
   let position = matches[0].index + matches[0][0].length;
@@ -54,6 +54,18 @@ function catalogObject(source, property, indent, prefix, references = new Map())
   }
   check(next() === "{", "Missing welcome catalog object");
   object(prefix);
+  if (split) {
+    // Bind the exact object consumed above to both the registration and the exported catalog.
+    const before = source.slice(0, matches[0].index).trim().replace(/\s+/g, " ");
+    const after = source.slice(position).trim().replace(/\s+/g, " ");
+    const declaration = 'import { mergeCatalog } from "../lib/merge-catalog.ts"; '
+      + 'import type { TranslationMap } from "../lib/types.ts"; import { en } from "./en.ts"; '
+      + "const catalog = { chat: {";
+    const registration = ", }, } satisfies TranslationMap; export const registerChatWelcomeEnglish = "
+      + "Object.assign(() => mergeCatalog(en, catalog), { catalog, });";
+    check(before === declaration && after === registration,
+      "Unsupported split welcome catalog binding; update its source reader");
+  }
   return values;
 }
 
@@ -85,7 +97,7 @@ async function readWelcomeContent(github, commit) {
       "Unsupported welcome catalog import; update its source reader");
   }
   const welcome = split ? await read("locales/en-chat-welcome.ts") : palette;
-  const messages = catalogObject(welcome, "welcome", 4, "chat.welcome", base);
+  const messages = catalogObject(welcome, "welcome", 4, "chat.welcome", base, split);
   // The split catalog no longer has a generic hint. Report its removal, not the device-only hint.
   check(setup.has("setup.hint") || (split && setup.has("setup.title") && !base.has("newSession.hint")),
     "Welcome hint moved; update its source reader");

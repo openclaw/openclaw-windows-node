@@ -97,7 +97,16 @@ function splitSources() {
     title: en.newSession.title,
   },
 };`;
-  files["locales/en-chat-welcome.ts"] = files["locales/en-command-palette.ts"].replace("enCommandPalette", "catalog");
+  const catalog = files["locales/en-command-palette.ts"].replace("enCommandPalette", "catalog");
+  files["locales/en-chat-welcome.ts"] = `import { mergeCatalog } from "../lib/merge-catalog.ts";
+import type { TranslationMap } from "../lib/types.ts";
+import { en } from "./en.ts";
+
+${catalog.replace("};", "} satisfies TranslationMap;")}
+
+export const registerChatWelcomeEnglish = Object.assign(() => mergeCatalog(en, catalog), {
+  catalog,
+});`;
   files["locales/en-command-palette.ts"] = `import { registerChatWelcomeEnglish } from "./en-chat-welcome.ts";
 const enCommandPalette = {
   chat: {
@@ -117,6 +126,27 @@ test("split welcome catalog reports removed hints and changed copy against the i
   assert.deepEqual(result.changedKeys, ["en", "fr", "nl", "pt-BR", "zh-CN", "zh-TW"].flatMap(
     (locale) => [locale + ":chat.welcome.recentSessions", locale + ":newSession.hint"]));
   assert.equal(h.state.writes.length, 1);
+});
+
+test("a disconnected split welcome registration cannot reuse a stale fingerprint or record a baseline", async () => {
+  for (const [from, to] of [
+    ["  catalog,", '  catalog: { chat: { welcome: { recentSessions: "Different" } } },'],
+    ["mergeCatalog(en, catalog)", "mergeCatalog(en, {})"],
+    ["const catalog =", 'const catalog = { chat: { welcome: {} } };\nconst unused ='],
+  ]) {
+    const h = receiver();
+    h.state.sources[before] = splitSources();
+    await h.send();
+    h.state.head = after;
+    const files = splitSources();
+    files["locales/en-chat-welcome.ts"] = files["locales/en-chat-welcome.ts"].replace(from, to);
+    h.state.sources[after] = files;
+    await assert.rejects(h.send(), /welcome catalog/i);
+    assert.equal(h.state.writes.length, 1);
+    h.state.comments = [];
+    await assert.rejects(h.send(), /welcome catalog/i);
+    assert.equal(h.state.writes.length, 1);
+  }
 });
 
 test("unknown welcome aliases or unsupported hints are not treated as removed copy", async () => {
