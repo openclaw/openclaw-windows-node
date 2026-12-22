@@ -180,8 +180,12 @@ public sealed partial class GatewayFixtureUiTests
                 var hitSequence = 0;
                 async Task ClickToggleAsync(string id, string expectedId)
                 {
-                    var button = FindById(run, id)
-                        ?? throw new InvalidOperationException($"Missing pinned Usage pane button {id}.");
+                    // The transition can expose the new peer before it stays in the UIA tree.
+                    // Poll only for the target, never repeat the physical click.
+                    AutomationElement? candidate = null;
+                    await WaitUiAsync(run, () => (candidate = FindById(run, id)) is { Current.IsOffscreen: false },
+                        $"visible pinned Usage pane button {id}");
+                    var button = candidate!;
                     var bounds = button.Current.BoundingRectangle;
                     var point = new System.Windows.Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
                     var receipt = Path.Combine(run.ArtifactsDirectory, $"pane-hit-{++hitSequence:D2}-{id}.json");
@@ -222,7 +226,7 @@ public sealed partial class GatewayFixtureUiTests
                     {
                         WriteReceipt(error is null ? "complete" : "failed");
                     }
-                    Assert.Equal(run.AppProcessId, button.Current.ProcessId);
+                    Assert.True(NativeUiOwnership.IsOwnedDescendant(window, button, run.AppProcessId));
                     Assert.False(button.Current.IsOffscreen);
                     Assert.True(button.Current.IsEnabled);
                     // WinAppSDK's bridge can stop a UIA point query above its InputSite child.
@@ -340,7 +344,7 @@ public sealed partial class GatewayFixtureUiTests
                         await NativeKeyboardProof.ActivateAsync(handle);
                         await ClickToggleAsync("WorkspaceTogglePane", "WorkspaceReopenPane");
                     }
-                    else if (FindById(run, "WorkspaceReopenPane") is { Current.IsOffscreen: false } reopen)
+                    else if (stateName == "reopened")
                     {
                         await NativeKeyboardProof.ActivateAsync(handle);
                         await ClickToggleAsync("WorkspaceReopenPane", "WorkspaceTogglePane");
@@ -425,7 +429,7 @@ public sealed partial class GatewayFixtureUiTests
                         {
                             var expectedFocus = FindById(run, id)
                                 ?? throw new InvalidOperationException($"Missing title-bar focus target {id}.");
-                            Assert.Equal(run.AppProcessId, expectedFocus.Current.ProcessId);
+                            Assert.True(NativeUiOwnership.IsOwnedDescendant(window, expectedFocus, run.AppProcessId));
                             Assert.Equal(controlType, expectedFocus.Current.ControlType);
                             Assert.True(expectedFocus.Current.IsEnabled);
                             Assert.False(expectedFocus.Current.IsOffscreen);
@@ -443,7 +447,7 @@ public sealed partial class GatewayFixtureUiTests
                         {
                             if (AutomationElement.FocusedElement is not { } focused) return false;
                             var bounds = focused.Current.BoundingRectangle;
-                            return focused.Current.ProcessId == run.AppProcessId && focused.Current.HasKeyboardFocus
+                            return NativeUiOwnership.IsOwnedDescendant(window, focused, run.AppProcessId) && focused.Current.HasKeyboardFocus
                                 && !focused.Current.IsOffscreen && bounds.Width > 0 && bounds.Height > 0
                                 && content.Current.BoundingRectangle.Contains(bounds) && IsWithin(focused, content);
                         }

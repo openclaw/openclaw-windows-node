@@ -494,6 +494,20 @@ internal static class LocalAiManifestMigration
         }
     }
 
+    /// <summary>Reads caller-available bytes at an existing directory, including mounted volumes.</summary>
+    internal static long GetAvailableFreeSpace(string directory)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            string root = Path.GetPathRoot(directory) ?? throw new IOException("Missing volume root.");
+            return new DriveInfo(root).AvailableFreeSpace;
+        }
+
+        if (!GetDiskFreeSpaceEx(NormalizeCapacityPath(directory), out ulong available, out _, out _))
+            throw CreateNativeIOException("Could not inspect the Local AI destination volume.", Marshal.GetLastWin32Error());
+        return long.CreateSaturating(available);
+    }
+
     internal static string ResolveFinalDirectoryPathForComparison(string path)
     {
         if (!OperatingSystem.IsWindows())

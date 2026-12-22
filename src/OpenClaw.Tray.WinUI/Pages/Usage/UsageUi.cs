@@ -207,12 +207,6 @@ internal static class UsageUi
             .AccessibilityView(AccessibilityView.Raw);
     }
 
-    public static Element LegendItem(string label, ThemeRef fill, string? value = null) =>
-        HStack(6,
-            Border(null).Size(10, 10).CornerRadius(2).Background(fill).VAlign(VerticalAlignment.Center),
-            TextBlock(label).FontSize(12).Foreground(SecondaryText).VAlign(VerticalAlignment.Center),
-            value is null ? null : TextBlock(value).FontSize(12).FontWeight(FontWeights.SemiBold).VAlign(VerticalAlignment.Center));
-
     /// <summary>Small rounded label.</summary>
     public static Element Pill(string text, string automationId, bool critical = false) =>
         Border(TextBlock(text).FontSize(12).TextWrapping(TextWrapping.NoWrap).TextTrimming(TextTrimming.CharacterEllipsis).MaxWidth(220).ToolTip(text)

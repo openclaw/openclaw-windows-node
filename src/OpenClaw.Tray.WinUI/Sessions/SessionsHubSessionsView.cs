@@ -496,7 +496,8 @@ internal static class SessionsHubSessionsView
                 .Set("ItemContainerPointerOverBackground", Theme.Ref("SubtleFillColorTransparentBrush"))
                 .Set("ItemContainerPressedBackground", Theme.Ref("SubtleFillColorTransparentBrush"))
                 .Set("ItemContainerSelectedBackground", Theme.Ref("SubtleFillColorTransparentBrush")))
-            .IsTabStop(false)
+            // ItemsView needs a focusable container for arrow navigation between sessions.
+            .IsTabStop(item.Row is not null)
             .Set(container =>
             {
                 container.IsSelected = false;
