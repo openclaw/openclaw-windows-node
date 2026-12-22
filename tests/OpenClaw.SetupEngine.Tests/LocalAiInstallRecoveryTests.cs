@@ -1721,6 +1721,116 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.False(context.LocalAiManifestCreatedThisRun);
     }
 
+    [Theory]
+    [InlineData(1L << 20)]
+    [InlineData((2L << 30) - 1)]
+    [InlineData(null)]
+    public async Task RuntimeRepair_InsufficientOrUnknownSpaceStopsBeforeCleanupOrDownload(long? availableBytes)
+    {
+        using var temp = new TempDirectory();
+        using var environment = new EnvironmentScope("HF_HUB_CACHE", CacheRoot(temp.Path));
+        var paths = new LocalAiPaths(temp.Path);
+        var plan = CatalogPlan();
+        var receipt = CreateRetiredManifest(temp.Path, plan, "GPU-0");
+        await new LocalAiManifestStore(paths).SaveAsync(receipt);
+        var original = await File.ReadAllBytesAsync(paths.ManifestPath);
+        var context = CreateContext(temp.Path, confirmDestructive: false);
+        context.Config.LocalAi.Enabled = true;
+        context.Config.LocalAi.SelectedModelId = receipt.ModelCatalogId;
+        context.Config.LocalAi.InstalledReceiptModelId = receipt.ModelCatalogId;
+        // Even a healthy preflight snapshot cannot authorize a later write on a full drive.
+        var hardware = new HostHardwareInfo(Architecture.X64, 128L << 30, 100L << 30,
+            [new(GpuVendor.Nvidia, "Test GPU", 96L << 30, 96L << 30, CudaMajorVersion: 13, StableId: "GPU-0")],
+            false, new(100L << 30, 100L << 30, SharesVolume: false));
+        var preflight = new PreflightLocalAiHardwareStep(new RepairProbe(hardware));
+        Assert.Equal(StepOutcome.Success, (await preflight.ExecuteAsync(context, CancellationToken.None)).Outcome);
+        var reconcile = new ReconcileLocalAiInstallationStep(new LocalAiInstallReconciler(
+            new ValidRuntimeInspector(), new AcceptingModelVerifier()));
+        Assert.Equal(StepOutcome.Skipped, (await reconcile.ExecuteAsync(context, CancellationToken.None)).Outcome);
+        Assert.Null(context.LocalAiRuntimeInstall);
+        Assert.NotNull(context.LocalAiModelInstall);
+
+        string target = Path.GetDirectoryName(paths.ResolveContainedPath(
+            CreateManifest(temp.Path, plan, "GPU-0").ExecutablePath, "runtime"))!;
+        Directory.CreateDirectory(target);
+        string marker = Path.Combine(target, "existing.txt");
+        await File.WriteAllTextAsync(marker, "untouched");
+        int requests = 0;
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            requests++;
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        }));
+        var step = new AcquireLocalAiRuntimeStep(new LlamaRuntimeInstaller(client), directory =>
+        {
+            Assert.Equal(paths.RootDirectory, directory);
+            return availableBytes ?? throw new IOException("Runtime volume unavailable.");
+        });
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(0, requests);
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains(availableBytes.HasValue ? "2 GiB" : "Could not check free space", result.Message);
+        Assert.Equal("untouched", await File.ReadAllTextAsync(marker));
+        Assert.Equal(original, await File.ReadAllBytesAsync(paths.ManifestPath));
+    }
+
+    private sealed class RepairProbe(HostHardwareInfo hardware) : IHostHardwareProbe
+    {
+        public HostHardwareInfo Probe() => hardware;
+    }
+
+    [Fact]
+    public async Task RuntimeRepair_ReusesCachedArchivesAtReserveAndSkipsCheckForVerifiedRuntime()
+    {
+        using var temp = new TempDirectory();
+        using var environment = new EnvironmentScope("HF_HUB_CACHE", CacheRoot(temp.Path));
+        var set = CreateCacheTestSet("repair");
+        var plan = CatalogPlan() with { Runtime = set.Runtime };
+        var paths = new LocalAiPaths(temp.Path);
+        var context = CreateContext(temp.Path, confirmDestructive: false);
+        context.Config.LocalAi.Enabled = true;
+        context.LocalAiEligibility = new(LocalInferenceEligibilityStatus.Eligible,
+            LocalInferenceEligibilityFailureCode.None, LocalInferenceSelectionFailureCode.None,
+            plan, new GpuInfo(GpuVendor.Nvidia, "Test GPU", StableId: "GPU-0"), 0, 0, 0, 0);
+        using var firstClient = new HttpClient(new DelegateHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(request.RequestUri!.AbsolutePath.EndsWith("runtime.zip", StringComparison.Ordinal)
+                ? set.Binary : set.Dependency),
+        }));
+        var fresh = new AcquireLocalAiRuntimeStep(new LlamaRuntimeInstaller(
+            new LocalAiArtifactInstaller(firstClient, archiveCacheEnabled: true), new ValidRuntimeInspector()),
+            _ => throw new InvalidOperationException("Fresh installs use preflight disk admission."));
+        Assert.Equal(StepOutcome.Success, (await fresh.ExecuteAsync(context, CancellationToken.None)).Outcome);
+
+        await new LocalAiManifestStore(paths).SaveAsync(CreateManifest(temp.Path, plan, "GPU-0"));
+        using var client = new HttpClient(new DelegateHandler(_ =>
+            throw new InvalidOperationException("Verified runtime archives must not be downloaded.")));
+        var installer = new LlamaRuntimeInstaller(
+            new LocalAiArtifactInstaller(client, archiveCacheEnabled: true), new ValidRuntimeInspector());
+        string? checkedDirectory = null;
+        var acquire = new AcquireLocalAiRuntimeStep(installer, directory =>
+        {
+            checkedDirectory = directory;
+            return 2L << 30;
+        });
+        var reconcile = new ReconcileLocalAiInstallationStep(new LocalAiInstallReconciler(
+            new InvalidRuntimeInspector(), new AcceptingModelVerifier()));
+        Assert.Equal(StepOutcome.Skipped, (await reconcile.ExecuteAsync(context, CancellationToken.None)).Outcome);
+        Assert.NotNull(context.LocalAiModelInstall);
+        Assert.Null(context.LocalAiRuntimeInstall);
+        Assert.Equal(StepOutcome.Success, (await acquire.ExecuteAsync(context, CancellationToken.None)).Outcome);
+        Assert.Equal(paths.RootDirectory, checkedDirectory);
+        Assert.Equal(2, context.LocalAiRuntimeInstall!.ReusedCachedArchiveCount);
+
+        var reuse = new ReconcileLocalAiInstallationStep(new LocalAiInstallReconciler(
+            new ValidRuntimeInspector(), new AcceptingModelVerifier()));
+        Assert.Equal(StepOutcome.Success, (await reuse.ExecuteAsync(context, CancellationToken.None)).Outcome);
+        var noAcquisition = new AcquireLocalAiRuntimeStep(installer,
+            _ => throw new InvalidOperationException("Runtime reuse needs no disk admission."));
+        Assert.Equal(StepOutcome.Skipped, (await noAcquisition.ExecuteAsync(context, CancellationToken.None)).Outcome);
+    }
+
     [Fact]
     public async Task RuntimeInstall_ReusesVerifiedCacheAfterLocalAiRootRemoval()
     {
