@@ -37,6 +37,13 @@ public interface INativeSetupLocalAiHost
     Task WithdrawNativeAsync(CancellationToken ct);
     Task<SetupLocalAiUseResult> UseInstalledAsync(LocalAiInstallAndUseIntent intent, CancellationToken ct,
         IProgress<LocalAiSetupStage>? progress);
+
+    /// <summary>
+    /// Retries, explicitly, a native runtime start that a Use left incomplete with its Gateway route
+    /// unresolved, so the route is reconciled. Does nothing when no such start is pending.
+    /// </summary>
+    Task RetryIncompleteNativeStartAsync(CancellationToken ct, IProgress<LocalAiSetupStage>? progress) =>
+        Task.CompletedTask;
 }
 
 public sealed record LocalAiOnboardingSnapshot(
@@ -228,6 +235,21 @@ public sealed class LocalAiOnboardingUse(ISetupLocalAiHost host)
             Expected = null;
             throw;
         }
+    }
+
+    /// <summary>
+    /// Retries, explicitly, the native start that this Use left with its Gateway route unresolved.
+    /// The retry starts the runtime and can publish or withdraw the route, so it is tracked like the
+    /// Use itself: <see cref="DrainAsync"/> waits for it before setup releases its Gateway connection.
+    /// </summary>
+    public Task RetryIncompleteNativeStartAsync(CancellationToken ct, IProgress<LocalAiSetupStage>? progress = null)
+    {
+        if (Expected is null || host is not INativeSetupLocalAiHost native)
+            return Task.CompletedTask;
+        // An earlier retry may still be running; the drain must wait for every one of them.
+        var retry = native.RetryIncompleteNativeStartAsync(ct, progress);
+        _mutation = Task.WhenAll(_mutation, retry);
+        return retry;
     }
 
     public async Task DrainAsync()
