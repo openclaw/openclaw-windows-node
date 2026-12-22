@@ -1607,7 +1607,9 @@ public sealed partial class ConnectionPage : Page
                 items.Add(new SavedGatewayRow
                 {
                     Id = gw.Id,
-                    DisplayName = !string.IsNullOrEmpty(gw.FriendlyName) ? gw.FriendlyName! : gw.Url,
+                    DisplayName = !string.IsNullOrEmpty(gw.FriendlyName)
+                        ? gw.FriendlyName!
+                        : GatewayUrlHelper.SanitizeForDisplay(gw.Url),
                     Url = gw.Url,
                     IsActive = isActive,
                     LastConnectedRelative = FormatRelative(gw.LastConnected),

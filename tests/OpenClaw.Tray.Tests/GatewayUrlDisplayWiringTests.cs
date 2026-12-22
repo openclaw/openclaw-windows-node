@@ -36,6 +36,8 @@ public sealed class GatewayUrlDisplayWiringTests
         Assert.Contains("SetupCodePreview.Text = $\"→ {(decoded.Url is null ? \"?\" : GatewayUrlHelper.SanitizeForDisplay(decoded.Url))}", status);
         Assert.Contains("decoded.Token?[..Math.Min(8, decoded.Token?.Length ?? 0)]", status);
         Assert.Contains("GatewayUrlHelper.SanitizeForDisplay(decoded.Url)", page);
+        Assert.Contains("GatewayUrlHelper.SanitizeForDisplay(gw.Url)", page);
+        Assert.DoesNotContain("FriendlyName! : gw.Url", page);
         Assert.Contains("AddSetupCodePreviewUrl.Text = string.Format(LocalizationHelper.GetString(\"ConnectionPage_PreviewGateway\"), previewUrl)", page);
         Assert.Contains("decoded.Token!.Substring(0, Math.Min(8, decoded.Token.Length))", page);
         Assert.Contains("ScheduleConnectivityTest(decoded.Url)", page);
@@ -50,7 +52,10 @@ public sealed class GatewayUrlDisplayWiringTests
         var source = ReadSource("Pages", "ChatPage.xaml.cs");
         Assert.Contains("GatewayChatHelper.TryBuildChatUrl(credential.GatewayUrl, credential.Token", source);
         Assert.Contains("GatewayUrlHelper.SanitizeForDisplay(credential.GatewayUrl)", source);
+        Assert.Contains("GatewayUrlHelper.SanitizeForDisplay(gatewayUrl)", source);
         Assert.DoesNotContain("ChatPage_CannotConnectToGateway\"), credential.GatewayUrl)", source);
+        Assert.DoesNotContain("ChatPage_TimedOutChat\"), gatewayUrl)", source);
+        Assert.DoesNotContain("ChatPage_InvalidGatewayUrl\"), gatewayUrl)", source);
     }
 
     private static string ReadSource(string directory, string filename) => File.ReadAllText(Path.Combine(
