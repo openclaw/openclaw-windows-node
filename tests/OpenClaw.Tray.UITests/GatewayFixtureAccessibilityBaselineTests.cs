@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Globalization;
 using OpenClaw.TestSupport.Gateway;
 using OpenClaw.GatewayFixtureHost;
+using Windows.System;
 
 namespace OpenClaw.Tray.UITests;
 
@@ -814,56 +815,91 @@ public sealed partial class GatewayFixtureUiTests
     {
         await WithAppAsync(async run =>
         {
-            await run.InvokeAsync("app.navigate", new { page = "sessions" });
-            await WaitUiAsync(run, () => FindText(run, GatewayScenario.MainTitle) is not null
-                && FindText(run, GatewayScenario.LongTitle) is not null, "two sessions");
-            AutomationElement Row(string title)
+            const string main = GatewayScenario.MainTitle;
+            const string later = GatewayScenario.LongTitle;
+            static string Open(string title) => $"Open {title} in chat";
+            static string More(string title) => $"More actions for {title}";
+
+            AutomationElement? Row(string title)
             {
-                var node = FindText(run, title)!;
-                while (node.Current.ControlType != ControlType.ListItem)
-                    node = TreeWalker.ControlViewWalker.GetParent(node) ?? throw new InvalidOperationException("Session title has no ListItem ancestor.");
+                var node = FindText(run, title);
+                while (node is not null && node.Current.ControlType != ControlType.ListItem)
+                    node = TreeWalker.ControlViewWalker.GetParent(node);
                 return node;
             }
-            var first = Row(GatewayScenario.MainTitle);
-            var second = Row(GatewayScenario.LongTitle);
-            AutomationElement Action(AutomationElement row, string name) => row.FindFirst(TreeScope.Descendants, new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                new PropertyCondition(AutomationElement.NameProperty, name)))
-                ?? throw new InvalidOperationException($"Missing {name} on session row.");
-            Assert.False(Automation.Compare(Action(first, "Open in chat"), Action(second, "Open in chat")));
-            Assert.False(Automation.Compare(Action(first, "More actions"), Action(second, "More actions")));
-            var window = AppWindows(run).Single(w => w.FindFirst(TreeScope.Descendants,
-                new PropertyCondition(AutomationElement.AutomationIdProperty, "SessionsPageMarker")) is not null);
-            var hwnd = new IntPtr(window.Current.NativeWindowHandle);
-            await NativeKeyboardProof.ActivateAsync(hwnd);
-            if (first.TryGetCurrentPattern(ScrollItemPattern.Pattern, out var scroll)) ((ScrollItemPattern)scroll).ScrollIntoView();
-            first.SetFocus();
-            await WaitUiAsync(run, () => Automation.Compare(first, AutomationElement.FocusedElement), "first session row focused");
-            var previous = AutomationElement.FocusedElement.GetRuntimeId();
-            NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Down);
-            await WaitUiAsync(run, () => AutomationElement.FocusedElement is { } next
-                && !next.GetRuntimeId().SequenceEqual(previous), "focus changes after Down");
-            var focused = AutomationElement.FocusedElement;
-            output.WriteLine($"After Down: name=[{focused.Current.Name}] type=[{focused.Current.ControlType.ProgrammaticName}] id=[{focused.Current.AutomationId}].");
-            Assert.True(Automation.Compare(second, focused), "Down from the first row should reach the second row.");
-            foreach (var expected in new[] { "Open in chat", "More actions" })
+
+            async Task<AutomationElement> ActionAsync(string title, string name)
             {
-                previous = focused.GetRuntimeId();
-                NativeKeyboardProof.Press(hwnd, Windows.System.VirtualKey.Tab);
-                await WaitUiAsync(run, () => AutomationElement.FocusedElement is { } next
-                    && !next.GetRuntimeId().SequenceEqual(previous), "next session action focus");
-                focused = AutomationElement.FocusedElement;
-                output.WriteLine($"After Tab: name=[{focused.Current.Name}] type=[{focused.Current.ControlType.ProgrammaticName}].");
-                var expectedPeer = second.FindFirst(TreeScope.Descendants, new AndCondition(
+                AutomationElement? button = null;
+                await WaitUiAsync(run, () => (button = Row(title)?.FindFirst(TreeScope.Descendants, new AndCondition(
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                    new PropertyCondition(AutomationElement.NameProperty, expected)));
-                Assert.NotNull(expectedPeer);
-                Assert.True(Automation.Compare(expectedPeer, focused), $"Tab should reach this row's {expected} action.");
+                    new PropertyCondition(AutomationElement.NameProperty, name)))) is { Current.IsEnabled: true }, $"{name} on {title}");
+                return button!;
             }
+
+            async Task ExpandAsync(string key)
+            {
+                var row = await WaitForElementByIdAsync(run, "SessionsHubRow:" + key, "session expander");
+                var pattern = (ExpandCollapsePattern)row.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+                if (pattern.Current.ExpandCollapseState == ExpandCollapseState.Collapsed)
+                    pattern.Expand();
+            }
+            await run.InvokeAsync("app.navigate", new { page = "sessions" });
+            AutomationElement? first = null, second = null;
+            await WaitUiAsync(run, () => (first = Row(main)) is not null && (second = Row(later)) is not null, "two sessions");
+            var firstOpen = await ActionAsync(main, Open(main));
+            Assert.False(Automation.Compare(firstOpen, await ActionAsync(later, Open(later))));
+            var hwnd = new IntPtr(SettingsWindow(run).Current.NativeWindowHandle);
+            async Task PressToAsync(VirtualKey key, AutomationElement expected, bool shift = false)
+            {
+                var previous = AutomationElement.FocusedElement.GetRuntimeId();
+                NativeKeyboardProof.Press(hwnd, key, shift: shift);
+                AutomationElement? focused = null;
+                await WaitUiAsync(run, () => (focused = AutomationElement.FocusedElement) is not null
+                    && !focused.GetRuntimeId().SequenceEqual(previous), $"focus changes after {key}");
+                output.WriteLine($"After {(shift ? "Shift+" : "")}{key}: name=[{focused!.Current.Name}] type=[{focused.Current.ControlType.ProgrammaticName}] id=[{focused.Current.AutomationId}].");
+                Assert.True(Automation.Compare(expected, focused), $"Expected {expected.Current.Name} after {key}.");
+            }
+
+            await NativeKeyboardProof.ActivateAsync(hwnd);
+            if (first!.TryGetCurrentPattern(ScrollItemPattern.Pattern, out var scroll)) ((ScrollItemPattern)scroll).ScrollIntoView();
+            firstOpen.SetFocus();
+            await WaitUiAsync(run, () => Automation.Compare(firstOpen, AutomationElement.FocusedElement), "first Open action focused");
+            await PressToAsync(VirtualKey.Tab, await WaitForElementByIdAsync(run, "SessionsHubRow:" + GatewayScenario.MainSessionKey, "first header"), shift: true);
+            await PressToAsync(VirtualKey.Down, second!);
+            await PressToAsync(VirtualKey.Up, first);
+            await PressToAsync(VirtualKey.Down, second!);
+
+            // Open is in the header. More follows the editing commands in the expanded row.
+            await PressToAsync(VirtualKey.Tab, await WaitForElementByIdAsync(run, "SessionsHubRow:" + GatewayScenario.LongSessionKey, "second header"));
+            NativeKeyboardProof.Press(hwnd, VirtualKey.Space);
+            await ActionAsync(later, More(later));
+            foreach (var expected in new[] { Open(later), "Rename…", "Pin session", "Mark as unread", "Archive session", More(later) })
+                await PressToAsync(VirtualKey.Tab, await ActionAsync(later, expected));
+            CaptureSessionsWindow(run, "sessions-keyboard-more.png");
+
+            var editor = await WaitForElementByIdAsync(run, "SessionsHubLabel", "expanded editor");
+            editor.SetFocus();
+            await WaitUiAsync(run, () => Automation.Compare(editor, AutomationElement.FocusedElement), "editor focused");
+            string Edited() => ((ValuePattern)editor.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+            foreach (var key in new[] { VirtualKey.Up, VirtualKey.Down })
+            {
+                NativeKeyboardProof.Press(hwnd, key);
+                NativeKeyboardProof.Press(hwnd, VirtualKey.A, control: true);
+                NativeKeyboardProof.TypeText(hwnd, "x");
+                await WaitUiAsync(run, () => Edited() == "x" || !Automation.Compare(editor, AutomationElement.FocusedElement), $"editor input after {key}");
+                Assert.True(Automation.Compare(editor, AutomationElement.FocusedElement), $"{key} moved focus out of the name editor.");
+                NativeKeyboardProof.Press(hwnd, VirtualKey.Z, control: true);
+                await WaitUiAsync(run, () => Edited() == later, "draft restored");
+            }
+
+            await ExpandAsync(GatewayScenario.MainSessionKey);
+            Assert.False(Automation.Compare(await ActionAsync(main, More(main)), await ActionAsync(later, More(later))));
+            var refresh = await WaitForElementByIdAsync(run, "SessionsPageRefresh", "Refresh sessions button");
+            Assert.Equal(ControlType.Button, refresh.Current.ControlType);
+            Assert.Equal("Refresh", refresh.Current.Name);
             var occurrence = run.Gateway.Requests.Count(r => r.Method == "sessions.list") + 1;
-            Invoke(FindInApp(run, new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-                new PropertyCondition(AutomationElement.NameProperty, "Refresh sessions")))!);
+            Invoke(refresh);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await run.Gateway.WaitForCompletedRequestAsync("sessions.list", occurrence: occurrence, cancellationToken: deadline.Token);
             await WaitUiAsync(run, () => FindText(run, GatewayScenario.MainTitle) is not null
@@ -873,8 +909,9 @@ public sealed partial class GatewayFixtureUiTests
             await run.InvokeAsync("app.navigate", new { page = "sessions" });
             await WaitUiAsync(run, () => FindText(run, GatewayScenario.MainTitle) is not null
                 && FindText(run, GatewayScenario.LongTitle) is not null, "sessions after re-entry");
-            Assert.NotNull(Action(Row(GatewayScenario.MainTitle), "Open in chat"));
-            Assert.NotNull(Action(Row(GatewayScenario.LongTitle), "More actions"));
+            await ActionAsync(main, Open(main));
+            await ExpandAsync(GatewayScenario.LongSessionKey);
+            await ActionAsync(later, More(later));
         }, scenario: GatewayScenario.CreateAccessibilityBaseline());
     }
 

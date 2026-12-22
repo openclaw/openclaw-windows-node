@@ -240,7 +240,6 @@ internal static class AutomationsVisuals
     internal const string GlyphRepeat = "\uE8EE";
     internal const string GlyphStopwatch = "\uE916";
     internal const string GlyphCommand = "\uE756";
-    internal const string AutomationsIcon = "ms-appx:///Assets/SidebarIcons/Cron.svg";
 
     /// <summary>Hue, tinted fill and glyph for a schedule kind (Themes/AutomationsResources.xaml).</summary>
     internal readonly record struct KindTone(ThemeRef Brush, ThemeRef Fill, string Glyph);
@@ -359,12 +358,6 @@ internal static class AutomationsVisuals
                     .HAlign(HorizontalAlignment.Center).VAlign(VerticalAlignment.Center))
             .AccessibilityView(Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
     }
-
-    /// <summary>The colourful Automations artwork, or its Fluent glyph in high contrast.</summary>
-    internal static Element AppIcon(bool highContrast, double size) =>
-        highContrast
-            ? Glyph(GlyphCalendar, size * 0.8, Theme.PrimaryText)
-            : Image(AutomationsIcon).Size(size, size).AccessibilityHidden();
 }
 
 /// <summary>Rendering preferences read once at the root and threaded to static builders.</summary>
