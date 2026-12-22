@@ -793,7 +793,8 @@ internal sealed class LocalAiGatewayLifecycle(
             }
             _store.Save(binding);
             var guarded = new JournaledTransport(new(target, transport), _store, binding,
-                reason == LocalAiQuiesceReason.Teardown);
+                reason, async proofCt => (await new GatewayAiSetupClient(transport)
+                    .VerifyConfiguredAsync(binding.ModelRef, proofCt).ConfigureAwait(false)).Ok);
             var coordinator = new LocalAiGatewayProviderCoordinator(guarded, _credentials.GetOrCreate, logger, getString);
             var ownedInstall = install with { Manifest = install.Manifest with { GatewayFallbackModel = binding.PreviousPrimary } };
             ct.ThrowIfCancellationRequested();
@@ -893,7 +894,8 @@ internal sealed class LocalAiGatewayLifecycle(
 
     private sealed class JournaledTransport(
         LocalAiGatewayRpcConfigurationTransport rpc, LocalAiNativeBindingStore store,
-        LocalAiNativeBinding binding, bool teardown) : ILocalAiGatewayAtomicConfigurationTransport
+        LocalAiNativeBinding binding, LocalAiQuiesceReason? reason, Func<CancellationToken, Task<bool>> provesCredential)
+        : ILocalAiGatewayAtomicConfigurationTransport
     {
         private LocalAiNativeBinding _binding = binding;
         private bool _applied;
@@ -961,7 +963,7 @@ internal sealed class LocalAiGatewayLifecycle(
             CancellationToken ct, IReadOnlyList<string>? replacePaths = null)
         {
             var outgoing = JsonNode.Parse(patch.GetRawText())!.AsObject();
-            if (teardown && _binding.AddedAllowlistEntry)
+            if (reason == LocalAiQuiesceReason.Teardown && _binding.AddedAllowlistEntry)
             {
                 var agents = outgoing["agents"] as JsonObject ?? new JsonObject();
                 if (outgoing["agents"] is null) outgoing["agents"] = agents;
@@ -994,8 +996,30 @@ internal sealed class LocalAiGatewayLifecycle(
                 // revision is adopted only when it left this route exactly as the write's base saw it.
                 store.Save(_binding);
                 var fresh = await rpc.CaptureAsync(ct).ConfigureAwait(false);
-                bool unchanged = SameOwnedRoute(_binding,
-                    JsonNode.Parse(expected.Config.GetRawText())!, JsonNode.Parse(fresh.Config.GetRawText())!);
+                var before = JsonNode.Parse(expected.Config.GetRawText())!;
+                bool unchanged = SameOwnedRoute(_binding, before, JsonNode.Parse(fresh.Config.GetRawText())!);
+                // An endpoint cycle republishes Companion's provider right after, so a key-only edit cannot survive it with or without this race.
+                if (unchanged && reason != LocalAiQuiesceReason.EndpointCycle &&
+                    before["models"]?["providers"]?["llamacpp"]?["apiKey"]?.ToString() ==
+                    LocalAiGatewayProviderDefinition.CliRedactedApiKey)
+                {
+                    // A masked key reads the same after another writer edits it. A teardown removal is never
+                    // retried over it; a provider write retries only once the listener proves the Gateway
+                    // still sends this credential and nothing changed meanwhile.
+                    unchanged = false;
+                    if (outgoing["models"]?["providers"]?["llamacpp"] is JsonObject)
+                    {
+                        try
+                        {
+                            unchanged = await provesCredential(ct).ConfigureAwait(false) &&
+                                (await rpc.CaptureAsync(ct).ConfigureAwait(false)).Hash == fresh.Hash;
+                        }
+                        // An unproven credential only forgoes the retry; the rejected write changed nothing.
+                        catch (GatewayConnectionLostException) when (!ct.IsCancellationRequested) { }
+                        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or
+                            IOException or UnauthorizedAccessException or TimeoutException) { }
+                    }
+                }
                 if (unchanged)
                 {
                     _binding = _binding with { ConfigHash = fresh.Hash };
