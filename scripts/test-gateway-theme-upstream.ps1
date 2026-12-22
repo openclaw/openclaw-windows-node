@@ -92,11 +92,7 @@ try {
 
     # A new upstream theme can carry its own circular geometry. Exercise the real Edge generator,
     # not a mock of its computed colors, radii or catalog. All source reads are local fixtures.
-    function gh {
-        $global:LASTEXITCODE = 0
-        switch (($args[-1] -split '\?')[0]) {
-            'repos/openclaw/openclaw/contents/packages/gateway-protocol/src/theme.ts' {
-                @'
+    $protocol = @'
 const BUILTIN_THEMES = [
   { id: "claw", name: "Claw", description: "Default" },
   { id: "fixture", name: "Fixture",
@@ -104,10 +100,15 @@ const BUILTIN_THEMES = [
     description: "Custom corners" }
 ];
 '@
-            }
-            'repos/openclaw/openclaw/contents/packages/gateway-protocol/src/theme-ids.ts' {
-                'const BUILTIN_THEME_IDS = ["claw", "fixture"];'
-            }
+    $ids = 'const BUILTIN_THEME_IDS = ["claw", "fixture"];'
+    function gh {
+        $global:LASTEXITCODE = 0
+        if (-not $args[-1].EndsWith("?ref=$('d' * 40)")) { throw "Unexpected ref: $($args[-1])" }
+        switch (($args[-1] -split '\?')[0]) {
+            'repos/openclaw/openclaw/contents/packages/gateway-protocol/src/theme.ts' { $protocol }
+            'repos/openclaw/openclaw/contents/packages/gateway-protocol/src/theme-ids.ts' { $ids }
+            'repos/openclaw/openclaw/contents/packages/gateway-protocol/src/theme-builtins.ts' { $builtins }
+            'repos/openclaw/openclaw/contents/packages/gateway-protocol/src/theme-builtin-branding.ts' { $overrides }
             'repos/openclaw/openclaw/contents/ui/src/styles/base.css' {
                 $tokens = 'bg bg-content bg-accent card popover bg-hover text text-strong muted border border-strong accent accent-hover accent-foreground primary primary-foreground ring destructive danger ok warn info chat-composer-surface inline-code-bg bg-elevated panel accent-subtle'.Split()
                 ':root {' + (($tokens | ForEach-Object { "--${_}:#123456;" }) -join '') +
@@ -127,6 +128,80 @@ const BUILTIN_THEMES = [
     Assert-True ([regex]::Matches($generated, 'RadiusSm: 6,\s+RadiusMd: 10,\s+CornerScale: 1,').Count -eq 2) 'Both default modes use circular geometry, not the Edge squircle scale.'
     Assert-True ([regex]::Matches($generated, 'RadiusSm: 2,\s+RadiusMd: 4,\s+CornerScale: 0.25,').Count -eq 2) 'Both modes of a new theme retain its custom corners.'
     & $generator @options -VerifyCatalog
+
+    # The split catalog applies branding after the descriptor literals. Compare against the
+    # inline table above, not a table generated from the same split fixture.
+    $protocol = 'export { BUILTIN_THEMES } from "./theme-builtins.js";'
+    $builtins = @'
+import { builtinThemeBrandingOverrides } from "./theme-builtin-branding.js";
+import type { ThemeDescriptor } from "./theme.js";
+export const BUILTIN_THEMES: readonly ThemeDescriptor[] = /* @__PURE__ */ (
+  [
+    { id: "claw", name: "Claw", description: "Default" },
+    { id: "fixture", name: "Fixture", description: "Custom corners" },
+  ] satisfies Array<Omit<ThemeDescriptor, "source" | "modes">>
+).map<ThemeDescriptor>((theme) =>
+  Object.assign(theme, builtinThemeBrandingOverrides(theme.id), {
+    source: "builtin",
+    modes: ["light", "dark"],
+  } satisfies Pick<ThemeDescriptor, "source" | "modes">),
+);
+'@
+    $overrides = @'
+export function resolveThemeBranding(source: ThemeDescriptor | undefined): ThemeBranding {
+  const mascot = source?.mascot ?? "claw";
+  return {
+    mascot,
+    brandName: source?.brandName ?? "OpenClaw",
+    brandIcon: source?.brandIcon ?? (mascot === "claw" ? "claw" : "mark"),
+    workingIndicator: source?.workingIndicator ?? (mascot === "claw" ? "claw" : "dots"),
+  };
+}
+
+export function builtinThemeBrandingOverrides(theme: ThemeId | "custom") {
+  if (theme === "fixture") {
+    return {
+      mascot: "none",
+      brandIcon: "mark",
+      workingIndicator: "dots",
+      lobsterdex: false,
+    } as const;
+  }
+  return undefined;
+}
+'@
+    & $generator @options -VerifyCatalog
+    $validOverrides = $overrides
+    $overrides = $validOverrides.Replace('workingIndicator: "dots"', 'workingIndicator: "brand"')
+    Assert-Throws { & $generator @options -VerifyCatalog } 'inventory or branding differs'
+    $overrides = $validOverrides.Replace('source?.mascot ?? "claw"', 'source?.mascot ?? "none"')
+    Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported resolveThemeBranding'
+    $overrides = $validOverrides.Replace('theme === "fixture"', 'theme === "missing" || theme === "fixture"')
+    Assert-Throws { & $generator @options -VerifyCatalog } 'unknown builtinThemeBrandingOverrides id'
+    foreach ($overrides in @(
+        $validOverrides.Replace('theme === "fixture"', 'isSpecial(theme)'),
+        $validOverrides.Replace('return undefined;', 'return getOtherBranding();'),
+        $validOverrides.Replace('brandIcon: "mark",', ''),
+        $validOverrides.Replace('workingIndicator: "dots"', 'workingIndicator: indicator')
+    )) {
+        Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported builtinThemeBrandingOverrides'
+    }
+    $overrides = $validOverrides.Replace('workingIndicator: "dots"', 'workingIndicator: "spinner"')
+    Assert-Throws { & $generator @options -VerifyCatalog } 'unknown working indicator'
+    $overrides = $validOverrides
+    $validBuiltins = $builtins
+    foreach ($builtins in @(
+        $validBuiltins.Replace('builtinThemeBrandingOverrides(theme.id),', ''),
+        $validBuiltins.Replace('description: "Default"', 'description: getDescription()'),
+        $validBuiltins.Replace('name: "Claw"', 'name: "A \"Claw\""'),
+        $validBuiltins.Replace('] satisfies Array', '...extraThemes] satisfies Array')
+    )) {
+        Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported BUILTIN_THEMES'
+    }
+    $builtins = $validBuiltins
+    $ids = 'const BUILTIN_THEME_IDS = ["fixture", "claw"];'
+    Assert-Throws { & $generator @options -VerifyCatalog } 'disagree'
+    $ids = 'const BUILTIN_THEME_IDS = ["claw", "fixture"];'
     foreach ($damaged in @(
         $generated.Replace('        new("fixture", "Fixture",', '        new("other", "Other",'),
         $generated.Replace('Mascot: "none", BrandIcon: "mark", WorkingIndicator: "dots"', 'Mascot: "claw", BrandIcon: "claw", WorkingIndicator: "claw"')
