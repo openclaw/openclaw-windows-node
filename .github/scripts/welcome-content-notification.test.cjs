@@ -230,6 +230,86 @@ test("hint literals, added and removed welcome keys, and translation segment ali
   assert.ok(!result.changedKeys.includes("fr:chat.welcome.recentSessions"));
 });
 
+const header = { source_path: "ui/src/i18n/locales/fr.ts", src_lang: "en", tgt_lang: "fr" };
+const recentKey = "chat.welcome.recentSessions";
+const recentRow = [recentKey, "Recent chats", "Conversations récentes", "2026-09-04T08:05:26.979Z"];
+const jsonl = (...rows) => rows.map((row) => JSON.stringify(row)).join("\n");
+
+test("compact rows match object translations, prefer fresh primary IDs and normalize alias sources", async () => {
+  const h = receiver();
+  const file = ".i18n/fr.tm.jsonl";
+  const entry = JSON.parse(h.state.sources[before][file]);
+  h.state.sources[before][file] = jsonl({ ...entry, translated: "Replaced" }, entry);
+  await h.send();
+  h.state.head = after;
+  const alias = ["other", " Recent  chats ", recentRow[2], recentRow[3], "unused", recentKey];
+  const competing = ["first", "Recent chats", "Different", recentRow[3], recentKey];
+  for (const rows of [
+    [recentRow, competing], [competing, recentRow], [competing, alias],
+    [[recentKey, "Old", "Stale", recentRow[3]], alias],
+  ]) {
+    h.state.sources[after][file] = jsonl(header, ...rows);
+    assert.equal((await h.send({ reportOnly: true })).action, "unchanged");
+  }
+  h.state.sources[after][file] = jsonl(header, [recentKey, "Old", "Stale", recentRow[3]]);
+  assert.deepEqual((await h.send()).changedKeys, ["fr:" + recentKey]);
+  h.state.sources[after][file] = "";
+  assert.equal((await h.send()).action, "unchanged");
+});
+
+// Captured with the object-only reader on the compact French fixture.
+const fallbackFingerprint = "e17106155215c1078f723f081ea11dc026786a5cfbb5dfb612a355cdcd8effc6";
+function legacyMarker(fingerprint = fallbackFingerprint) {
+  return { user: { id: 41898282 }, body: `<!-- upstream-welcome-copy:v1:${before}:${fingerprint} -->\n` };
+}
+
+test("a verified English-fallback marker compares corrected copy without a migration notice", async () => {
+  const h = receiver();
+  const file = ".i18n/fr.tm.jsonl";
+  h.state.comments.push(legacyMarker());
+  h.state.sources[before][file] = h.state.sources[after][file] = jsonl(header, recentRow);
+  const result = await h.send();
+  assert.equal(result.action, "unchanged");
+  assert.notEqual(result.fingerprint, fallbackFingerprint);
+  h.state.head = after;
+  assert.equal((await h.send()).action, "unchanged");
+  assert.equal(h.state.writes.length, 0);
+  h.state.sources[after][file] = jsonl(header, [recentKey, "Recent chats", "Chats récents", recentRow[3]]);
+  assert.deepEqual((await h.send()).changedKeys, ["fr:" + recentKey]);
+  assert.equal((await h.send()).action, "unchanged");
+  assert.equal(h.state.writes.length, 1);
+});
+
+test("only a verified marker can report a real change back to English", async () => {
+  const h = receiver();
+  const file = ".i18n/fr.tm.jsonl";
+  h.state.comments.push(legacyMarker());
+  h.state.head = after;
+  h.state.sources[after][file] = "";
+  await assert.rejects(h.send(), /baseline no longer matches/);
+  h.state.sources[before][file] = jsonl(header, recentRow);
+  h.state.comments[0] = legacyMarker("0".repeat(64));
+  await assert.rejects(h.send(), /baseline no longer matches/);
+  assert.equal(h.state.writes.length, 0);
+  h.state.comments[0] = legacyMarker();
+  assert.deepEqual((await h.send()).changedKeys, ["fr:" + recentKey]);
+});
+
+test("unsupported translation memories fail before recording a baseline", async () => {
+  const entry = JSON.parse(sources()[".i18n/fr.tm.jsonl"]);
+  for (const rows of [
+    [recentRow], [{}], [null], [{ ...header, tgt_lang: "nl" }, recentRow],
+    [header, recentRow.slice(0, 3)], [header, [...recentRow, 1]], [header, recentRow, recentRow],
+    [header, [recentKey, "Recent chats", " ", recentRow[3]]], [header, entry], [entry, header],
+    [{ ...entry, segment_ids: "not an array" }], [{ ...entry, text_hash: undefined }],
+  ]) {
+    const h = receiver();
+    h.state.sources[before][".i18n/fr.tm.jsonl"] = jsonl(...rows);
+    await assert.rejects(h.send(), /translation memory/i);
+    assert.equal(h.state.writes.length, 0);
+  }
+});
+
 test("report-only and disabled-write observations never establish or advance a notification baseline", async () => {
   const h = receiver();
   assert.equal((await h.send({ reportOnly: true })).action, "baseline-needed");
