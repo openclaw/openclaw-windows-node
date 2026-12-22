@@ -1335,6 +1335,7 @@ public sealed class NativeLocalAiLifecycleTests
     [InlineData("upgrade", "key-during-proof", LocalAiQuiesceReason.Teardown)]
     [InlineData("published", "key-only", LocalAiQuiesceReason.Teardown)]
     [InlineData("published", "key-only", LocalAiQuiesceReason.EndpointCycle)]
+    [InlineData("republish", "key-only", LocalAiQuiesceReason.EndpointCycle)]
     public async Task StaleRetryBehindAMaskedKeyKeepsAKeyEditUnlessACycleReplacesIt(
         string start, string change, LocalAiQuiesceReason? later)
     {
@@ -1347,7 +1348,7 @@ public sealed class NativeLocalAiLifecycleTests
             await fixture.Lifecycle.PrepareStartAsync(fixture.Install, default);
         }
         else await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
-        if (start == "published") Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        if (start is "published" or "republish") Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
         int writes = fixture.Rpc.Writes;
         string credential = fixture.Lifecycle.GetApiKey()!;
         ReadMasked(fixture);
@@ -1370,23 +1371,26 @@ public sealed class NativeLocalAiLifecycleTests
             ? config => config["models"]!["providers"]!["llamacpp"]!["apiKey"] = "placeholder-other-key"
             : config => config["gateway"] = new JsonObject { ["nodes"] = new JsonObject { ["fileAccess"] = "policy" } };
 
-        if (start == "published")
+        if (start is "published" or "republish")
         {
-            // The race hits the withdrawal itself.
-            var withdrawn = await fixture.Lifecycle.QuiesceAsync(fixture.Install, later!.Value);
+            // The race hits the withdrawal itself. Start/resume withdraws for republication; a refresh
+            // conflict withdraws with a plain endpoint cycle and never republishes.
+            var withdrawn = start == "republish"
+                ? await fixture.Lifecycle.QuiesceForRepublishAsync(fixture.Install, default)
+                : await fixture.Lifecycle.QuiesceAsync(fixture.Install, later!.Value);
 
             Assert.Equal(1, fixture.Rpc.Rejections);
             Assert.False(fixture.Store.Load()!.Pending);
-            if (later == LocalAiQuiesceReason.EndpointCycle)
+            if (start == "republish")
             {
-                // The cycle republishes Companion's provider next, so its withdrawal is retried once.
+                // Companion's provider is republished right after, so the withdrawal is retried once.
                 Assert.True(withdrawn.Success, withdrawn.Detail);
                 Assert.Equal(writes + 1, fixture.Rpc.Writes);
                 Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
                 Assert.Equal(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
                 return;
             }
-            // A stop is never retried over a masked key: the edited provider survives.
+            // A stop or a non-republishing cycle is never retried over a masked key: the edit survives.
             Assert.False(withdrawn.Success);
             Assert.Equal(writes, fixture.Rpc.Writes);
             Assert.Equal(before, fixture.Store.Load()!.ConfigHash);

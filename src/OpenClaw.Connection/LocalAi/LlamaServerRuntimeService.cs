@@ -648,7 +648,8 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             quiesced = await QuiesceRouteAsync(
                     install,
                     LocalAiQuiesceReason.EndpointCycle,
-                    cancellationToken)
+                    cancellationToken,
+                    republishes: true)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -1593,12 +1594,14 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
     private async Task<LocalAiEndpointLifecycleResult> QuiesceRouteAsync(
         LocalAiResolvedInstall install,
         LocalAiQuiesceReason reason,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool republishes = false)
     {
         _gatewayRouteRequiresResolution = true;
 
-        LocalAiEndpointLifecycleResult result = await _options.EndpointLifecycle
-            .QuiesceAsync(install, reason, cancellationToken)
+        LocalAiEndpointLifecycleResult result = await (republishes
+            ? _options.EndpointLifecycle.QuiesceForRepublishAsync(install, cancellationToken)
+            : _options.EndpointLifecycle.QuiesceAsync(install, reason, cancellationToken))
             .ConfigureAwait(false);
         if (reason == LocalAiQuiesceReason.Teardown && result.Success)
             _gatewayRouteRequiresResolution = false;

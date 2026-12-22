@@ -118,6 +118,10 @@ public interface ILocalAiEndpointLifecycle
         LocalAiQuiesceReason reason = LocalAiQuiesceReason.Teardown,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Withdraws routing for an endpoint cycle whose caller republishes Companion's provider right after.</summary>
+    Task<LocalAiEndpointLifecycleResult> QuiesceForRepublishAsync(LocalAiResolvedInstall install,
+        CancellationToken cancellationToken) => QuiesceAsync(install, LocalAiQuiesceReason.EndpointCycle, cancellationToken);
+
     /// <summary>Publishes managed routing for a verified Local AI endpoint.</summary>
     Task<LocalAiEndpointLifecycleResult> PublishAsync(
         LocalAiResolvedInstall install,
