@@ -39,9 +39,11 @@ public sealed class OnboardingAiPageTests(UIThreadFixture ui, ITestOutputHelper 
             Assert.Equal(Visibility.Collapsed, Find<StackPanel>(page, "LocalAiSection").Visibility);
             await InvokeCardAsync(Find<SetupActionCard>(page, "ApiKeysButton"));
             Find<ComboBox>(page, "ApiProviderPicker").SelectedIndex = 0;
-            Find<PasswordBox>(page, "ApiKeyInput").Password = "synthetic-navigation-never-submitted";
+            var input = Find<PasswordBox>(page, "ApiKeyInput");
+            input.Password = Find<TextBlock>(page, "TitleText").Text;
+            Assert.NotEmpty(input.Password);
             await BackToPathsAsync(page);
-            Assert.Equal("", Find<PasswordBox>(page, "ApiKeyInput").Password);
+            Assert.Empty(input.Password);
             await SelectPathAsync(page, AiSetupConnectionPath.LocalModel);
             Assert.Equal("Use a local model", Find<TextBlock>(page, "TitleText").Text);
             Assert.Equal(Visibility.Visible, Find<StackPanel>(page, "LocalAiSection").Visibility);
