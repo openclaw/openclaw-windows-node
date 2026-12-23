@@ -20,7 +20,7 @@ internal sealed record ReactorConversationPanelHostProps(
     ChatTimelinePresentationContext? Timeline = null, Element? Subagents = null,
     DashboardsPageState? Dashboards = null, Element? Files = null,
     Func<ChatWorkspaceFileRequest, CancellationToken, Task<ChatWorkspaceFileResult>>? LoadWorkspaceFile = null,
-    Element? Launcher = null);
+    Element? Launcher = null, ChatMarkdownLinkActionCallbacks? LinkActions = null);
 
 /// <summary>Applies native tab selection, split or expanded sizing, compact presentation and focus.</summary>
 internal sealed class ReactorConversationPanelHost : Component<ReactorConversationPanelHostProps>
@@ -249,8 +249,14 @@ internal sealed class ReactorConversationPanelHost : Component<ReactorConversati
                 if (ReferenceEquals(state.TabStrip, control)) state.SetTabStrip(null);
             });
 
-        var bodies = tabs.Select(slot =>
-            ChatMotion.Host(Border(slot switch
+        Element Body(bool shown, Element content, string key) =>
+            ChatMotion.Host(Border(content).IsVisible(shown))
+                // A tab that becomes the selected one fades its body in; the strip itself moves natively.
+                .EnterWhenShown(shown, new System.Numerics.Vector3(0, TabBodyRise, 0), TabBodyRevealMilliseconds,
+                    onFirstRender: true)
+                .WithKey(key);
+        var bodies = tabs.Where(slot => !ChatConversationPanelState.IsBrowserSlot(slot)).Select(slot =>
+            Body(slot == selected, slot switch
                 {
                     ChatConversationPanelState.SubagentsSlot => Props.Subagents ?? Empty(),
                     ChatConversationPanelState.DashboardSlot => DashboardBody(state.Dashboard, Props.Dashboards),
@@ -258,24 +264,39 @@ internal sealed class ReactorConversationPanelHost : Component<ReactorConversati
                     ChatConversationPanelState.FileSlot => state.File is { } file
                         ? Component<ReactorChatWorkspaceFile, ReactorChatWorkspaceFileProps>(new(file, Props.LoadWorkspaceFile))
                         : TextBlock(Text("Unavailable")).TextWrapping(TextWrapping.Wrap).Margin(16),
+                    _ when state.ReaderTabForSlot(slot) is { } reader =>
+                        Component<ChatLinkReaderPanel, ChatLinkReaderPanelProps>(
+                            new(reader, Props.LinkActions ?? throw new InvalidOperationException(
+                                "Reader panels require the current chat link actions."))),
                     _ => state.Details is { } request && state.Resolve(request) is { } entry
                         ? ToolCallCardRenderer.BuildPanelDetails(
                             Props.Timeline ?? new(request.SessionKey, [], false, null), entry,
                             isActive: presented && slot == selected)
                         : TextBlock(Text("Unavailable")).TextWrapping(TextWrapping.Wrap).Margin(16),
-                })
-                .IsVisible(slot == selected))
-                // A tab that becomes the selected one fades its body in; the strip itself moves natively.
-                .EnterWhenShown(slot == selected, new System.Numerics.Vector3(0, TabBodyRise, 0), TabBodyRevealMilliseconds,
-                    onFirstRender: true)
-                .WithKey(slot switch
+                },
+                slot switch
                 {
                     ChatConversationPanelState.DetailsSlot => state.Details?.ToString() ?? slot,
                     ChatConversationPanelState.DashboardSlot => slot + ":" + state.Dashboard?.SessionKey,
                     ChatConversationPanelState.FileSlot => state.FileBodyKey ?? slot,
                     _ => slot,
                 }))
-            .Cast<Element>().ToArray();
+            .ToList();
+        // Every Browser tab shares one WebView host: a per-tab body would remount it, and unmounting closes its pages.
+        if (tabs.Any(ChatConversationPanelState.IsBrowserSlot))
+            bodies.Add(Body(state.BrowserTabForSlot(selected) is not null,
+                ChatBrowserWebHostElement.ChatBrowserWebHost()
+                    .Set(control => control.Update(
+                        state.BrowserTabs.Where(tab => tab.Reader is null).ToArray(),
+                        state.SelectedBrowserTabId,
+                        state.BrowserProfileId,
+                        state.BrowserProfileVerified,
+                        id => state.CloseBrowserTab(id),
+                        uri => state.OpenBrowser(uri, newTab: true, state.Revision),
+                        uri => state.OpenBrowserPopup(uri, state.Revision),
+                        (id, uri, title) => state.UpdateBrowserTab(id, uri, title),
+                        id => state.CompleteBrowserPopupAssignment(id))),
+                "browser"));
         var headerMargin = visualJoins
             ? new Thickness(ChatVisuals.BlockGap + StartInsetAt(motion.Current), 0, endInset, captionBand)
             : new Thickness(ChatVisuals.BlockGap, ChatVisuals.BlockGap, ChatVisuals.BlockGap, 0);
@@ -300,7 +321,7 @@ internal sealed class ReactorConversationPanelHost : Component<ReactorConversati
                         .Grid(row: 0),
                 launcher
                     ? Border(Props.Launcher ?? Empty()).WithKey("panel-launcher").Grid(row: 1)
-                    : Grid([GridSize.Star()], [GridSize.Star()], bodies).Grid(row: 1))
+                    : Grid([GridSize.Star()], [GridSize.Star()], bodies.ToArray()).Grid(row: 1))
             .Background(Theme.Ref("ChatCanvasBrush"))
             .AutomationId("ConversationPanel")
             // A closing panel stays drawn while its column eases shut, but no longer takes input.
@@ -355,7 +376,12 @@ internal sealed class ReactorConversationPanelHost : Component<ReactorConversati
                         ChatMotion.Host(Border(Props.Conversation)
                                 .AutomationId("ChatConversation")
                                 .IsVisible(conversationShown)
-                                .Set(control => focus.Current?.SetConversation(control)))
+                                .Set(control => focus.Current?.SetConversation(control))
+                                .OnMount(control => state.SetConversation(control))
+                                .OnUnmount(control =>
+                                {
+                                    if (ReferenceEquals(state.Conversation, control)) state.SetConversation(null);
+                                }))
                             .EnterWhenShown(conversationShown, System.Numerics.Vector3.Zero, ConversationRevealMilliseconds,
                                 animate: narrow))
                     .Set(control => Pin(control, conversationPin))
@@ -527,6 +553,8 @@ internal sealed class ReactorConversationPanelHost : Component<ReactorConversati
                 ChatConversationPanelState.DashboardSlot => FluentIconCatalog.DashboardView,
                 ChatConversationPanelState.FilesSlot => FluentIconCatalog.Folder,
                 ChatConversationPanelState.FileSlot => FluentIconCatalog.Document,
+                var slot when slot is not null && (ChatConversationPanelState.IsBrowserSlot(slot) ||
+                    ChatConversationPanelState.IsReaderSlot(slot)) => FluentIconCatalog.Browser,
                 _ => FluentIconCatalog.Terminal,
             };
             if (item.IconSource is not FontIconSource icon || icon.Glyph != glyph)
@@ -539,15 +567,22 @@ internal sealed class ReactorConversationPanelHost : Component<ReactorConversati
         }
     }
 
-    private static string TabTitle(string slot, ChatConversationPanelState state) => slot switch
+    private static string TabTitle(string slot, ChatConversationPanelState state)
     {
-        ChatConversationPanelState.SubagentsSlot => LocalizationHelper.GetString("Chat_Subagents_Title"),
-        ChatConversationPanelState.DashboardSlot => Text("Dashboard"),
-        ChatConversationPanelState.FilesSlot => LocalizationHelper.GetString("Chat_Files_Title"),
-        ChatConversationPanelState.FileSlot => state.File is { } file &&
-            NativeToolProjector.SanitizeToolDisplayValue(file.Name) is { Length: > 0 } name ? name : Text("File"),
-        _ => Text("Details"),
-    };
+        if (state.ReaderTabForSlot(slot) is { } reader)
+            return reader.Title ?? reader.Reader?.Label ?? Text("Browser");
+        if (state.BrowserTabForSlot(slot) is { } browser)
+            return string.IsNullOrWhiteSpace(browser.Title) ? browser.Uri.Host : browser.Title;
+        return slot switch
+        {
+            ChatConversationPanelState.SubagentsSlot => LocalizationHelper.GetString("Chat_Subagents_Title"),
+            ChatConversationPanelState.DashboardSlot => Text("Dashboard"),
+            ChatConversationPanelState.FilesSlot => LocalizationHelper.GetString("Chat_Files_Title"),
+            ChatConversationPanelState.FileSlot => state.File is { } file &&
+                NativeToolProjector.SanitizeToolDisplayValue(file.Name) is { Length: > 0 } name ? name : Text("File"),
+            _ => Text("Details"),
+        };
+    }
 
     // The board view owns loading, access and disconnected states once a client exists.
     private static Element DashboardBody(BoardSessionTarget? target, DashboardsPageState? dashboards) =>

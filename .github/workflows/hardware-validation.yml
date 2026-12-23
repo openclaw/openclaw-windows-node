@@ -22,12 +22,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - host: rtx-1
+          - host: rtx-isv-n1x-3
             architecture: arm64
-            hardware: rtx-n1x-6144
-          - host: rtx-2
+            hardware: rtx-isv-n1x-3
+          - host: rtx-isv-n1x-6
             architecture: arm64
-            hardware: rtx-n1x-5120
+            hardware: rtx-isv-n1x-6
+          - host: rtx-isv-n1x-2
+            architecture: arm64
+            hardware: rtx-isv-n1x-2
           - host: azure-mxc-1
             architecture: x64
             hardware: azure
@@ -48,6 +51,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Record pnpm toolchain
+        env:
+          COREPACK_ENABLE_NETWORK: '0'
+          COREPACK_ENABLE_AUTO_PIN: '0'
+        run: |
+          Write-Output "Runner: $env:RUNNER_NAME; account: $(whoami); checkout: $PWD; source: $env:GITHUB_SHA"
+          $commands = @(Get-Command pnpm -All -ErrorAction SilentlyContinue)
+          if ($commands.Count -eq 0) {
+            Write-Output 'pnpm is not available on PATH.'
+            return
+          }
+          $commands | Select-Object Name, CommandType, Source | ConvertTo-Json -Compress
+          $version = (pnpm --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'The selected pnpm version is unavailable without downloading it.' }
+          Write-Output "pnpm version: $version"
       - name: Verify native host and toolchain
         env:
           EXPECTED_SHA: ${{ github.sha }}

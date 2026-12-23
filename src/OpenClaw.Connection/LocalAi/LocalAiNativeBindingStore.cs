@@ -47,6 +47,10 @@ namespace OpenClaw.Connection.LocalAi;
 /// Gateway config read settles it: if the Gateway shows this primary it becomes
 /// <paramref name="PreviousPrimary"/>, otherwise it is dropped.
 /// </param>
+/// <param name="PendingLegacyProvider">
+/// Write-ahead record of the provider shape a pending write sent: true for the pre-effort shape,
+/// false for the current one, null when the write carried no provider or the receipt predates it.
+/// </param>
 public sealed record LocalAiNativeBinding(
     string GatewayId,
     string EndpointBinding,
@@ -58,7 +62,8 @@ public sealed record LocalAiNativeBinding(
     bool Pending = false,
     bool AutomaticRecoveryEnabled = true,
     LocalAiNativeModelRebind? RebindFrom = null,
-    string? UnconfirmedPrimary = null);
+    string? UnconfirmedPrimary = null,
+    bool? PendingLegacyProvider = null);
 
 /// <summary>
 /// Write-ahead record of a model rebind. <c>CommitModelRebindAsync</c> writes and clears it

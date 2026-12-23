@@ -1,0 +1,321 @@
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using OpenClawTray.Services;
+
+namespace OpenClaw.Tray.Tests;
+
+[SupportedOSPlatform("windows")]
+public sealed class InstallerStartupShortcutTests : IDisposable
+{
+    private readonly string _startupDirectory = Path.Combine(
+        Path.GetTempPath(), "oc-startup-" + Guid.NewGuid().ToString("n"));
+
+    public InstallerStartupShortcutTests() => Directory.CreateDirectory(_startupDirectory);
+
+    public void Dispose() => Directory.Delete(_startupDirectory, recursive: true);
+
+    [Fact]
+    public void Remove_DeletesOnlyTheNamedInstallerShortcut()
+    {
+        var ours = Path.Combine(_startupDirectory, "OpenClaw Companion.lnk");
+        var other = Path.Combine(_startupDirectory, "OpenClaw Companion (Dev).lnk");
+        File.WriteAllText(ours, "shortcut");
+        File.WriteAllText(other, "keep");
+
+        InstallerStartupShortcut.Remove(_startupDirectory, "OpenClaw Companion");
+
+        Assert.False(File.Exists(ours));
+        Assert.True(File.Exists(other));
+    }
+
+    [Fact]
+    public void Remove_MissingShortcutDoesNotThrow() =>
+        InstallerStartupShortcut.Remove(_startupDirectory, "OpenClaw Companion");
+
+    [Fact]
+    public void Remove_MissingStartupDirectoryDoesNotThrow() =>
+        InstallerStartupShortcut.Remove(Path.Combine(_startupDirectory, "missing"), Name);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("relative-startup")]
+    public void UnresolvedStartupDirectoryHasNoShortcut(string startupDirectory)
+    {
+        InstallerStartupShortcut.Remove(startupDirectory, Name);
+        Assert.False(InstallerStartupShortcut.Exists(startupDirectory, Name));
+    }
+
+    [Fact]
+    public void ReconcileUnpackaged_RemovesALeftoverShortcutWhenStartupIsOff()
+    {
+        var path = WriteShortcut();
+
+        var enabled = SetupStartupPolicy.ReconcileUnpackaged(false, RemoveShortcut, ex => Assert.Fail(ex.Message));
+
+        Assert.False(enabled);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void ReconcileUnpackaged_LockedShortcutKeepsOffAndIsRemovedOnTheNextLaunch()
+    {
+        var path = WriteShortcut();
+        Exception? reported = null;
+        bool enabled;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            enabled = SetupStartupPolicy.ReconcileUnpackaged(false, RemoveShortcut, ex => reported = ex);
+        }
+
+        // Off stays Off, so launch persists nothing and registers no logon task or Run key.
+        Assert.False(enabled);
+        Assert.False(AutoStartReconciliation.ShouldPersistReconciledValue(false, false, enabled));
+        Assert.IsAssignableFrom<IOException>(reported);
+        Assert.True(File.Exists(path));
+
+        Assert.False(SetupStartupPolicy.ReconcileUnpackaged(false, RemoveShortcut, ex => Assert.Fail(ex.Message)));
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void ReconcileUnpackaged_ReadOnlyShortcutKeepsOff()
+    {
+        var path = WriteShortcut();
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            Exception? reported = null;
+
+            Assert.False(SetupStartupPolicy.ReconcileUnpackaged(false, RemoveShortcut, ex => reported = ex));
+            Assert.IsType<UnauthorizedAccessException>(reported);
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public void ReconcileUnpackaged_LeavesAnEnabledStartupUntouched()
+    {
+        var removed = false;
+
+        var enabled = SetupStartupPolicy.ReconcileUnpackaged(true, () => removed = true, ex => Assert.Fail(ex.Message));
+
+        Assert.False(removed);
+        Assert.True(enabled);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedOff_KeepsOffSoALaterSettingsSaveRegistersNothing(bool taskSurvived)
+    {
+        var path = WriteShortcut();
+        bool stored;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(RemoveShortcut);
+            stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, () => taskSurvived, ShortcutExists);
+        }
+
+        Assert.False(stored);
+        Assert.True(File.Exists(path));
+
+        // Every settings save reapplies the stored preference; it must retry Off, not register On.
+        var applied = new List<bool>();
+        using var gate = new SemaphoreSlim(1, 1);
+        await AutoStartSettingsApplier.ApplyLatestAsync(gate, () => stored, enabled =>
+        {
+            applied.Add(enabled);
+            return Task.CompletedTask;
+        });
+        Assert.False(Assert.Single(applied));
+
+        // The next launch still sees Off and retries the shortcut.
+        Assert.False(SetupStartupPolicy.ReconcileUnpackaged(stored, RemoveShortcut, ex => Assert.Fail(ex.Message)));
+        Assert.False(File.Exists(path));
+    }
+
+    [Theory]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, false, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, true, true, false)]
+    public void FailedChange_KeepsOffAndOtherwiseReportsWhatCanLaunchTheApp(bool requested, bool registered, bool shortcut, bool expected)
+        => Assert.Equal(expected, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(requested, () => registered, () => shortcut));
+
+    [Fact]
+    public void Remove_UnqueryableShortcutThrowsAndStillReportsPresent()
+    {
+        var path = WriteShortcut();
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var directory = new DirectoryInfo(_startupDirectory);
+        var file = new FileInfo(path);
+        var denyDirectory = new FileSystemAccessRule(user,
+            FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes
+            | FileSystemRights.DeleteSubdirectoriesAndFiles, AccessControlType.Deny);
+        var denyFile = new FileSystemAccessRule(user,
+            FileSystemRights.ReadAttributes | FileSystemRights.Delete, AccessControlType.Deny);
+        try
+        {
+            AddRule(directory, denyDirectory);
+            AddRule(file, denyFile);
+
+            // File.Exists hides this shortcut, so a precheck would skip the delete and report success.
+            Assert.False(File.Exists(path));
+            Assert.Throws<UnauthorizedAccessException>(() => InstallerStartupShortcut.Remove(_startupDirectory, Name));
+            Assert.True(InstallerStartupShortcut.Exists(_startupDirectory, Name));
+        }
+        finally
+        {
+            RemoveRule(file, denyFile);
+            RemoveRule(directory, denyDirectory);
+        }
+    }
+
+    private static void AddRule(FileInfo file, FileSystemAccessRule rule)
+    {
+        var acl = file.GetAccessControl();
+        acl.AddAccessRule(rule);
+        file.SetAccessControl(acl);
+    }
+
+    private static void AddRule(DirectoryInfo directory, FileSystemAccessRule rule)
+    {
+        var acl = directory.GetAccessControl();
+        acl.AddAccessRule(rule);
+        directory.SetAccessControl(acl);
+    }
+
+    private static void RemoveRule(FileInfo file, FileSystemAccessRule rule)
+    {
+        var acl = file.GetAccessControl();
+        acl.RemoveAccessRule(rule);
+        file.SetAccessControl(acl);
+    }
+
+    private static void RemoveRule(DirectoryInfo directory, FileSystemAccessRule rule)
+    {
+        var acl = directory.GetAccessControl();
+        acl.RemoveAccessRule(rule);
+        directory.SetAccessControl(acl);
+    }
+
+    [Fact]
+    public void Remove_LockedShortcutThrowsAndStillReportsPresent()
+    {
+        var path = WriteShortcut();
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(() => InstallerStartupShortcut.Remove(_startupDirectory, Name));
+            Assert.True(InstallerStartupShortcut.Exists(_startupDirectory, Name));
+        }
+    }
+
+    [Fact]
+    public void RemoveAfter_UnresolvedDirectoryStillRunsCleanup()
+    {
+        var cleaned = false;
+
+        InstallerStartupShortcut.RemoveAfter(() => cleaned = true, "", Name);
+
+        Assert.True(cleaned);
+    }
+
+    [Fact]
+    public void RemoveAfter_FailedCleanupStillRemovesShortcutAndRethrows()
+    {
+        WriteShortcut();
+        var failure = new InvalidOperationException("task");
+
+        var thrown = Assert.Throws<InvalidOperationException>(() =>
+            InstallerStartupShortcut.RemoveAfter(() => throw failure, _startupDirectory, Name));
+
+        Assert.Same(failure, thrown);
+        Assert.False(InstallerStartupShortcut.Exists(_startupDirectory, Name));
+    }
+
+    [Fact]
+    public void RemoveAfter_LockedShortcutRunsCleanupFirstAndReportsFailure()
+    {
+        var path = WriteShortcut();
+        var cleaned = false;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(() =>
+                InstallerStartupShortcut.RemoveAfter(() => cleaned = true, _startupDirectory, Name));
+        }
+
+        Assert.True(cleaned);
+        Assert.True(InstallerStartupShortcut.Exists(_startupDirectory, Name));
+    }
+
+    [Fact]
+    public void RemoveAfter_BothFailingKeepsTheCleanupFailure()
+    {
+        var path = WriteShortcut();
+        var failure = new InvalidOperationException("task");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var thrown = Assert.Throws<InvalidOperationException>(() =>
+                InstallerStartupShortcut.RemoveAfter(() => throw failure, _startupDirectory, Name));
+            Assert.Same(failure, thrown);
+        }
+    }
+
+    [Fact]
+    public void AutoStartManager_ReportsShortcutFailuresAndKeepsCleanupIndependent()
+    {
+        var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
+            "src", "OpenClaw.Tray.WinUI", "Services", "AutoStartManager.cs"));
+
+        // Settings: removal outside the catch that logs and swallows, so a failure reaches the caller.
+        var settings = MethodBody(source, "private static void SetUnpackagedAutoStart(bool enable)");
+        var swallow = settings.LastIndexOf("catch (Exception ex)", StringComparison.Ordinal);
+        var remove = settings.IndexOf("InstallerStartupShortcut.Remove(", StringComparison.Ordinal);
+        Assert.True(swallow >= 0 && remove > swallow, "Shortcut removal must run after the best-effort catch.");
+
+        // Display read-back must see a surviving shortcut.
+        Assert.Contains("InstallerStartupShortcut.Exists(",
+            MethodBody(source, "public static bool IsAutoStartEnabled()"));
+
+        // A failed Off must not store On because of a surviving shortcut, Run key or task.
+        var failed = MethodBody(source, "public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)");
+        Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(\n                    requested,\n                    IsUnpackagedRegistrationPresent,",
+            failed.ReplaceLineEndings("\n"));
+        Assert.DoesNotContain("IsAutoStartEnabled", failed);
+
+        // Setup: Run-key and task cleanup must not depend on the shortcut removal.
+        var setup = MethodBody(source, "public static Task ApplySetupPreferenceAsync(bool enable)");
+        Assert.Contains("InstallerStartupShortcut.RemoveAfter(Apply,", setup);
+        Assert.DoesNotContain("InstallerStartupShortcut.Remove(", setup);
+    }
+
+    private static string MethodBody(string source, string signature)
+    {
+        var start = source.IndexOf(signature, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Missing {signature}");
+        var open = source.IndexOf('{', start);
+        for (int i = open, depth = 0; i < source.Length; i++)
+        {
+            if (source[i] == '{') depth++;
+            else if (source[i] == '}' && --depth == 0) return source[open..(i + 1)];
+        }
+        throw new InvalidOperationException($"Unbalanced {signature}");
+    }
+
+    private const string Name = "OpenClaw Companion";
+
+    private void RemoveShortcut() => InstallerStartupShortcut.Remove(_startupDirectory, Name);
+
+    private bool ShortcutExists() => InstallerStartupShortcut.Exists(_startupDirectory, Name);
+
+    private string WriteShortcut()
+    {
+        var path = InstallerStartupShortcut.PathFor(_startupDirectory, Name);
+        File.WriteAllText(path, "shortcut");
+        return path;
+    }
+}

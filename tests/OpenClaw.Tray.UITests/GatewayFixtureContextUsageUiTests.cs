@@ -56,10 +56,9 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUsageListingRenderedAsync(run, ContextUsageListing.Lower600);
             await WaitUiAsync(run, () => FindUsageFooter(run, "600 of 5.0K (12%)") is not null, "newer lower usage rendered");
             CaptureUsageFooter(run, "06-newer-total-lowers-to-600.png", "600 of 5.0K (12%)");
-            var completedListings = run.Gateway.Requests.Count(request => request.Method == "sessions.list");
+            var completedListings = SessionListings(run);
             run.Gateway.ReleaseSessionList();
-            await run.Gateway.WaitForCompletedRequestAsync("sessions.list",
-                occurrence: completedListings, cancellationToken: deadline.Token);
+            await WaitSessionListingAsync(run, completedListings, deadline.Token);
             await CaptureSettledUsageListingAsync(run, ContextUsageListing.Delayed1200,
                 "07-delayed-listing-cannot-rewind.png", "600 of 5.0K (12%)");
 
@@ -100,12 +99,11 @@ public sealed partial class GatewayFixtureUiTests
     private static async Task RefreshUsageListingAsync(GatewayFixtureRun run, ContextUsageFixture usage,
         ContextUsageListing listing, string captureName, string expected)
     {
-        var occurrence = run.Gateway.Requests.Count(request => request.Method == "sessions.list") + 1;
+        var occurrence = SessionListings(run) + 1;
         usage.SelectListing(listing);
         await run.Gateway.NotifySessionsChangedAsync();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await run.Gateway.WaitForCompletedRequestAsync("sessions.list",
-            occurrence: occurrence, cancellationToken: deadline.Token);
+        await WaitSessionListingAsync(run, occurrence, deadline.Token);
         await CaptureSettledUsageListingAsync(run, listing, captureName, expected);
     }
 
@@ -115,7 +113,7 @@ public sealed partial class GatewayFixtureUiTests
         // A following sessions.changed is read only after the prior response has
         // completed all client subscribers. Hold its reply so it cannot repair a
         // rewind before the native assertion. This is a wire barrier, not a sleep.
-        var occurrence = run.Gateway.Requests.Count(request => request.Method == "sessions.list") + 1;
+        var occurrence = SessionListings(run) + 1;
         var captured = run.Gateway.HoldNextSessionList();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         try
@@ -127,9 +125,17 @@ public sealed partial class GatewayFixtureUiTests
             CaptureUsageFooter(run, captureName, expected);
         }
         finally { run.Gateway.ReleaseSessionList(); }
-        await run.Gateway.WaitForCompletedRequestAsync("sessions.list",
-            occurrence: occurrence, cancellationToken: deadline.Token);
+        await WaitSessionListingAsync(run, occurrence, deadline.Token);
     }
+
+    // The details card reads child sessions with its own spawnedBy listing. HoldNextSessionList
+    // skips those, so count only the listings that carry the usage row.
+    private static int SessionListings(GatewayFixtureRun run) =>
+        run.Gateway.Requests.Count(request => request.Method == "sessions.list" && !request.IsChildSessionList);
+
+    private static Task WaitSessionListingAsync(GatewayFixtureRun run, int occurrence, CancellationToken token) =>
+        run.Gateway.WaitForCompletedRequestAsync("sessions.list", occurrence: occurrence,
+            cancellationToken: token, match: request => !request.IsChildSessionList);
 
     private static Task WaitUsageListingRenderedAsync(GatewayFixtureRun run, ContextUsageListing listing) =>
         WaitUiAsync(run, () => FindById(run, $"WorkspaceSession:{ContextUsageFixture.SessionKey}")?.Current.Name

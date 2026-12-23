@@ -40,16 +40,6 @@ internal static class DiagnosticsBundleBuilder
     private static readonly DiagnosticsTailOptions JsonlTail = StandardTail with { LineKind = DiagnosticsExportLineKind.Jsonl };
     private static readonly DiagnosticsTailOptions ShortJsonlTail = ShortTail with { LineKind = DiagnosticsExportLineKind.Jsonl };
 
-    public static string BuildCached(
-        GatewayCommandCenterState state,
-        IReadOnlyList<ConnectionDiagnosticEvent>? connectionEvents = null,
-        DiagnosticsBundlePaths? paths = null,
-        DateTimeOffset? now = null)
-    {
-        ArgumentNullException.ThrowIfNull(state);
-        return Build(state, connectionEvents, paths);
-    }
-
     public static string Build(
         GatewayCommandCenterState state,
         IReadOnlyList<ConnectionDiagnosticEvent>? connectionEvents = null,
@@ -199,34 +189,12 @@ internal static class DiagnosticsBundleBuilder
         return string.IsNullOrWhiteSpace(fileName) ? "configured" : fileName;
     }
 
-    internal static void ClearBundleCacheForTest()
-    {
-        // Preserved for existing tests; bundle generation is intentionally uncached.
-    }
-
     private static IReadOnlyList<FileInfo> EnumerateLatestSetupLogFiles(string setupLogDirectory, int maxFiles) =>
         Directory.EnumerateFiles(setupLogDirectory, "*.jsonl", SearchOption.TopDirectoryOnly)
             .Select(path => new FileInfo(path))
             .OrderByDescending(file => file.LastWriteTimeUtc)
             .Take(maxFiles)
             .ToList();
-
-    private static IEnumerable<string> EnumerateLatestSetupLogPaths(string setupLogDirectory)
-    {
-        IReadOnlyList<FileInfo> latestLogs;
-        try
-        {
-            latestLogs = EnumerateLatestSetupLogFiles(setupLogDirectory, MaxSetupLogFiles);
-        }
-        catch (Exception ex) when (IsSetupLogEnumerationException(ex))
-        {
-            Logger.Warn($"Diagnostics bundle setup log cache signature failed: {ex.Message}");
-            yield break;
-        }
-
-        foreach (var file in latestLogs)
-            yield return file.FullName;
-    }
 
     private static bool IsSetupLogEnumerationException(Exception ex) =>
         ex is IOException or UnauthorizedAccessException or NotSupportedException or PathTooLongException;

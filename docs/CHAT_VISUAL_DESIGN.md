@@ -20,6 +20,13 @@ pixels. Transcript prose is inset 16 pixels from the aligned composer edge.
 Outer gutters are 12 pixels below 640 pixels and 40 pixels above it. The native
 annotated rail overlays only the unused right gutter, leaving transcript and
 composer centered on the viewport, including while the rail is focused.
+The transcript and rail serve different keyboard tasks. Tab enters a message;
+Up and Down move native list focus between messages, and Tab continues to the
+focused message's actions. The message's accessible name includes the sender
+and full text, including code. A focused streaming reply keeps the text it had
+when focused, so speech does not restart with each token. Refocusing reads the
+latest text; completion exposes the final reply. The rail uses short previews
+for jumping.
 The rail represents displayed user and assistant messages, excluding tool,
 reasoning and loading rows. Ticks are visible without hover or focus.
 Their normal, visible-message and hover/pressed treatments follow the web
@@ -171,6 +178,7 @@ syntax uses the web's highlight.js palette.
 |---|---|
 | `ChatCanvasBrush` | Transparent over the original WinUI content layer; system window in HC |
 | `ChatComposerBrush`, `ChatCardBrush` | `CardBackgroundFillColorDefault`; system window in HC |
+| `ChatSessionDetailsSurfaceBrush` | Opaque `SolidBackgroundFillColorQuarternary`, like the web's popover surface, so a floating Session details card hides the transcript under it; system window in HC |
 | `ChatStrokeBrush`, `ChatQuestionCardStrokeBrush` | `ControlStrokeColorDefault`; system window text in HC |
 | `ChatTextBrush`, `ChatStrongTextBrush` | `TextFillColorPrimary`; system window text in HC |
 | `ChatProseTextBrush` | `TextFillColorPrimary`, so assistant prose reads as strongly as user text; system window text in HC |
@@ -195,7 +203,6 @@ syntax uses the web's highlight.js palette.
 | `ChatMutedTextStyle` | Native TextBlock binding to `ChatMutedTextBrush`, for list bullets |
 | `ChatQuestionCardStyle` | Native question Border bindings to card fill and question-specific stroke |
 | `ChatCopySuccessBrush` | `SystemFillColorSuccess`; system window text in HC |
-| `ChatPickerAccentTextStyle` | Direct theme binding to native `AccentTextFillColorPrimaryBrush`, including its high-contrast mapping |
 | `ChatSandboxOnBrush` | Light/dark system accent variants; system window text in HC |
 
 HC maps surfaces, strokes and text to system window/button/highlight colors.
@@ -610,6 +617,48 @@ UTF-8 content show the existing non-previewable state; unavailable reads offer
 an explicit retry. Reopening, cancellation and connection/session retirement
 use the same File tab lifecycle as workspace reads.
 
+Plain clicks on chat web links open a matching advertised plugin reader in its
+own tab in the shared conversation panel when its detail method is available
+and authorized; otherwise they open the page in its own Browser tab. Reader tabs
+deduplicate by reader and URL, can be closed individually, and receive only the
+requested URL and applicable session context. Their bounded Markdown uses the
+existing safe renderer, with raw HTML and images inert. Ctrl, Shift, Alt or
+middle-click, or the **Open links in default browser** setting, opens the link externally.
+Right-click and Shift+F10 offer **Open in side panel**, **Open in default
+browser** and **Copy link**. If the panel cannot accept the open, the click
+falls back to the default browser. File previews and attachment downloads keep
+their separate routes.
+
+Browser pages share the panel's single tab strip; the Browser body has no tab
+strip of its own. Under the strip, one navigation rail matches Web's link
+reader: a rounded Back and Forward group, a globe, a borderless address field
+that fills the row, and a rounded Reload, **Open in default browser** and
+**Copy link** group. Enter navigates; Escape restores the committed address.
+
+While a Browser navigation is pending, its current source drives the address,
+copy and external-open controls; a failed navigation restores the prior
+committed address. Reader refreshes keep cached content for retryable failures,
+but clear it when the Gateway explicitly denies access or identity.
+
+The Browser tab uses a WebView2 profile scoped to the saved Gateway and its
+authenticated `users.self` profile. A transient disconnect or identity
+revalidation gap keeps existing tabs and their profile key but cancels active
+reader requests and disables Browser interactions until profile verification
+completes; existing tabs stay mounted. A verified principal change selects a
+fresh profile and clears the previous profile when WebView2 still exposes it.
+Removed or inactive profiles, including hashed Gateway directories, are pruned
+on a later browser initialization when their WebView2 environment is no longer
+in use. The Browser supports up to 10 tabs; duplicate URLs reuse a tab, and an
+overflow popup offers to open the page in the default browser. It admits only
+HTTP(S) navigation, routes user-initiated allowed popups to another panel tab,
+blocks downloads and web permissions, and exposes no host objects, web messages
+or DevTools. No Gateway credentials are passed to page content. Link previews
+on hover are off by default. When enabled, a preview waits 250 ms and uses an
+advertised reader preview method or the Gateway's public-page preview method;
+unsupported or ineligible links show no preview.
+A failed or empty hover preview is not retried while the pointer remains over
+that link; leaving the link or changing its preview source permits another attempt.
+
 `ChatConversationPanelState` and `ReactorConversationPanelHost` own the shared
 resizing, 440-DIP initial width and compact layout below 652 DIPs. The native
 `TabView` keeps its default drag reordering, and the state adopts the dragged
@@ -624,9 +673,14 @@ The strip shares `ChatCanvasBrush` with its parent instead of painting a solid
 band over the window tint. Each 32-DIP rounded header sits inside a 40-DIP item
 with 4-DIP top/bottom insets and no extra strip padding, keeping both corners
 inside the native scrolling viewport, including in the caption row.
-The five reusable slots (Details, Subagents, Dashboard, Files and File) replace
-their own content when reopened, rather than adding an unbounded set of tabs.
-There is no second subagent split/focus owner. Compact presentation retains the hidden main
+The fixed-content slots (Details, Subagents, Dashboard, Files, File and Browser)
+replace their own content when reopened. Reader tabs are separate, individually
+closable entries in the same strip. Selecting one keeps the Browser host mounted
+so its WebView tabs and navigation state survive. If the host is actually
+unloaded, it recreates WebView2 instances from each tab's URL and profile and
+restores the selected tab; native back/forward history and form state are not
+retained. There is no second subagent
+split/focus owner. Compact presentation retains the hidden main
 conversation and uses the existing composer-visibility guard. The composer and question dock
 measure the remaining conversation column, not the full shell.
 
@@ -761,8 +815,11 @@ read, search and fetch rows add their dimmed directory or scope, capped at
 `ChatVisuals.ToolRowDetailMaxWidth`; long titles trim with an ellipsis. A patch
 whose text was cut for display shows its input preview instead of a partial file
 summary. Other calls show their input preview. Fields outside the persisted
-display arguments come from the redacted tool input. A row's accessible name is
-its displayed title and state. Card and group disclosures have independent
+display arguments come from the redacted tool input. A row's accessible name
+includes its displayed title and state. When a supplied title hides a distinct
+command, the name also includes the bounded, sanitized command. Grouped tool
+headers expose their position among sibling tool calls through UI Automation,
+so even identical commands can be distinguished. Card and group disclosures have independent
 expansion identities: a group starts collapsed even if its first card was open.
 Failed and interrupted steps stay
 inside their group, where the step row shows a muted inline `failed` instead of
@@ -1782,7 +1839,12 @@ the existing sanitization policy.
 
 Assistant links follow the web chat's anchor policy: Markdown links, bare
 `http(s)://` and `www.` URLs become native WinUI hyperlinks in the Windows
-accent color without an underline, and open in the default browser. Inline
+accent color without an underline. Plain clicks route through the side-panel
+link reader/browser policy; modifier-clicks, middle-clicks and the external-
+browser setting use the default browser. Right-click a web link, or focus it
+and press Shift+F10, to choose the side panel, default browser or copy its
+address rather than its display text. File previews and downloads keep their
+separate actions. Inline
 code keeps its monospace run. A text highlighter uses the
 `ControlFillColorSecondary` color for the chat element's theme, even when it
 differs from the app theme; a Gateway theme paints that chip with its `InlineCode`
@@ -1879,3 +1941,161 @@ and [message-footer disclosure](https://github.com/openclaw/openclaw/blob/be1e36
 
 The web's GitHub mark and issue/pull-request chips need a custom link renderer
 and remain a follow-up.
+
+### Session details card
+
+The title bar's **Details** toggle opens a **Session details** card at the
+conversation's right edge. It is separate from the **Tool details** tab in the
+conversation side panel. The toggle sits before the side-panel controls and
+uses **Details** as its tooltip and accessible name. While a side panel is open
+beside the conversation, the toggle stays over the conversation instead of the
+panel: `WorkspaceTitleRow` right-aligns it with the card's 13-DIP inset at the
+conversation's edge and moves its title-bar hit target with it, following the
+panel as it opens, closes or resizes, like the web toggle in the conversation
+header. Its 16-pixel icon is a
+filled rendering of the web glyph. `ChatTitleBarToggleStyle` draws the hover,
+pressed and checked fill as a 28-DIP square with an 8-pixel corner radius
+inside the 40-DIP target, like the web's 28-pixel header controls, using the
+chat hover and selected-tab brushes. The toggle shows only while chat is shown,
+the side panel does not cover the conversation, and, as on the web, the session
+has known details: a repository or branch on the chat thread,
+or a loaded section with something to show. That means people besides the
+viewer, nonzero diff counts, subagents (including live ones the roster has not
+listed yet), running processes, outputs or a dashboard, a task progress card or
+its denial, or automations or their denial. A side panel that covers the
+conversation hides the card and the toggle but keeps the reader's choice.
+
+A conversation area at least 1141 DIPs wide (768 + 2 × 30 + 313) docks the card
+by default in a trailing 313-DIP column ending 8 DIPs above the bottom, and the
+toggle hides and shows it. A narrower conversation floats the card only after
+an explicit open: it is raised with a `ThemeShadow` and, except on the welcome
+screen, ends 8 DIPs above the chat footer: the composer and any questions,
+queued messages, provider review or panel pills stacked above it. The web card
+likewise ends above its chat footer, which holds the composer, questions and
+queue; the web shows activity pills only on mobile. Both placements start 8
+DIPs below the title-bar row or the conversation top, whichever is further
+down, so the card never covers its toggle. The web measures from its
+conversation bounds because its toggle sits in the conversation header. The
+card is 300 DIPs wide,
+or the conversation width minus 21 DIPs when that is smaller, and sits 13 DIPs
+from the right edge, with an 8-pixel corner radius, opaque
+`ChatSessionDetailsSurfaceBrush` fill and a 1-pixel `ChatStrokeBrush` border.
+Docked and floating cards share this surface, as on the web. Selecting another session restarts automatic
+placement. Leaving chat forgets an explicit open but keeps a dismissal.
+
+An outside press closes only a floating card. Escape closes a floating card,
+or a docked card that holds focus, after the focused control has had a chance
+to handle the key, then moves focus to the toggle. The card enters with a
+150-DIP slide and fade over 280 ms on its first opening in a mounted chat
+(unless the first measurement is narrow), after a pointer toggle, and when
+details arrive for a card that is waiting for them. Keyboard toggles and later
+automatic openings appear in place. Pointer toggles, outside presses and Escape
+close it with a slide and fade to the right over 280 ms; the docked column
+remains reserved until the motion completes. With Windows animations off, both
+opening and closing are immediate.
+
+The card lists People, Environment, Subagents, Processes, Outputs, Task
+progress and Automations, separated by 1-pixel `DividerStrokeColorDefaultBrush`
+dividers. People, Outputs and Task progress start collapsed; the others start
+expanded. Each header is a level-2 heading button named "Show {0}" or
+"Hide {0}" with the section title. It has a 13-point SemiBold title, an
+optional "·" and count, and a 12-pixel chevron while the section is collapsed,
+hovered or keyboard-focused. A collapsed header shows a short summary.
+Expansion and show-all choices are kept for each session and section.
+
+| Section | Rows and limits | Notes |
+|---|---|---|
+| People | Three avatars, or two and "+N", with name tooltips. Expanded: identified people, with the owner marked **Owner**; then "{0} more participants" for unlisted ones; then text rows, owner last, for an owner or creator named without an identity | Hidden when only the viewing user is listed. With no unlisted participants, help text reads "People: {0}." and a collapsed header counts more than three identified people |
+| Environment | Repository and branch rows. Diff counts, "+N" in the success color and "−N" in the critical color, follow the branch row, or a **Changes** row when there is no branch | Hidden without a repository, branch or changes. As on the web, an execution node is not shown, because it cannot tell the Gateway host from another computer, and counts appear only when a finished diff has additions or deletions and no unavailable reason. A computing, timed-out or failed diff read shows no message and keeps the last counts. The collapsed summary shows the branch |
+| Subagents | Working, queued, then finished. Up to five individual rows; above five, one summary row opens the list. It shows up to four 20-DIP avatars, overlapping by 6 DIPs with a 1-DIP surface ring and no badge, then up to two status counts. Selecting an individual row opens that subagent. Running labels shimmer; individual avatars carry a spinner or check badge, and started rows show elapsed time | Summary "1 subagent running" or "{0} subagents running". "Some subagents may not be shown." only after a read confirms the roster is incomplete. Hidden with no subagents |
+| Processes | Running processes only. Three rows, then "Show {0} more". Help text "Started: …" | "The process list is incomplete." when truncated. Hidden when none run |
+| Outputs | Dashboard, when the session has one, followed by assistant artifacts. Four total rows, then **View all**. Selecting the dashboard opens its panel; selecting an artifact opens its preview | "More outputs may be available." when another page exists |
+| Task progress | Runtime status, safe Markdown, then steps with a check, spinner or muted pending icon, announced as Completed, In progress, Paused or Pending. An active or input-pending run keeps an in-progress step live; otherwise a saved in-progress step is paused | Collapsed by default with a step-count summary. Refresh and clear actions require advertised Gateway methods and operator write scope; clear uses the card revision |
+| Automations | This session's automations. Ten rows, then **Show more**. Paused jobs show a pause icon and failing ones a critical dot; trailing text is **Needs attention**, **Paused**, **Running** or the schedule, without its time zone as on the web. Help text "Next run: …" | "The automation list is incomplete." when partial |
+
+Row text truncates with an ellipsis. Trailing text, such as a schedule or
+elapsed time, takes at most 147 DIPs, the web's 55% of a full-width row, so it
+cannot hide the row's name.
+
+Unsupported and empty sections are hidden. A first-load section is also hidden
+until it has content; sections with retained content keep showing it while
+refreshing. People, Environment, Subagents, Processes and Outputs show their
+rows or nothing, never a load error. As on the web's desktop card, Task
+progress shows its card, or a polite live note "You don't have permission to
+view this." when access is denied. Only Automations shows "Loading…", "You
+don't have permission to view this.", "This information is unavailable." or
+"Couldn't load this information.", plus "The automation list is incomplete."
+when the list is partial. Its unavailable and failed states add **Try again**,
+which re-reads only Automations.
+
+The node, repository and branch come from the selected chat thread.
+`ChatSessionDetailsReader` loads the rest while the conversation is shown and
+the card is wanted, while the shared Subagents tab is presented, or while the
+session's environment is not yet known. It calls `sessions.describe`, pages
+`sessions.list` for subagents spawned by the
+session (keeping only the direct, non-archived subagents that
+`ChatSubagentPresentation.IsDirectSubagent` admits, the same rule as the pill
+and tab, so other spawned sessions are never counted), `sessions.diff` for uncommitted changes, `sessions.processes.list`,
+`artifacts.list` for assistant outputs, `progressCard.get` and `cron.list`
+filtered to the session and its binding agent, without filtering by the
+automation's execution owner. Scheduler inventory and matching session
+`cron-binding` events invalidate Automations. Each read needs an advertised method and an
+operator read, write or admin scope; task progress also needs board progress
+access. Section loads are read-only; explicit progress refresh and clear actions
+use advertised Gateway methods and the required scope/revision guards. At most four reads run at once,
+each limited to 15 seconds within a 30-second budget, and sections still
+loading at the deadline become unavailable. Results are fenced by thread,
+session, reset generation, connection and profile revision. While reads are
+active, session-list, progress-card and cron events coalesce and reload only
+the affected section after the active read completes. As on the web, a diff
+that the Gateway reports as computing is polled every 500 ms: each read polls
+up to five times, then the Diff section is read again. The last counts stay
+until a finished result arrives, and a failed diff read stays silent until the
+next read, such as when the card reopens.
+A `sessions.processes.changed` event for the session, matched by agent-scoped
+key, invalidates Processes only. Because the Gateway may drop that event,
+Processes are also re-read one minute after each read while those conditions hold,
+including a read cut off by the 30-second budget
+(`OPENCLAW_SESSION_DETAILS_PROCESS_REFRESH_MS`, at least 250 ms, overrides the
+interval). As on the web, a failed re-read keeps the last rows, while a denial
+or missing method clears them and stops polling until another read. A response
+for a different session ID clears the rows.
+
+`ChatDashboardBinding` separately probes the session board to expose the
+Dashboard output row. Automatic reveal still follows the panel's passive
+reveal and dismissal rules.
+
+These rules follow the pinned web
+[card geometry](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-geometry.ts#L10-L14),
+[card top](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-geometry.ts#L133-L137),
+[floating bottom](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-geometry.ts#L140-L160),
+[chat footer](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/chat-view.tsx#L649-L679),
+[mobile-only activity pills](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/chat-view.tsx#L167-L171),
+[toggle and dismissal](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details.tsx#L348-L398),
+[Details availability](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-content-presence.ts#L17-L35),
+[Details glyph](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-pane-header.tsx#L63-L71),
+[header toggle](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/styles/chat/startup-layout.css#L523-L555),
+[environment host](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-environment.tsx#L45-L48),
+[environment changes](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-environment-data.ts#L46-L52),
+[diff polling](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-session-workspace-diff.ts#L99-L143),
+[desktop task progress](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/pages/chat/components/chat-details-session.tsx#L687-L700)
+and [surface motion](https://github.com/openclaw/openclaw/blob/66e3d4d0149138f55ef7b06dd9788968002928c7/ui/src/styles/chat/details.css#L82-L143).
+Icon sources are listed in the
+[third-party notices](../src/OpenClaw.Tray.WinUI/THIRD_PARTY_NOTICES.md#chat-session-details-card),
+and the [fixture proof](GATEWAY_FIXTURE_TESTING.md#session-details-proof)
+covers the card end to end.
+
+Pull requests, the cached outputs count, the mobile layout
+and moving focus to the composer when the card's details disappear are not yet
+ported. Windows enters with a 150-DIP slide and fade on default easing and
+slides right while fading on pointer toggle, outside press or Escape; it keeps
+its docked shape until the 280 ms exit completes. A docked card also moves the
+chat: layout reserves the column as the card opens and releases it as the exit
+begins, and each chat slot (the transcript, questions, queue, review, pills and
+composer, not the theme artwork) starts at its old position, half the column
+(156.5 DIPs) away, and glides to its new one over the same 280 ms, so the chat
+slides left as the card arrives and back as it leaves. Keyboard openings,
+automatic re-openings and a resize that docks or floats an open card move the
+chat at once. Windows animations off makes both transitions immediate. The web slides in and out at its edge on
+`cubic-bezier(0.32, 0.72, 0, 1)`; reduced motion uses a 100 ms fade without
+translation.

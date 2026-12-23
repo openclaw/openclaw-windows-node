@@ -24,6 +24,29 @@ namespace OpenClaw.Tray.UITests;
 [Collection(UICollection.Name)]
 public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHelper output)
 {
+    [Fact]
+    public async Task SetupLocalization_ResolvedPropertyDoesNotWarnButMissingPropertyDoes()
+    {
+        await ui.RunOnUIAsync(() =>
+        {
+            const string heading = "Onboarding_Finishing_Heading";
+            const string absent = "TestOnly_MissingSetupHeading";
+            var resources = new ResourceManager(Path.Combine(AppContext.BaseDirectory, "OpenClaw.Tray.WinUI.pri"));
+            string expected = resources.MainResourceMap.GetValue($"Resources/{heading}/Text").ValueAsString;
+            using var trace = new StringWriter();
+            using var listener = new System.Diagnostics.TextWriterTraceListener(trace);
+            System.Diagnostics.Trace.Listeners.Add(listener);
+            try
+            {
+                Assert.Equal(expected, NativeGatewayEligibilityTextTestAccess.GetString(heading + ".Text"));
+                Assert.Equal(absent + ".Text", NativeGatewayEligibilityTextTestAccess.GetString(absent + ".Text"));
+            }
+            finally { System.Diagnostics.Trace.Listeners.Remove(listener); }
+            Assert.DoesNotContain(heading, trace.ToString());
+            Assert.Contains(absent, trace.ToString());
+        });
+    }
+
     [Theory]
     [InlineData("early")]
     [InlineData("final")]
@@ -1090,6 +1113,7 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
         var directory = Path.Combine(Environment.GetEnvironmentVariable("OPENCLAW_TRAY_DATA_DIR")!,
             "mounted-flow", Guid.NewGuid().ToString("N"));
         var data = Path.Combine(directory, "data");
+        var localData = Path.Combine(directory, "local-data");
         Directory.CreateDirectory(data);
         var configPath = Path.Combine(directory, "setup.json");
         File.WriteAllText(configPath, JsonSerializer.Serialize(new SetupConfig
@@ -1112,7 +1136,7 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
                 try
                 {
                     window = OnboardingNativeProof.CreateWindow(() => new SetupWindow(configPath: configPath, dataDir: data,
-                        localDataDir: Path.Combine(directory, "local-data"), commandLineArgs: [],
+                        localDataDir: localData, commandLineArgs: [],
                         distroNameOverride: "MountedFlow-NoRealDistro", nativeConnectionHost: host,
                         startAtLocalAiRecoveryReview: recovery, localAiRecoveryModelId: recovery ? "mounted-pinned-model" : null));
                     var root = Assert.IsType<Grid>(window.Content);
@@ -1130,7 +1154,7 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
                         Assert.False(string.IsNullOrWhiteSpace(Find<TextBlock>(welcome, "WelcomeDescription").Text));
                         Assert.DoesNotContain("Onboarding_", Find<TextBlock>(welcome, "WelcomeDescription").Text);
                     }
-                    var acquired = SetupRunLock.TryAcquire(data, out var competingLock, out _);
+                    var acquired = SetupRunLock.TryAcquire(data, localData, out var competingLock, out _);
                     competingLock?.Dispose();
                     Assert.False(acquired, "A mounted setup window must retain its run lock.");
                     Assert.Equal(recovery, window.AccessDraft.Config.LocalAi.Enabled);
@@ -1160,7 +1184,7 @@ public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHe
                         await ui.YieldToRenderAsync();
                     }
                 }
-                Assert.True(SetupRunLock.TryAcquire(data, out var releasedLock, out var error), error);
+                Assert.True(SetupRunLock.TryAcquire(data, localData, out var releasedLock, out var error), error);
                 releasedLock!.Dispose();
             });
         }

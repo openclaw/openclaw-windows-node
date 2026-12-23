@@ -116,12 +116,14 @@ public sealed class OnboardingMascotPlaybackTests
         Assert.Equal(OnboardingMascotMood.Idle, playback.Mood);
     }
 
-    [Fact]
-    public void WorkingHatWinsOverAccessoriesUntilItsExitCompletes()
+    [Theory]
+    [InlineData(OnboardingMascotAccessory.GradCap)]
+    [InlineData(OnboardingMascotAccessory.SantaHat)]
+    public void WorkingHatWinsOverAccessoriesUntilItsExitCompletes(OnboardingMascotAccessory accessory)
     {
         var clock = new Clock();
         var playback = New(clock);
-        playback.Accessory = OnboardingMascotAccessory.GradCap;
+        playback.Accessory = accessory;
         playback.SetMood(OnboardingMascotMood.Working);
         Assert.Equal(OnboardingMascotClip.DonHardHat, playback.Clip);
         Assert.True(playback.HardHat);
@@ -132,7 +134,7 @@ public sealed class OnboardingMascotPlaybackTests
         Assert.True(playback.HardHat);
         playback.Complete();
         Assert.False(playback.HardHat);
-        Assert.Equal(OnboardingMascotAccessory.GradCap, playback.Accessory);
+        Assert.Equal(accessory, playback.Accessory);
         playback.SetMood(OnboardingMascotMood.Working);
         clock.Advance(.1);
         playback.SetMood(OnboardingMascotMood.Sad);

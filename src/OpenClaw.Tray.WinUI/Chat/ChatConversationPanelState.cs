@@ -2,15 +2,30 @@
 // requests retain identities only, never cached tool payloads or write authority.
 // Tool details follow the loaded history; the session dashboard follows the session.
 using OpenClaw.Chat;
+using OpenClaw.Shared;
 using OpenClaw.Shared.Dashboards;
 
 namespace OpenClawTray.Chat;
+
+internal sealed record ChatBrowserTab(
+    string Id,
+    Uri Uri,
+    string? Title,
+    ControlUiLinkReaderDescriptor? Reader = null,
+    ChatLinkReaderDocument? ReaderDocument = null,
+    bool ReaderLoading = false,
+    string? ReaderError = null,
+    bool OpenedByPopup = false);
+internal sealed record ChatLinkReaderOpenResult(ChatBrowserTab Tab, bool ShouldLoad);
+internal sealed record ChatBrowserPopupOpenResult(ChatBrowserTab? Tab, bool TabLimitReached);
 
 /// <summary>UI-thread-owned tab selection and layout for one mounted conversation.</summary>
 internal sealed class ChatConversationPanelState
 {
     internal const double MinimumPanelWidth = 280;
     internal const double MaximumPanelWidth = 800;
+    internal const int MaximumBrowserTabs = 10;
+    internal const int MaximumReaderTabs = 10;
     internal const double MinimumConversationWidth = 360;
     internal const double ResizeStep = 16;
     internal const double DividerWidth = 12;
@@ -20,6 +35,8 @@ internal sealed class ChatConversationPanelState
     internal const string SubagentsSlot = "subagents";
     internal const string DashboardSlot = "dashboard";
     internal const string FilesSlot = "files";
+    private const string BrowserSlotPrefix = "browser:";
+    private const string ReaderSlotPrefix = "reader:";
     // Closing a dashboard suppresses automatic reveals for that session while chat stays mounted.
     private readonly HashSet<string> _dismissedDashboards = new(StringComparer.Ordinal);
     // The dashboard tab was revealed automatically and the user has not opened it yet.
@@ -27,23 +44,64 @@ internal sealed class ChatConversationPanelState
     internal const string FileSlot = "file";
     private object? _provider;
     private string? _session;
+    private string? _sessionId;
+    private long _resetGeneration;
     private long _connectionGeneration;
     private long _timelineGeneration;
     private long _historyRevision;
     private long _profileRevision;
+    private string? _browserProfileId;
+    private bool _browserProfileVerified;
+    private bool _browserProfileIsRefreshing;
+    private bool _browserProfileIsRetired;
+    private (Uri Uri, long ConnectionGeneration, long ProfileRevision, string? BrowserProfileId)?
+        _pendingBrowserOpen;
+    private readonly Queue<Uri> _discardedBrowserOpens = [];
     private IReadOnlyList<ChatTimelineItem> _entries = [];
     private Func<bool> _isCurrent = () => false;
     private Func<bool> _subagentsCurrent = () => false;
     private readonly List<string> _tabs = [];
+    private readonly List<ChatBrowserTab> _browserTabs = [];
+    private readonly Dictionary<string, CancellationTokenSource> _readerRequests = new(StringComparer.Ordinal);
+    private readonly object _readerRequestsGate = new();
+    private int _nextBrowserTabId;
 
     internal event Action? Changed;
     internal IReadOnlyList<string> Tabs => _tabs;
-    internal string? Selected { get; private set; }
+    private string? _selected;
+    /// <summary>The selected panel tab. Selecting a Browser tab also makes it the active WebView.</summary>
+    internal string? Selected
+    {
+        get => _selected;
+        private set
+        {
+            _selected = value;
+            if (BrowserTabForSlot(value) is { } tab) SelectedBrowserTabId = tab.Id;
+        }
+    }
     internal ChatToolDetailRequest? Details { get; private set; }
+    /// <summary>The header Details card's intent and placement for this chat mount.</summary>
+    internal ChatSessionDetailsState SessionDetails { get; } = new();
     internal BoardSessionTarget? Dashboard { get; private set; }
     /// <summary>The selection came from an automatic reveal: show it beside a wide conversation only, without focus.</summary>
     internal bool Passive { get; private set; }
     internal ChatWorkspaceFileRequest? File { get; private set; }
+    internal IReadOnlyList<ChatBrowserTab> BrowserTabs => _browserTabs;
+    internal string? BrowserProfileId => _browserProfileId;
+    internal bool BrowserProfileVerified => _browserProfileVerified;
+    internal string? SelectedBrowserTabId { get; private set; }
+    internal ChatBrowserTab? SelectedBrowserTab =>
+        _browserTabs.FirstOrDefault(tab => tab.Id == SelectedBrowserTabId);
+    internal ChatBrowserTab? ReaderTabForSlot(string slot) =>
+        slot.StartsWith(ReaderSlotPrefix, StringComparison.Ordinal)
+            ? _browserTabs.FirstOrDefault(tab =>
+                tab.Id == slot[ReaderSlotPrefix.Length..] && tab.Reader is not null)
+            : null;
+    internal ChatBrowserTab? BrowserTabForSlot(string? slot) =>
+        slot is not null && IsBrowserSlot(slot)
+            ? _browserTabs.FirstOrDefault(tab =>
+                tab.Id == slot[BrowserSlotPrefix.Length..] && tab.Reader is null)
+            : null;
     internal double Width { get; private set; } = 440;
     internal long Revision { get; private set; }
     internal long OpenVersion { get; private set; }
@@ -73,6 +131,8 @@ internal sealed class ChatConversationPanelState
     /// without searching the chat's visual tree. Opaque here so this state stays free of UI types.
     /// </summary>
     internal object? TabStrip { get; private set; }
+    /// <summary>The mounted conversation column, published like <see cref="TabStrip"/> so chrome can stay over it.</summary>
+    internal object? Conversation { get; private set; }
     /// <summary>Host-reported: the panel header shares the window's caption row and the panel reaches the window top.</summary>
     internal bool JoinsTitleRow { get; private set; }
 
@@ -82,16 +142,37 @@ internal sealed class ChatConversationPanelState
         panelWidth - TitleRowEndInset - (fillsArea ? TitleRowStartInset : 0) >= MinimumTitleRowTabsWidth;
     internal bool IsReady => _session is not null && _isCurrent();
     internal bool AreSubagentsReady => _session is not null && _subagentsCurrent();
+    internal static string ReaderSlot(string id) => ReaderSlotPrefix + id;
+    internal static bool IsReaderSlot(string slot) =>
+        slot.StartsWith(ReaderSlotPrefix, StringComparison.Ordinal);
+    /// <summary>Each Browser tab is its own panel tab, so the panel keeps a single tab strip.</summary>
+    internal static string BrowserSlot(string id) => BrowserSlotPrefix + id;
+    internal static bool IsBrowserSlot(string slot) =>
+        slot.StartsWith(BrowserSlotPrefix, StringComparison.Ordinal);
+
+    internal ChatConversationPanelState()
+    {
+        // Registered before any observer, so chrome handling this event already sees the card's new placement.
+        Changed += () =>
+        {
+            SessionDetails.SetConversationVisible(!Presented || !Narrow && !Expanded);
+            SessionDetails.SetTitleRowHeight(TitleRowHeight);
+        };
+    }
 
     /// <summary>
     /// Provider/session replacement discards all tabs. Connection or history
     /// replacement discards details and subagents but keeps the session
-    /// dashboard; a file tab survives history replacement but not a new
-    /// connection. Streaming updates retain them all.
+    /// dashboard and browser tabs; a connection change retires reader requests
+    /// and marks cached reader documents stale. A verified profile change clears
+    /// browser and reader tabs. A retired authenticated profile clears browser
+    /// and reader tabs because they may still contain prior-account content.
     /// </summary>
     internal void Bind(object provider, string? session, long connectionGeneration,
         long timelineGeneration, long historyRevision, IReadOnlyList<ChatTimelineItem> entries,
-        Func<bool> isCurrent, long profileRevision = 0, Func<bool>? subagentsCurrent = null)
+        Func<bool> isCurrent, long profileRevision = 0, Func<bool>? subagentsCurrent = null,
+        string? browserProfileId = null, bool browserProfileIsRefreshing = false,
+        bool browserProfileIsRetired = false, string? sessionId = null, long resetGeneration = 0)
     {
         var selectedBefore = Selected;
         if (!ReferenceEquals(_provider, provider) || _session != session)
@@ -99,27 +180,83 @@ internal sealed class ChatConversationPanelState
             Clear();
             Revision++;
         }
-        else if (_connectionGeneration != connectionGeneration || _timelineGeneration != timelineGeneration ||
-            _historyRevision != historyRevision)
+        else
         {
-            Remove(DetailsSlot);
-            Remove(SubagentsSlot);
-            Remove(FilesSlot);
-            // A file read depends on the session and connection, not on which history page is loaded.
-            if (_connectionGeneration != connectionGeneration) Remove(FileSlot);
-            Revision++;
+            var changed = false;
+            if (browserProfileIsRetired)
+            {
+                if (!_browserProfileIsRetired || _browserTabs.Count > 0)
+                {
+                    RemoveAllBrowserTabs();
+                    changed = true;
+                }
+                changed |= _browserProfileId is not null || _browserProfileVerified ||
+                    _pendingBrowserOpen is not null;
+                _browserProfileId = null;
+                _browserProfileVerified = false;
+                _browserProfileIsRefreshing = false;
+                _pendingBrowserOpen = null;
+                _discardedBrowserOpens.Clear();
+            }
+            else
+            {
+                if (_browserProfileIsRetired)
+                    changed = true;
+                if (browserProfileId is not null &&
+                    _browserProfileId is not null &&
+                    !string.Equals(_browserProfileId, browserProfileId, StringComparison.Ordinal))
+                {
+                    RemoveAllBrowserTabs();
+                    changed = true;
+                }
+                var profileBecameUnverified = _browserProfileVerified && browserProfileId is null;
+                if (_browserProfileVerified != (browserProfileId is not null))
+                    changed = true;
+                if (browserProfileId is not null)
+                    _browserProfileId = browserProfileId;
+                _browserProfileVerified = browserProfileId is not null;
+                _browserProfileIsRefreshing = browserProfileIsRefreshing;
+                if (profileBecameUnverified)
+                {
+                    RetireReaderRequests();
+                }
+                if (_profileRevision != profileRevision)
+                {
+                    // A verified same-account refresh may keep the tab, but not its old callbacks.
+                    changed = true;
+                }
+            }
+            if (_connectionGeneration != connectionGeneration || _timelineGeneration != timelineGeneration ||
+                _historyRevision != historyRevision || _sessionId != sessionId || _resetGeneration != resetGeneration)
+            {
+                if (_connectionGeneration != connectionGeneration)
+                    RetireReaderRequests();
+                Remove(DetailsSlot);
+                Remove(SubagentsSlot);
+                Remove(FilesSlot);
+                // A file read depends on the session and connection, not on which history page is loaded.
+                if (_connectionGeneration != connectionGeneration) Remove(FileSlot);
+                changed = true;
+            }
+            if (changed) Revision++;
         }
-        else if (_profileRevision != profileRevision)
-        {
-            // A verified same-account refresh may keep the tab, but not its old callbacks.
-            Revision++;
-        }
+
         _provider = provider;
         _session = session;
+        _sessionId = sessionId;
+        _resetGeneration = resetGeneration;
         _connectionGeneration = connectionGeneration;
         _timelineGeneration = timelineGeneration;
         _historyRevision = historyRevision;
         _profileRevision = profileRevision;
+        _browserProfileIsRetired = browserProfileIsRetired;
+        if (!browserProfileIsRetired)
+        {
+            if (browserProfileId is not null)
+                _browserProfileId = browserProfileId;
+            _browserProfileVerified = browserProfileId is not null;
+            _browserProfileIsRefreshing = browserProfileIsRefreshing;
+        }
         _entries = entries;
         _isCurrent = isCurrent;
         _subagentsCurrent = subagentsCurrent ?? (() => false);
@@ -133,6 +270,360 @@ internal sealed class ChatConversationPanelState
         }
         // A fallback chosen here was not requested by the user: never move focus or cover a narrow conversation.
         if (Selected is not null && Selected != selectedBefore) Passive = true;
+
+        if (_pendingBrowserOpen is { } pending)
+        {
+            if (pending.ConnectionGeneration != connectionGeneration ||
+                pending.ProfileRevision != profileRevision)
+                DiscardPendingBrowserOpen();
+        }
+    }
+
+    internal bool OpenBrowser(Uri uri, bool newTab, long expectedRevision)
+    {
+        if (Revision != expectedRevision || _session is null ||
+            !_browserProfileVerified || _browserProfileId is null ||
+            !ChatBrowserNavigationPolicy.IsAllowed(uri))
+            return false;
+
+        var key = ChatBrowserNavigationPolicy.TabKey(uri);
+        var existing = _browserTabs.FirstOrDefault(tab =>
+            tab.Reader is null &&
+            ChatBrowserNavigationPolicy.TabKey(tab.Uri) == key);
+        if (existing is not null)
+        {
+            if (!string.Equals(existing.Uri.AbsoluteUri, uri.AbsoluteUri, StringComparison.Ordinal))
+            {
+                var existingIndex = _browserTabs.FindIndex(tab => tab.Id == existing.Id);
+                _browserTabs[existingIndex] = existing with { Uri = uri, Title = null };
+            }
+            Show(BrowserSlot(existing.Id));
+            return true;
+        }
+
+        if (!newTab && SelectedBrowserTabId is { } selectedId)
+        {
+            var index = _browserTabs.FindIndex(tab => tab.Id == selectedId);
+            if (index >= 0 && _browserTabs[index].Reader is null)
+            {
+                var previous = _browserTabs[index];
+                _browserTabs[index] = previous with { Uri = uri, Title = null };
+                Show(BrowserSlot(previous.Id));
+                return true;
+            }
+        }
+
+        if (_browserTabs.Count(tab => tab.Reader is null) >= MaximumBrowserTabs)
+            return false;
+
+        var tab = new ChatBrowserTab($"chat-browser-{++_nextBrowserTabId}", uri, null);
+        _browserTabs.Add(tab);
+        Show(BrowserSlot(tab.Id));
+        return true;
+    }
+
+    internal ChatBrowserPopupOpenResult OpenBrowserPopup(Uri uri, long expectedRevision)
+    {
+        if (Revision != expectedRevision || _session is null ||
+            !_browserProfileVerified || _browserProfileId is null ||
+            !ChatBrowserNavigationPolicy.IsAllowed(uri))
+            return new(null, false);
+
+        if (_browserTabs.Count(tab => tab.Reader is null) >= MaximumBrowserTabs)
+            return new(null, true);
+
+        var tab = new ChatBrowserTab(
+            $"chat-browser-{++_nextBrowserTabId}", uri, null, OpenedByPopup: true);
+        _browserTabs.Add(tab);
+        Show(BrowserSlot(tab.Id));
+        return new(tab, false);
+    }
+
+    internal bool DeferBrowserOpen(
+        Uri uri, long expectedRevision, long expectedProfileRevision, long expectedConnectionGeneration)
+    {
+        var refreshPending = expectedProfileRevision > _profileRevision ||
+            expectedProfileRevision == _profileRevision &&
+            !_browserProfileVerified && _browserProfileIsRefreshing;
+        if (Revision != expectedRevision || _session is null || _browserProfileIsRetired ||
+            !refreshPending ||
+            _connectionGeneration != expectedConnectionGeneration ||
+            _pendingBrowserOpen is not null ||
+            _discardedBrowserOpens.Count > 0 ||
+            !ChatBrowserNavigationPolicy.IsAllowed(uri))
+            return false;
+
+        _pendingBrowserOpen = (uri, expectedConnectionGeneration, expectedProfileRevision, _browserProfileId);
+        return true;
+    }
+
+    internal Uri? TakeDeferredBrowserOpen()
+    {
+        if (_pendingBrowserOpen is not { } pending)
+            return null;
+        if (pending.ConnectionGeneration != _connectionGeneration ||
+            pending.ProfileRevision != _profileRevision)
+        {
+            DiscardPendingBrowserOpen();
+            return null;
+        }
+        if (_browserProfileIsRefreshing)
+            return null;
+
+        _pendingBrowserOpen = null;
+        var sameProfileVerified = !_browserProfileIsRetired && _browserProfileVerified &&
+            _browserProfileId is not null &&
+            (pending.BrowserProfileId is null ||
+             string.Equals(pending.BrowserProfileId, _browserProfileId, StringComparison.Ordinal));
+        if (_isCurrent() && sameProfileVerified)
+            return pending.Uri;
+
+        _discardedBrowserOpens.Enqueue(pending.Uri);
+        return null;
+    }
+
+    internal Uri? TakeDiscardedBrowserOpen() =>
+        _discardedBrowserOpens.Count > 0 ? _discardedBrowserOpens.Dequeue() : null;
+
+    private void DiscardPendingBrowserOpen()
+    {
+        if (_pendingBrowserOpen is not { } pending)
+            return;
+
+        _pendingBrowserOpen = null;
+        _discardedBrowserOpens.Enqueue(pending.Uri);
+    }
+
+    internal ChatLinkReaderOpenResult? OpenLinkReader(
+        ControlUiLinkReaderDescriptor reader, Uri uri, long expectedRevision)
+    {
+        if (Revision != expectedRevision || _session is null || !_browserProfileVerified ||
+            _browserProfileId is null ||
+            !ChatLinkReaderPolicy.TryResolveReader(uri, [reader], out _))
+            return null;
+
+        var key = ChatLinkReaderPolicy.ReaderTabKey(reader, uri);
+        var existing = _browserTabs.FirstOrDefault(tab =>
+            tab.Reader is { } currentReader &&
+            ChatLinkReaderPolicy.ReaderTabKey(currentReader, tab.Uri) == key);
+        if (existing is not null)
+        {
+            var shouldLoad = (existing.ReaderDocument is null || existing.ReaderDocument.Stale) &&
+                !existing.ReaderLoading;
+            if (shouldLoad)
+            {
+                var index = _browserTabs.FindIndex(tab => tab.Id == existing.Id);
+                existing = existing with { ReaderLoading = true, ReaderError = null };
+                _browserTabs[index] = existing;
+            }
+            Show(ReaderSlot(existing.Id));
+            return new(existing, shouldLoad);
+        }
+
+        if (_browserTabs.Count(tab => tab.Reader is not null) >= MaximumReaderTabs)
+            return null;
+
+        var tab = new ChatBrowserTab(
+            $"chat-reader-{++_nextBrowserTabId}", uri, reader.Label, reader, ReaderLoading: true);
+        _browserTabs.Add(tab);
+        Show(ReaderSlot(tab.Id));
+        return new(tab, true);
+    }
+
+    internal bool ReconcileLinkReaders(
+        IReadOnlyList<ControlUiLinkReaderDescriptor> readers,
+        bool isAuthoritative = true)
+    {
+        if (!isAuthoritative)
+            return false;
+
+        var changed = false;
+        var presentationChanged = false;
+        var readerTabs = _browserTabs.Where(tab => tab.Reader is not null).ToArray();
+        foreach (var tab in readerTabs)
+        {
+            var currentReader = ChatLinkReaderPolicy.FindCurrentReaderDescriptor(tab.Reader!, readers);
+            if (currentReader is null)
+            {
+                CloseBrowserTab(tab.Id);
+                changed = true;
+                continue;
+            }
+
+            if (tab.Reader!.Label == currentReader.Label && tab.Reader.Icon == currentReader.Icon)
+                continue;
+
+            var index = _browserTabs.FindIndex(candidate => candidate.Id == tab.Id);
+            if (index < 0)
+                continue;
+            _browserTabs[index] = tab with
+            {
+                Reader = currentReader,
+                Title = tab.ReaderDocument?.Title ?? currentReader.Label,
+            };
+            changed = true;
+            presentationChanged = true;
+        }
+
+        if (presentationChanged)
+            Changed?.Invoke();
+        return changed;
+    }
+
+    internal CancellationTokenSource? BeginLinkReaderRequest(string id)
+    {
+        lock (_readerRequestsGate)
+        {
+            if (!_browserTabs.Any(tab => tab.Id == id && tab.Reader is not null && tab.ReaderLoading) ||
+                _readerRequests.ContainsKey(id))
+                return null;
+            var cancellation = new CancellationTokenSource();
+            _readerRequests.Add(id, cancellation);
+            return cancellation;
+        }
+    }
+
+    internal void CompleteLinkReaderRequest(string id, CancellationTokenSource cancellation)
+    {
+        lock (_readerRequestsGate)
+        {
+            if (_readerRequests.TryGetValue(id, out var current) && ReferenceEquals(current, cancellation))
+                _readerRequests.Remove(id);
+            cancellation.Dispose();
+        }
+    }
+
+    internal bool RetireLinkReaderRequest(string id, CancellationTokenSource cancellation)
+    {
+        lock (_readerRequestsGate)
+            if (!_readerRequests.TryGetValue(id, out var currentRequest) ||
+                !ReferenceEquals(currentRequest, cancellation) ||
+                cancellation.IsCancellationRequested)
+                return false;
+
+        var index = _browserTabs.FindIndex(tab => tab.Id == id && tab.Reader is not null);
+        if (index < 0)
+            return false;
+        var current = _browserTabs[index];
+        _browserTabs[index] = current with
+        {
+            ReaderDocument = current.ReaderDocument is { } document ? document with { Stale = true } : null,
+            ReaderLoading = false,
+            ReaderError = null,
+        };
+        Changed?.Invoke();
+        return true;
+    }
+
+    internal bool UpdateLinkReaderTab(
+        string id,
+        CancellationTokenSource cancellation,
+        ChatLinkReaderDocument? document,
+        string? error,
+        bool clearCachedDocument = false)
+    {
+        lock (_readerRequestsGate)
+            if (!_readerRequests.TryGetValue(id, out var currentRequest) ||
+                !ReferenceEquals(currentRequest, cancellation) ||
+                cancellation.IsCancellationRequested ||
+                !_browserProfileVerified || _browserProfileId is null)
+                return false;
+
+        var index = _browserTabs.FindIndex(tab => tab.Id == id && tab.Reader is not null);
+        if (index < 0)
+            return false;
+        var current = _browserTabs[index];
+        var readerDocument = clearCachedDocument
+            ? null
+            : error is not null && current.ReaderDocument is { } cachedDocument
+                ? cachedDocument with { Stale = true }
+                : document;
+        _browserTabs[index] = current with
+        {
+            ReaderDocument = readerDocument,
+            ReaderLoading = false,
+            ReaderError = error,
+            Title = document?.Title ?? readerDocument?.Title ?? current.Reader!.Label,
+        };
+        Changed?.Invoke();
+        return true;
+    }
+
+    private void CancelLinkReaderRequest(string id)
+    {
+        lock (_readerRequestsGate)
+            if (_readerRequests.Remove(id, out var cancellation))
+                cancellation.Cancel();
+    }
+
+    private void CancelLinkReaderRequests()
+    {
+        lock (_readerRequestsGate)
+        {
+            foreach (var cancellation in _readerRequests.Values)
+                cancellation.Cancel();
+            _readerRequests.Clear();
+        }
+    }
+
+    private void RetireReaderRequests()
+    {
+        CancelLinkReaderRequests();
+        for (var index = 0; index < _browserTabs.Count; index++)
+        {
+            var tab = _browserTabs[index];
+            if (tab.Reader is null)
+                continue;
+            _browserTabs[index] = tab with
+            {
+                ReaderDocument = tab.ReaderDocument is { } document ? document with { Stale = true } : null,
+                ReaderLoading = false,
+                ReaderError = null,
+            };
+        }
+    }
+
+    private void RemoveAllBrowserTabs()
+    {
+        CancelLinkReaderRequests();
+        foreach (var slot in _tabs.Where(slot => IsBrowserSlot(slot) || IsReaderSlot(slot)).ToArray())
+            Remove(slot);
+        _browserTabs.Clear();
+        SelectedBrowserTabId = null;
+    }
+
+    internal bool CloseBrowserTab(string id)
+    {
+        if (_browserTabs.FirstOrDefault(tab => tab.Id == id) is not { } tab)
+            return false;
+        Close(tab.Reader is null ? BrowserSlot(id) : ReaderSlot(id));
+        return true;
+    }
+
+    internal bool UpdateBrowserTab(string id, Uri uri, string? title)
+    {
+        if (!ChatBrowserNavigationPolicy.IsAllowed(uri))
+            return false;
+        var index = _browserTabs.FindIndex(tab => tab.Id == id && tab.Reader is null);
+        if (index < 0)
+            return false;
+        var current = _browserTabs[index];
+        if (string.Equals(current.Uri.AbsoluteUri, uri.AbsoluteUri, StringComparison.Ordinal) &&
+            current.Title == title)
+            return true;
+        _browserTabs[index] = current with { Uri = uri, Title = title };
+        Changed?.Invoke();
+        return true;
+    }
+
+    internal bool CompleteBrowserPopupAssignment(string id)
+    {
+        var index = _browserTabs.FindIndex(tab => tab.Id == id && tab.Reader is null && tab.OpenedByPopup);
+        if (index < 0)
+            return false;
+        _browserTabs[index] = _browserTabs[index] with { OpenedByPopup = false };
+        Changed?.Invoke();
+        return true;
     }
 
     internal ChatTimelineItem? Resolve(ChatToolDetailRequest request) =>
@@ -319,6 +810,14 @@ internal sealed class ChatConversationPanelState
         Changed?.Invoke();
     }
 
+    /// <summary>The panel host publishes or withdraws its mounted conversation column.</summary>
+    internal void SetConversation(object? conversation)
+    {
+        if (ReferenceEquals(Conversation, conversation)) return;
+        Conversation = conversation;
+        Changed?.Invoke();
+    }
+
     /// <summary>
     /// Adopts a user drag order from the native tab strip. Only a permutation of the open tabs is
     /// accepted, so a stale order from before an open or close cannot add, drop or resurrect a tab.
@@ -364,6 +863,19 @@ internal sealed class ChatConversationPanelState
         _tabs.RemoveAt(index);
         if (slot == DetailsSlot) Details = null;
         if (slot == FileSlot) File = null;
+        if (BrowserTabForSlot(slot) is { } browser)
+        {
+            _browserTabs.RemoveAll(tab => tab.Id == browser.Id);
+            // The nearest remaining Browser tab becomes active; selecting another tab below may override it.
+            if (SelectedBrowserTabId == browser.Id)
+                SelectedBrowserTabId = BrowserTabForSlot(
+                    _tabs.Skip(index).Concat(_tabs.Take(index).Reverse()).FirstOrDefault(IsBrowserSlot))?.Id;
+        }
+        else if (ReaderTabForSlot(slot) is { } reader)
+        {
+            _browserTabs.RemoveAll(tab => tab.Id == reader.Id);
+            CancelLinkReaderRequest(reader.Id);
+        }
         if (slot == DashboardSlot)
         {
             Dashboard = null;
@@ -381,10 +893,21 @@ internal sealed class ChatConversationPanelState
 
     private void Clear()
     {
+        CancelLinkReaderRequests();
         _tabs.Clear();
         Selected = null;
         Details = null;
+        _sessionId = null;
+        _resetGeneration = 0;
         File = null;
+        _browserTabs.Clear();
+        SelectedBrowserTabId = null;
+        _browserProfileId = null;
+        _browserProfileVerified = false;
+        _browserProfileIsRefreshing = false;
+        _browserProfileIsRetired = false;
+        _pendingBrowserOpen = null;
+        _discardedBrowserOpens.Clear();
         Dashboard = null;
         Passive = false;
         _dashboardUnseen = false;

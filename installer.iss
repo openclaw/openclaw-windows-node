@@ -1009,15 +1009,64 @@ begin
   Log('User continued uninstall after local gateway cleanup failed; generated state will be preserved.');
 end;
 
+procedure DeleteGeneratedChild(const ChildName: String; const IsDirectory: Boolean);
+var
+  ChildPath: String;
+begin
+  ChildPath := AddBackslash(ExpandConstant('{app}')) + ChildName;
+  if not MigrationPathIsOrdinary(ChildPath) then
+  begin
+    Log('Ownership uncertain: generated child path is redirected or unreadable; leaving it in place: ' + ChildName);
+    Exit;
+  end;
+  // A named directory can hold files the installer did not create.
+  // Leave the directory and log it instead of deleting its contents.
+  if IsDirectory then
+  begin
+    if DirExists(ChildPath) then
+      Log('Ownership uncertain: generated directory may contain unrelated files; leaving it in place: ' + ChildName);
+    Exit;
+  end;
+  if FileExists(ChildPath) then
+  begin
+    if not DeleteFile(ChildPath) then
+      Log('Generated file could not be deleted: ' + ChildName);
+  end
+end;
+
 procedure DeleteGeneratedAppState;
+var
+  AppDir: String;
+  GeneratedRoot: String;
 begin
   if not LocalGatewayCleanupSucceeded then
     Exit;
 
-  if DelTree(ExpandConstant('{app}'), True, True, True) then
-    Log('Deleted generated app state from {app}.')
-  else
-    Log('Generated app state in {app} could not be fully deleted; continuing uninstall.');
+  // {app} is the install folder. Only delete generated children when that
+  // folder is the generated-data root. A custom install directory keeps
+  // files the user already had there.
+  AppDir := AddBackslash(ExpandConstant('{app}'));
+  GeneratedRoot := AddBackslash(ExpandConstant('{localappdata}\{#MyInstallDir}'));
+  if CompareText(AppDir, GeneratedRoot) <> 0 then
+  begin
+    Log('Ownership uncertain: {app} is not the generated-data root; leaving generated children in place.');
+    Exit;
+  end;
+
+  DeleteGeneratedChild('Logs', True);
+  DeleteGeneratedChild('wsl-keepalive', True);
+  DeleteGeneratedChild('WebView2', True);
+  DeleteGeneratedChild('canvas', True);
+  DeleteGeneratedChild('native-cli', True);
+  DeleteGeneratedChild('setup-state.json', False);
+  DeleteGeneratedChild('run.marker', False);
+  DeleteGeneratedChild('exec-approvals.json', False);
+  DeleteGeneratedChild('exec-policy.json', False);
+  DeleteGeneratedChild('openclaw-tray.log', False);
+  DeleteGeneratedChild('uninstall-gateway-result.json', False);
+  DeleteGeneratedChild('uninstall-gateway-error.log', False);
+  DeleteGeneratedChild('uninstall-gateway-wsl.log', False);
+  Log('Finished generated app state cleanup; uncertain or unavailable children were preserved.');
 end;
 
 procedure RemoveAppAutoStart;

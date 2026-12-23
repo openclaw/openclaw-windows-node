@@ -19,7 +19,6 @@ internal sealed class UpdateCoordinator(
     SettingsManager? settings,
     Func<IOperatorGatewayClient?> getGatewayClient,
     Func<XamlRoot?> getXamlRoot,
-    Action refreshStatus,
     Action exit,
     Func<IUpdateBackend>? createUpdater = null)
 {
@@ -125,13 +124,8 @@ internal sealed class UpdateCoordinator(
                 // The open prompt or install owns the updater. A check now would only
                 // wait for the download or replace the selection behind the prompt.
                 Logger.Info("Update prompt/install in progress; skipping check");
-                appState.UpdateInfo = new UpdateCommandCenterInfo
-                {
-                    Status = "Failed",
-                    CurrentVersion = AppVersionInfo.Version,
-                    CheckedAt = DateTime.UtcNow,
-                    Detail = "an update is already being downloaded or installed"
-                };
+                appState.UpdateInfo = UpdateBusyStatusPolicy.ForBusyCheck(
+                    appState.UpdateInfo, AppVersionInfo.Version, DateTime.UtcNow);
                 return true;
             }
 
@@ -294,13 +288,8 @@ internal sealed class UpdateCoordinator(
         if (Interlocked.CompareExchange(ref _updateInstallInProgress, 1, 0) != 0)
         {
             Logger.Info("Update prompt/install already in progress; skipping");
-            appState.UpdateInfo = new UpdateCommandCenterInfo
-            {
-                Status = "Failed",
-                CurrentVersion = AppVersionInfo.Version,
-                CheckedAt = DateTime.UtcNow,
-                Detail = "an update is already being downloaded or installed"
-            };
+            appState.UpdateInfo = UpdateBusyStatusPolicy.ForBusyCheck(
+                appState.UpdateInfo, AppVersionInfo.Version, DateTime.UtcNow);
             return true;
         }
 
@@ -481,7 +470,6 @@ internal sealed class UpdateCoordinator(
             // Pass userInitiated=true so an explicit click bypasses the
             // "remind me later" SkippedUpdateTag — the user is asking *now*.
             var shouldContinue = await CheckForUpdatesAsync(userInitiated: true);
-            refreshStatus();
 
             // The "Available" path already prompts via UpdateDialog. For the
             // other terminal states a manual click would otherwise produce no

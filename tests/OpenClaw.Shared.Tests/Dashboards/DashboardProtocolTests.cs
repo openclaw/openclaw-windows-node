@@ -47,6 +47,35 @@ public class DashboardProtocolTests
         Assert.Equal("main", global["agentId"]);
     }
 
+    [Fact]
+    public void ProgressCardActions_PreserveIdentityAndRevisionGuards()
+    {
+        var target = new ProgressCardTarget("agent:research:main", null, "agent:research:main");
+
+        var refresh = DashboardProtocol.BuildProgressCardRefreshParams(target, "refresh-intent");
+        var clear = DashboardProtocol.BuildProgressCardClearParams(target, 7);
+
+        Assert.Equal("agent:research:main", refresh["sessionKey"]);
+        Assert.Equal("refresh-intent", refresh["idempotencyKey"]);
+        Assert.False(refresh.ContainsKey("agentId"));
+        Assert.Equal("agent:research:main", clear["sessionKey"]);
+        Assert.Equal(7, clear["expectedRevision"]);
+        Assert.False(clear.ContainsKey("agentId"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DashboardProtocol.BuildProgressCardClearParams(target, 0));
+    }
+
+    [Fact]
+    public void ProgressCardRefreshReceipt_RequiresAcceptedStatusAndRevision()
+    {
+        using var valid = JsonDocument.Parse("""{"runId":"progress-card-refresh:1","status":"accepted","revision":7}""");
+        using var invalid = JsonDocument.Parse("""{"runId":"run","status":"completed","revision":7}""");
+
+        Assert.Equal(new BoardProgressRefreshReceipt("progress-card-refresh:1", 7),
+            DashboardProtocol.ParseProgressCardRefreshReceipt(valid.RootElement));
+        Assert.Throws<InvalidOperationException>(() =>
+            DashboardProtocol.ParseProgressCardRefreshReceipt(invalid.RootElement));
+    }
+
     private static readonly BoardSessionDefaults s_workMainDefaults = new("main", "work", "agent:main:work");
 
     [Theory]

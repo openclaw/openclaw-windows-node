@@ -1,3 +1,5 @@
+using OpenClaw.Connection.NativeGateway;
+
 namespace OpenClaw.Connection;
 
 /// <summary>
@@ -13,6 +15,8 @@ internal sealed class ConnectionStateMachine
     private RoleConnectionState _nodeState = RoleConnectionState.Idle;
     private string? _operatorError;
     private OpenClaw.Shared.GatewayErrorKind? _operatorErrorKind;
+    private NativeGatewayMaintenanceNotice? _gatewayMaintenance;
+    private NativeGatewayRecoveryCapabilities? _gatewayRecoveryCapabilities;
     private string? _nodeError;
     private OpenClaw.Shared.GatewayErrorKind? _nodeErrorKind;
     private OpenClaw.Shared.GatewayProtocolCompatibility _operatorProtocolCompatibility =
@@ -165,6 +169,8 @@ internal sealed class ConnectionStateMachine
         _nodeState = _nodeEnabled ? RoleConnectionState.Idle : RoleConnectionState.Disabled;
         _operatorError = null;
         _operatorErrorKind = null;
+        _gatewayMaintenance = null;
+        _gatewayRecoveryCapabilities = null;
         _nodeError = null;
         _nodeErrorKind = null;
         _operatorProtocolCompatibility = OpenClaw.Shared.GatewayProtocolCompatibility.Unknown;
@@ -226,6 +232,15 @@ internal sealed class ConnectionStateMachine
     internal void SetOperatorErrorKind(OpenClaw.Shared.GatewayErrorKind? kind)
     {
         _operatorErrorKind = kind;
+        RebuildSnapshot();
+    }
+
+    internal void SetOperatorGatewayMaintenance(
+        NativeGatewayMaintenanceNotice? maintenance,
+        NativeGatewayRecoveryCapabilities? recoveryCapabilities)
+    {
+        _gatewayMaintenance = maintenance;
+        _gatewayRecoveryCapabilities = recoveryCapabilities;
         RebuildSnapshot();
     }
 
@@ -336,6 +351,8 @@ internal sealed class ConnectionStateMachine
                 _operatorState = RoleConnectionState.Connecting;
                 _operatorError = null;
                 _operatorErrorKind = null;
+                _gatewayMaintenance = null;
+                _gatewayRecoveryCapabilities = null;
                 _operatorProtocolCompatibility = OpenClaw.Shared.GatewayProtocolCompatibility.Unknown;
                 break;
 
@@ -349,6 +366,8 @@ internal sealed class ConnectionStateMachine
                 _operatorState = RoleConnectionState.Connected;
                 _operatorError = null;
                 _operatorErrorKind = null;
+                _gatewayMaintenance = null;
+                _gatewayRecoveryCapabilities = null;
                 break;
 
             case ConnectionTrigger.PairingPending:
@@ -403,6 +422,8 @@ internal sealed class ConnectionStateMachine
                 _nodeState = _nodeEnabled ? RoleConnectionState.Idle : RoleConnectionState.Disabled;
                 _operatorError = null;
                 _operatorErrorKind = null;
+                _gatewayMaintenance = null;
+                _gatewayRecoveryCapabilities = null;
                 _nodeError = null;
                 _nodeErrorKind = null;
                 _operatorProtocolCompatibility = OpenClaw.Shared.GatewayProtocolCompatibility.Unknown;
@@ -423,6 +444,8 @@ internal sealed class ConnectionStateMachine
                 _operatorState = RoleConnectionState.Connecting;
                 _operatorError = null;
                 _operatorErrorKind = null;
+                _gatewayMaintenance = null;
+                _gatewayRecoveryCapabilities = null;
                 _operatorProtocolCompatibility = OpenClaw.Shared.GatewayProtocolCompatibility.Unknown;
                 break;
 
@@ -434,6 +457,8 @@ internal sealed class ConnectionStateMachine
                 _operatorState = RoleConnectionState.Idle;
                 _operatorError = null;
                 _operatorErrorKind = null;
+                _gatewayMaintenance = null;
+                _gatewayRecoveryCapabilities = null;
                 break;
 
             // ─── Node transitions ───
@@ -495,6 +520,8 @@ internal sealed class ConnectionStateMachine
             OperatorState = _operatorState,
             OperatorError = _operatorError,
             OperatorErrorKind = _operatorErrorKind,
+            GatewayMaintenance = _gatewayMaintenance,
+            GatewayRecoveryCapabilities = _gatewayRecoveryCapabilities,
             OperatorCredentialSource = _operatorCredentialSource,
             OperatorCredentialStatus = _operatorCredentialStatus,
             OperatorCredentialFallbackUsed = _operatorCredentialFallbackUsed,

@@ -24,8 +24,9 @@ public sealed class LocalManagedInferenceProfileTests
     [Fact]
     public void LargeGpu_PrefersExistingQwenProfile()
     {
-        var result = LocalInferenceEligibility.Evaluate(Hardware(96));
-        Assert.Equal(LocalModelCatalog.Default.Id, result.Plan!.Model.Id);
+        // A 96 GiB x64 GPU gets the unsloth Qwen4 recipe, and that is not explained as a step down.
+        var result = LocalInferenceEligibility.Evaluate(Hardware(96, disk: 100));
+        Assert.Equal(LocalModelCatalog.Qwen4_35B_UnslothModelId, result.Plan!.Model.Id);
         Assert.Equal("llama.cpp", result.Plan.Runtime.Family);
         Assert.Null(LocalInferenceProfileRecommendation.From(result));
     }

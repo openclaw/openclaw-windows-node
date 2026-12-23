@@ -38,7 +38,8 @@ different pool without updating the PR declaration.
 
 ## Declare pools in a PR
 
-Fill the PR template's `## Required proof pools` section with one line per pool:
+Declare every applicable pool under the PR template's `## Evidence` section,
+using one line per pool. Keep each declaration separate from validation results:
 
 ```markdown
 - `windows-wsl-mxc`: `system.run` containment changed.
@@ -50,6 +51,17 @@ declaration schedules work; it is not evidence that work completed. Put actual
 results under `## Validation` and `## Real Behavior Proof`. If a requested pool
 is unavailable, retain the declaration and report `Not verified / blocked`
 instead of claiming adjacent automated coverage.
+
+Existing PRs and automated publishers may keep `## Required proof pools` with
+the same entries. That legacy location carries the same obligations; moving a
+declaration does not change pool selection, scheduling approval, required
+commands, or evidence. Do not duplicate declarations across both locations.
+
+The inventory's `declaration.prBodySection` names the section in the current
+template. The inventory validator checks that template, not submitted PR bodies.
+Reviewers select and check declarations against the pool inventory; the triage
+dashboard consumes explicit pool IDs, and local evidence validation checks
+explicit required pool and command IDs independently of PR headings.
 
 Choose every applicable pool. For example, an ARM64 installer change that also
 changes first-run UI needs `windows-11-arm64`,

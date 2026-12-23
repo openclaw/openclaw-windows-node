@@ -21,6 +21,7 @@ namespace OpenClaw.Shared.Tests;
 /// Tests execute logic, arg parsing, event raising, and error paths.
 /// No hardware or UI dependencies.
 /// </summary>
+[Collection(ResolveExecutablePathCollection.Name)]
 public class SystemCapabilityTests
 {
     private static JsonElement Parse(string json)
@@ -200,6 +201,41 @@ public class SystemCapabilityTests
         Assert.Null(SystemCapability.ResolveExecutable("..\\cmd"));
         Assert.Null(SystemCapability.ResolveExecutable("../bin/sh"));
         Assert.Null(SystemCapability.ResolveExecutable("C:\\Windows\\cmd"));
+        Assert.Null(SystemCapability.ResolveExecutable("NUL"));
+        Assert.Null(SystemCapability.ResolveExecutable("CON"));
+        Assert.Null(SystemCapability.ResolveExecutable("COM1"));
+        Assert.Null(SystemCapability.ResolveExecutable("LPT1.exe"));
+    }
+
+    [Fact]
+    public void ResolveExecutable_RejectsDriveRelativeNameEvenWhenThatFileExists()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var name = "openclaw-which-probe-" + Guid.NewGuid().ToString("N");
+        var created = Path.Combine(Directory.GetCurrentDirectory(), name + ".exe");
+        File.WriteAllBytes(created, [0x4D, 0x5A]);
+        var decoy = Path.Combine(Path.GetTempPath(), "openclaw-which-empty-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(decoy);
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(created)) ?? "";
+            Assert.True(root.Length == 3 && root[1] == ':' && char.IsAsciiLetter(root[0]));
+            var driveRelative = $"{root[0]}:{name}";
+            Assert.True(File.Exists(driveRelative + ".exe"));
+
+            using var env = new EnvironmentScope()
+                .Set("PATH", decoy)
+                .Set("PATHEXT", ".EXE");
+            Assert.Null(SystemCapability.ResolveExecutable(driveRelative));
+        }
+        finally
+        {
+            if (File.Exists(created))
+                File.Delete(created);
+            if (Directory.Exists(decoy))
+                Directory.Delete(decoy, recursive: true);
+        }
     }
 
     [Fact]
@@ -1441,11 +1477,14 @@ public class BrowserProxyCapabilityTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task TicketedLoopbackTransport_ProcessProxyRouting_IsIsolated(bool useDefaultHandler, bool boardDocument)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task TicketedLoopbackTransport_ProcessProxyRouting_IsIsolated(
+        bool useDefaultHandler, bool boardDocument, bool aliasHost)
     {
         var testHost = FindBrowserProxyTestHost();
         using var directory = new TempDirectory();
@@ -1467,7 +1506,8 @@ public class BrowserProxyCapabilityTests
             CreateNoWindow = true
         };
         start.ArgumentList.Add(testHost);
-        start.ArgumentList.Add(boardDocument ? "--board-document" : "--browser-proxy");
+        start.ArgumentList.Add(!boardDocument ? "--browser-proxy"
+            : aliasHost ? "--board-document-alias" : "--board-document");
         start.ArgumentList.Add(gatewayPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
         start.ArgumentList.Add(useDefaultHandler ? "default-handler" : "production");
         foreach (var variable in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
@@ -1507,6 +1547,8 @@ public class BrowserProxyCapabilityTests
                 {
                     Assert.Null(proxy.LastRequest);
                     Assert.Contains("<!doctype html><p>synthetic board</p>", output);
+                    if (aliasHost)
+                        Assert.Contains($"Host: app.localhost:{controlPort}\r\n", control.LastRequest);
                 }
             }
         }

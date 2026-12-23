@@ -115,6 +115,31 @@ internal static class CompanionUpdateSuppressionPolicy
             StringComparison.OrdinalIgnoreCase);
 }
 
+/// <summary>
+/// Status for a check that finds the update prompt or install already running.
+/// The running prompt owns the known update, so its Available state stays
+/// visible (including after Remind Later) instead of being replaced by a
+/// busy failure. Only a state with no known update reports the busy failure.
+/// </summary>
+internal static class UpdateBusyStatusPolicy
+{
+    internal const string BusyDetail = "an update is already being downloaded or installed";
+
+    public static UpdateCommandCenterInfo ForBusyCheck(
+        UpdateCommandCenterInfo? current,
+        string currentVersion,
+        DateTime checkedAt) =>
+        current is { Status: UpdateCommandCenterInfo.AvailableStatus }
+            ? current
+            : new UpdateCommandCenterInfo
+            {
+                Status = "Failed",
+                CurrentVersion = currentVersion,
+                CheckedAt = checkedAt,
+                Detail = BusyDetail
+            };
+}
+
 internal static class GatewayUpdateStatusLookup
 {
     public static bool CanQuery(

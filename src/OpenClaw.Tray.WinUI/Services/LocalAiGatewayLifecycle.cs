@@ -80,6 +80,7 @@ internal sealed class LocalAiGatewayLifecycle(
     private WslStartup? _wslStartup;
     private readonly object _recoveryGate = new();
     private bool _shuttingDown;
+    private readonly CancellationTokenSource _publicationShutdown = new();
     private sealed record EndpointRecovery(string GatewayId, string ModelRef, Uri Endpoint, string ConfigHash);
     private EndpointRecovery? _endpointRecovery;
 
@@ -448,6 +449,7 @@ internal sealed class LocalAiGatewayLifecycle(
             _shuttingDown = true;
             recovery = _resumeTask;
         }
+        _publicationShutdown.Cancel();
         if (recovery is not null) await recovery.ConfigureAwait(false);
     }
 
@@ -679,6 +681,10 @@ internal sealed class LocalAiGatewayLifecycle(
     {
         try
         {
+            using var publicationWait = reason is null
+                ? CancellationTokenSource.CreateLinkedTokenSource(ct, _publicationShutdown.Token)
+                : null;
+            ct = publicationWait?.Token ?? ct;
             ct.ThrowIfCancellationRequested();
             progress?.Report(LocalAiRuntimeStartStage.CheckingConfiguration);
             await using var lease = await _store.AcquireAsync(ct).ConfigureAwait(false);
@@ -706,6 +712,9 @@ internal sealed class LocalAiGatewayLifecycle(
                 RequireOwnedAllowlist(binding, config);
                 var provider = config["models"]?["providers"]?["llamacpp"];
                 var primary = config["agents"]?["defaults"]?["model"]?["primary"]?.GetValue<string>();
+                bool explicitPublication = _endpointRecovery is { } publication && publication.GatewayId == binding.GatewayId &&
+                    publication.Endpoint == install.Endpoint && publication.ModelRef == binding.ModelRef &&
+                    publication.ConfigHash == current.Hash;
                 if (current.Hash == binding.ConfigHash ||
                     provider is null && (primary == binding.PreviousPrimary || primary == binding.ModelRef))
                 {
@@ -737,9 +746,10 @@ internal sealed class LocalAiGatewayLifecycle(
                     recovery.Endpoint == install.Endpoint && recovery.ModelRef == binding.ModelRef &&
                     recovery.ConfigHash == current.Hash && reason == LocalAiQuiesceReason.EndpointCycle)
                     return LocalAiEndpointLifecycleResult.Ok();
-                else if (_endpointRecovery is { } publication && publication.GatewayId == binding.GatewayId &&
-                    publication.Endpoint == install.Endpoint && publication.ModelRef == binding.ModelRef &&
-                    publication.ConfigHash == current.Hash && reason is null)
+                else if (reason is null && (explicitPublication ||
+                    // A late or lost acknowledgement leaves no hash to adopt. The exact route the
+                    // publication writes, proven by the same inference, settles it without a replay.
+                    binding.Pending && IsPublishedRoute(binding, install, config)))
                 {
                     ct.ThrowIfCancellationRequested();
                     progress?.Report(LocalAiRuntimeStartStage.VerifyingEndpoint);
@@ -753,7 +763,7 @@ internal sealed class LocalAiGatewayLifecycle(
                     // coordinator to receive its effort metadata when the Gateway
                     // accepts it; any other verified route is already published.
                     binding = binding with { Pending = false, ConfigHash = after.Hash };
-                    if (provider is null || !LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(
+                    if (!explicitPublication || provider is null || !LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(
                             provider.ToJsonString(), install, _credentials.GetOrCreate()))
                     {
                         _store.Save(binding);
@@ -769,7 +779,8 @@ internal sealed class LocalAiGatewayLifecycle(
                 }
             }
             _store.Save(binding);
-            var guarded = new JournaledTransport(new(target, transport), _store, binding,
+            var guarded = new JournaledTransport(
+                new(target, transport) { EndpointCycle = reason == LocalAiQuiesceReason.EndpointCycle }, _store, binding,
                 reason == LocalAiQuiesceReason.Teardown);
             var coordinator = new LocalAiGatewayProviderCoordinator(guarded, _credentials.GetOrCreate, logger, getString);
             var ownedInstall = install with { Manifest = install.Manifest with { GatewayFallbackModel = binding.PreviousPrimary } };
@@ -831,6 +842,35 @@ internal sealed class LocalAiGatewayLifecycle(
         return settled;
     }
 
+    // The owned route a publication leaves: this listener's exact provider in the shape the
+    // pending write sent, the owned primary, and the Companion-added allowlist entry still empty.
+    private bool IsPublishedRoute(LocalAiNativeBinding binding, LocalAiResolvedInstall install, JsonNode config)
+    {
+        if (config["models"]?["providers"]?["llamacpp"] is not { } provider ||
+            config["agents"]?["defaults"]?["model"]?["primary"]?.GetValue<string>() != binding.ModelRef ||
+            binding.AddedAllowlistEntry &&
+            config["agents"]?["defaults"]?["models"]?[binding.ModelRef] is not JsonObject { Count: 0 })
+            return false;
+        string json = provider.ToJsonString();
+        string key = _credentials.GetOrCreate();
+        bool current = LocalAiGatewayProviderDefinition.MatchesProviderJson(json, install, key);
+        bool legacy = LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(json, install, key);
+        // Only a receipt that recorded a sent provider can be settled from readback. A pending
+        // withdrawal, or a receipt written before the shape was recorded, keeps needing recovery.
+        return binding.PendingLegacyProvider switch
+        {
+            true => legacy,
+            false => current,
+            null => false,
+        };
+    }
+
+    // Whether a write sends the provider without effort metadata; null when it sends no models.
+    private static bool? SentLegacyProvider(JsonObject outgoing) =>
+        outgoing["models"]?["providers"]?["llamacpp"]?["models"] is JsonArray { Count: > 0 } models
+            ? models[0]?["thinkingLevelMap"] is null && models[0]?["compat"]?["supportedReasoningEfforts"] is null
+            : null;
+
     private static void RequireOwnedAllowlist(LocalAiNativeBinding binding, JsonNode config)
     {
         if (binding.AddedAllowlistEntry &&
@@ -859,6 +899,7 @@ internal sealed class LocalAiGatewayLifecycle(
     {
         private LocalAiNativeBinding _binding = binding;
         private bool _applied;
+        private JsonObject? _withdrawnRoute;
 
         public async Task CompleteTeardownAsync(CancellationToken ct)
         {
@@ -880,10 +921,39 @@ internal sealed class LocalAiGatewayLifecycle(
         public async Task<LocalAiGatewayConfigurationSnapshot> CaptureAsync(CancellationToken ct)
         {
             var snapshot = await rpc.CaptureAsync(ct).ConfigureAwait(false);
-            RequireOwnedAllowlist(_binding, JsonNode.Parse(snapshot.Config.GetRawText())!);
+            var config = JsonNode.Parse(snapshot.Config.GetRawText())!;
+            RequireOwnedAllowlist(_binding, config);
             if (snapshot.Hash != _binding.ConfigHash)
-                throw new InvalidOperationException("The bound Gateway configuration changed outside this Local AI operation.");
+            {
+                // Another client (such as file-access policy sync) may write between an
+                // acknowledged withdrawal and its readback. Adopt that revision only when
+                // the owned route is exactly what this withdrawal left.
+                if (_withdrawnRoute is null || !JsonNode.DeepEquals(OwnedRoute(config), _withdrawnRoute))
+                    throw new InvalidOperationException("The bound Gateway configuration changed outside this Local AI operation.");
+                _binding = _binding with { ConfigHash = snapshot.Hash };
+                store.Save(_binding);
+            }
+            // Only the first readback after a withdrawal may adopt another revision.
+            _withdrawnRoute = null;
             return snapshot;
+        }
+
+        private JsonObject OwnedRoute(JsonNode? config) => new()
+        {
+            ["provider"] = config?["models"]?["providers"]?["llamacpp"]?.DeepClone(),
+            ["primary"] = config?["agents"]?["defaults"]?["model"]?["primary"]?.DeepClone(),
+            // Publication adds the owned entry only to an existing allowlist, so a created
+            // or removed allowlist changes what this receipt would later need to withdraw.
+            ["allowlistExists"] = config?["agents"]?["defaults"]?["models"] is not null,
+            ["allowlist"] = config?["agents"]?["defaults"]?["models"]?[_binding.ModelRef]?.DeepClone(),
+        };
+
+        // The owned route after a merge patch: patched fields replace their prior values.
+        private static void Overlay(JsonObject route, string field, JsonNode? patch, params string[] path)
+        {
+            foreach (var name in path[..^1]) patch = (patch as JsonObject)?[name];
+            if (patch is JsonObject parent && parent.TryGetPropertyValue(path[^1], out var value))
+                route[field] = value?.DeepClone();
         }
 
         public Task<bool> SupportsEffortMetadataAsync(CancellationToken ct) =>
@@ -902,12 +972,28 @@ internal sealed class LocalAiGatewayLifecycle(
                 defaults["models"] = new JsonObject { [_binding.ModelRef] = null };
             }
             ct.ThrowIfCancellationRequested();
-            rpc.BeforeMutationDispatch = () => store.Save(_binding with { Pending = true });
+            bool? legacyProvider = SentLegacyProvider(outgoing);
+            rpc.BeforeMutationDispatch = () => store.Save(_binding with
+            {
+                Pending = true,
+                PendingLegacyProvider = legacyProvider,
+            });
             try
             {
                 await rpc.ApplyAsync(expected, JsonSerializer.SerializeToElement(outgoing),
                     ct, replacePaths).ConfigureAwait(false);
                 _applied = true;
+                // Withdrawal and teardown writes never set a provider; publication and migration do.
+                if (outgoing["models"]?["providers"]?["llamacpp"] is null)
+                {
+                    var route = OwnedRoute(JsonNode.Parse(expected.Config.GetRawText()));
+                    route["provider"] = null;
+                    Overlay(route, "primary", outgoing, "agents", "defaults", "model", "primary");
+                    Overlay(route, "allowlist", outgoing, "agents", "defaults", "models", _binding.ModelRef);
+                    // A merge patch that names the allowlist creates it when it is missing.
+                    if (outgoing["agents"]?["defaults"]?["models"] is JsonObject) route["allowlistExists"] = true;
+                    _withdrawnRoute = route;
+                }
             }
             finally
             {

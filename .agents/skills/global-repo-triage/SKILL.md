@@ -191,7 +191,8 @@ Select every applicable pool from `.github\proof-pools.json`:
 
 PR bodies must contain:
 
-- `## Required proof pools`
+- Required proof-pool declarations under `## Evidence`, or the legacy location
+  described in [the declaration contract](../../../docs/PROOF_POOLS.md#declare-pools-in-a-pr)
 - `## Validation`
 - `## Real behavior proof`
 
