@@ -14,7 +14,7 @@ namespace OpenClaw.Connection.LocalAi;
 /// <summary>
 /// Resolves the model a validated receipt records: its persisted custom recipe, or the
 /// catalog entry (including retired ones) for catalog installs, matched against the
-/// receipt's download source.
+/// receipt's download source and additional asset names.
 /// </summary>
 public static class LocalAiInstalledModel
 {
@@ -26,6 +26,9 @@ public static class LocalAiInstalledModel
         ArgumentNullException.ThrowIfNull(manifest);
         return manifest.CustomModel is { } recipe
             ? LocalCustomModel.ToModelInfo(recipe)
-            : LocalModelCatalog.FindInstalled(manifest.ModelCatalogId, manifest.ModelAsset.SourceUrl);
+            : LocalModelCatalog.FindInstalled(
+                manifest.ModelCatalogId,
+                manifest.ModelAsset.SourceUrl,
+                manifest.AdditionalModelAssetsOrEmpty.Select(asset => asset.FileName));
     }
 }

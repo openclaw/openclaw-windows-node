@@ -490,7 +490,7 @@ public sealed partial class DebugPage : Page
             var connectionEvents = CurrentApp.GetConnectionDiagnosticEvents().ToArray();
             await ShowBundlePreviewAsync(
                 title: "Diagnostics bundle",
-                buildText: state => DiagnosticsBundleBuilder.BuildCached(state, connectionEvents),
+                buildText: state => DiagnosticsBundleBuilder.Build(state, connectionEvents),
                 suggestedFileName: $"openclaw-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt",
                 headerCaption: "This is the complete sanitized bundle that would be copied or saved. Review before sharing.");
         }

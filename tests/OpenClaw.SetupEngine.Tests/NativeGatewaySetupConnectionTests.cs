@@ -64,6 +64,58 @@ public sealed class NativeGatewaySetupConnectionTests
         Assert.Equal(eventCount, fixture.Events.Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Finalization_AsksAgainOnlyOnTheHealthyConnectionWhileTheGatewayIsNotReady(bool reconnectWhileWaiting)
+    {
+        var notReadyReplies = 0;
+        object Respond(string method, JsonElement parameters) =>
+            method != "openclaw.setup.verify" || Interlocked.Decrement(ref notReadyReplies) < 0
+                ? Reply(method, parameters)
+                : new { ok = false, status = "unavailable", error = "Gateway settings are saved but not active yet." };
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateNativeSetup(Respond), Token);
+        var clock = new ManualTimeProvider();
+        // The first one-second wait starts only after the client has read the not-ready reply.
+        var waitingToAskAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        clock.TimerScheduled += due => { if (due == TimeSpan.FromSeconds(1)) waitingToAskAgain.TrySetResult(); };
+        using var fixture = CreateFixture(server, isolated: true, clock);
+        await using var owner = await fixture.PrepareAsync();
+        var proof = await CaptureCompletionAsync(owner);
+        fixture.Events.Clear();
+        var requestsBefore = server.Requests.Count;
+        var connectsBefore = server.Requests.Count(request => request.Method == "connect");
+        Volatile.Write(ref notReadyReplies, 1);
+
+        var completing = owner.CompleteVerifiedAsync(proof, new CapabilitiesConfig(), default).WaitAsync(FinalizationStepTimeout);
+        await waitingToAskAgain.Task.WaitAsync(FinalizationStepTimeout);
+        if (reconnectWhileWaiting)
+        {
+            // Replace the connection during the wait: the client reconnects on a new generation.
+            await server.CloseConnectionsAsync();
+            await server.WaitForCompletedRequestAsync("connect", occurrence: connectsBefore + 2)
+                .WaitAsync(FinalizationStepTimeout);
+        }
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        if (reconnectWhileWaiting)
+        {
+            // A replaced connection never receives the repeated check, and nothing is published.
+            await Assert.ThrowsAsync<SetupNativeOwnershipException>(() => completing);
+            Assert.False(owner.IsPublished);
+            Assert.Empty(fixture.Registry.GetAll());
+        }
+        else
+        {
+            await completing;
+            Assert.True(owner.IsPublished);
+            Assert.Equal(owner.Record.Id, fixture.Registry.ActiveGatewayId);
+            Assert.DoesNotContain("stop", fixture.Events);
+        }
+        Assert.Equal(reconnectWhileWaiting ? 1 : 2,
+            server.Requests.Skip(requestsBefore).Count(request => request.Method == "openclaw.setup.verify"));
+    }
+
     private static async Task<GatewayAiSetupCompletion> CaptureCompletionAsync(NativeGatewaySetupSession owner)
     {
         await using var connection = await NativeGatewaySetupConnection.ConnectAsync(owner);

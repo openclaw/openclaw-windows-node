@@ -139,7 +139,10 @@ internal static class SessionsHubDetailsView
                     .HelpText(labelHelp)
                     .OnKeyDown((_, args) =>
                     {
-                        if (args.Key == global::Windows.System.VirtualKey.Enter && dirty)
+                        // Don't let the roster move to another session while editing the name.
+                        if (args.Key is global::Windows.System.VirtualKey.Up or global::Windows.System.VirtualKey.Down)
+                            args.Handled = true;
+                        else if (args.Key == global::Windows.System.VirtualKey.Enter && dirty)
                         {
                             args.Handled = true;
                             _ = controller.SaveLabelAsync(row, draft);

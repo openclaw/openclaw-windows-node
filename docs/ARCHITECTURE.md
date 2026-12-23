@@ -969,7 +969,10 @@ provenance checks, typed startup retries and health share the remaining admissio
 budget. Restart retains its existing bound and outer completion deadline. Exact-model
 verification keeps its existing bound and must use the same authenticated
 generation as health; reconciliation cannot replace that generation before
-publication. Configuration, selected model, agent, session and signing identity
+publication. While the restarted Gateway answers `unavailable` (its configuration
+reload has not settled), verification asks again on that generation for up to
+30 seconds inside the same bound; any other failure fails at once and reports
+the Gateway's status. Configuration, selected model, agent, session and signing identity
 checks remain mandatory, without automatic pairing or credential recovery.
 
 Only a successful registry publication releases a focused isolated runtime for

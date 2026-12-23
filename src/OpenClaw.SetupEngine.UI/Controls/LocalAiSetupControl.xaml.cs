@@ -379,7 +379,7 @@ public sealed partial class LocalAiSetupControl : UserControl
             LocalInferenceUnavailableReasonKind.InsufficientSystemMemory =>
                 SetupLocalization.Format("LocalAi_Reason_InsufficientSystemMemory", FormatGigabytes(reason.RequiredSystemGigabytes)),
             LocalInferenceUnavailableReasonKind.InsufficientDiskSpace =>
-                SetupLocalization.Format("LocalAi_Reason_InsufficientDiskSpace", FormatGigabytes(reason.RequiredDiskGigabytes)),
+                SetupLocalization.Format(reason.InsufficientDiskSpaceResourceKey, FormatGigabytes(reason.RequiredDiskGigabytes)),
             LocalInferenceUnavailableReasonKind.DriverTooOld =>
                 SetupLocalization.Format(
                     "LocalAi_Reason_DriverTooOld",
@@ -474,7 +474,10 @@ public sealed partial class LocalAiSetupControl : UserControl
         _suppressLocalAiSelection = true;
         LocalAiModelSelector.Items.Clear();
         int selectedIndex = -1;
-        LocalInferencePlan[] offered = LocalInferenceEligibility.OfferedPlans(EvaluateLocalAiModel).ToArray();
+        // The saved model stays listed while it qualifies, so the picker never shows a
+        // different model than the one the configuration holds.
+        LocalInferencePlan[] offered = LocalInferenceEligibility.OfferedPlans(
+            _localAiHardware!, EvaluateLocalAiModel, _config!.LocalAi.SelectedModelId).ToArray();
         (LocalModelInfo Model, LocalInferencePlan Plan)[] fittingModels =
             (_localAiPinnedPlan is { Model.CustomRecipe: not null } pinned ? offered.Prepend(pinned) : offered)
             .Select(plan => (plan.Model, plan))
