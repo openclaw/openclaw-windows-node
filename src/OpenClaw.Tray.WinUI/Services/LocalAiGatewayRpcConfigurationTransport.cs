@@ -3,10 +3,25 @@ using System.Text;
 using System.Text.Json;
 using OpenClaw.Connection.LocalAi;
 using OpenClaw.SetupEngine;
+using OpenClaw.Shared;
 
 namespace OpenClawTray.Services;
 
 internal sealed record LocalAiGatewayConfigurationSnapshot(JsonElement Config, string Hash, object? Owner = null);
+
+/// <summary>
+/// The Gateway refused a guarded write because another writer changed its configuration first.
+/// Nothing was written. Only the exact receipt and revision checked after rejection may be retried.
+/// </summary>
+internal sealed class LocalAiGatewayWriteRejectedException : Exception
+{
+    public LocalAiGatewayWriteRejectedException(LocalAiNativeBinding? retryBinding = null)
+        : base("The Gateway configuration changed before this Local AI write, so nothing was written.") =>
+        RetryBinding = retryBinding;
+
+    public LocalAiNativeBinding? RetryBinding { get; }
+    public Uri? RestoreEndpoint { get; init; }
+}
 
 /// <summary>A coherent read and a conditional merge, never a read followed by an unguarded CLI write.</summary>
 internal interface ILocalAiGatewayAtomicConfigurationTransport
@@ -97,20 +112,29 @@ internal sealed class LocalAiGatewayRpcConfigurationTransport : ILocalAiGatewayA
         {
             lock (journalGate) return dispatchedAt;
         }
-        var request = _transport.RequestMutationAsync("config.patch",
-            parameters,
-            publishes || EndpointCycle ? PublicationTimeoutMs : RequestTimeoutMs, ct, () =>
-            {
-                lock (journalGate)
+        JsonElement response;
+        try
+        {
+            var request = _transport.RequestMutationAsync("config.patch",
+                parameters,
+                publishes || EndpointCycle ? PublicationTimeoutMs : RequestTimeoutMs, ct, () =>
                 {
-                    ct.ThrowIfCancellationRequested();
-                    BeforeMutationDispatch?.Invoke();
-                    dispatchedAt = Stopwatch.GetTimestamp();
-                }
-            });
-        var response = publishes
-            ? await DrainPublicationAsync(request, GetDispatchTime, ct).ConfigureAwait(false)
-            : await request.ConfigureAwait(false);
+                    lock (journalGate)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        BeforeMutationDispatch?.Invoke();
+                        dispatchedAt = Stopwatch.GetTimestamp();
+                    }
+                });
+            response = publishes
+                ? await DrainPublicationAsync(request, GetDispatchTime, ct).ConfigureAwait(false)
+                : await request.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ConfigPatchResult.IsConfigChangedSinceLoadError(GatewayRequestErrors.Code(ex), ex.Message))
+        {
+            // The Gateway refuses a write whose base revision moved before writing anything.
+            throw new LocalAiGatewayWriteRejectedException();
+        }
         if (!response.TryGetProperty("hash", out var hash) || hash.ValueKind != JsonValueKind.String ||
             string.IsNullOrWhiteSpace(hash.GetString()) || hash.GetString()!.Length > 512)
             throw new InvalidDataException("The Gateway did not acknowledge the persisted configuration revision.");

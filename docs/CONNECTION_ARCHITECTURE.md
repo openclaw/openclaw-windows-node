@@ -62,6 +62,21 @@ New first-Use bindings start disabled, so a clean failure cannot publish on
 reconnect. Older receipts default to enabled, preserving
 their prior startup behavior.
 
+If the Gateway rejects an endpoint-cycle withdrawal as stale, a masked key
+cannot distinguish an unrelated policy edit from a replacement credential.
+For an otherwise matching published route, `VerificationEndpoint` pins the saved
+listener without adopting the new revision. Cold startup and crash recovery use
+that port, never a fresh automatic port. A live Restart must verify the retained
+listener and confirm a guarded withdrawal before stopping it. Failure keeps the
+listener and reports unresolved ownership. An ordinary matching setup handoff
+joins an already running recovery before its own Gateway check, but a saved pin
+alone neither starts recovery nor requires managed success. Only successful inference
+through the original Gateway at a stable revision restores normal ownership.
+Refresh and cleanup cannot replay the rejected withdrawal. If the port is busy
+or verification fails, restore the original listener and retry Use Local AI.
+After complete manual withdrawal, Stop can confirm the absence of the provider
+and owned allowlist entry and the restored fallback without a Gateway write.
+
 When stopped intent survives an offline Stop, reconnect performs withdraw-only
 reconciliation under the runtime operation gate. It never starts the listener,
 and rechecks durable intent so a queued withdrawal cannot undo a newer Start.

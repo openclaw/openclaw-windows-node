@@ -19,6 +19,9 @@ public sealed record LocalAiEndpointLifecycleResult(bool Success, string? Detail
     /// </summary>
     public bool PreserveEndpoint { get; init; }
 
+    /// <summary>The route remains published. Restore only this saved listener and verify it before use.</summary>
+    public Uri? RestoreEndpoint { get; init; }
+
     /// <summary>Creates a successful lifecycle result.</summary>
     public static LocalAiEndpointLifecycleResult Ok() => new(true);
     /// <summary>Creates a failed lifecycle result with user-facing detail.</summary>
@@ -117,6 +120,15 @@ public interface ILocalAiEndpointLifecycle
         LocalAiResolvedInstall install,
         LocalAiQuiesceReason reason = LocalAiQuiesceReason.Teardown,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Withdraws routing for a restart, or requires restoration of the exact existing endpoint.</summary>
+    Task<LocalAiEndpointLifecycleResult> QuiesceForRepublishAsync(LocalAiResolvedInstall install,
+        CancellationToken cancellationToken) => QuiesceAsync(install, LocalAiQuiesceReason.EndpointCycle, cancellationToken);
+
+    /// <summary>Verifies and withdraws a retained route before Restart releases its still-live listener.</summary>
+    Task<LocalAiEndpointLifecycleResult> WithdrawRetainedRouteAsync(LocalAiResolvedInstall install,
+        CancellationToken cancellationToken) => Task.FromResult(LocalAiEndpointLifecycleResult.Failed(
+            "The Local AI gateway provider could not be safely disabled."));
 
     /// <summary>Publishes managed routing for a verified Local AI endpoint.</summary>
     Task<LocalAiEndpointLifecycleResult> PublishAsync(
