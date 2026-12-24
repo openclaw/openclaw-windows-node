@@ -360,7 +360,7 @@ public sealed class LocalAiModelSwitcherTests
         public void RemoveInstalledRuntime(string dir, LlamaRuntimeInstallResult install) { }
     }
 
-    private sealed class RecordingRuntimeAcquirer : ILlamaRuntimeAcquirer
+    internal sealed class RecordingRuntimeAcquirer : ILlamaRuntimeAcquirer
     {
         public List<string> Installs { get; } = [];
 
