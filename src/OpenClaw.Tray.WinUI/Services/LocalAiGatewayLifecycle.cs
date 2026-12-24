@@ -45,7 +45,8 @@
 //
 // Invariants:
 //   - Only one receipt at a time; ownership never silently migrates to another Gateway.
-//   - A Pending receipt blocks all mutations except explicit endpoint recovery.
+//   - A Pending receipt blocks all mutations except endpoint recovery, admitted by explicit Use or,
+//     on an automatic resume, by Gateway readback of the exact route the pending write sent.
 //   - User-edited allowlist entries and provider keys are preserved, never overwritten;
 //     edited routes require live inference verification before withdrawal.
 using System.Runtime.CompilerServices;
@@ -67,6 +68,8 @@ internal sealed class LocalAiGatewayLifecycle(
     Func<GatewayConnectionManager?> getManager, ILocalAiEndpointLifecycle wsl,
     IOpenClawLogger logger, Func<string, string>? getString = null) : ILocalAiEndpointLifecycle
 {
+    private const string WaitingForConfirmedRevision =
+        "Local AI automatic recovery is waiting for its original Gateway and a confirmed configuration revision.";
     private const string UnconfirmedGatewayChangeDetail =
         "Local AI has an unconfirmed Gateway change. Reconnect the original Gateway and review Local AI first.";
     private readonly LocalAiNativeBindingStore _store = new(paths);
@@ -82,7 +85,9 @@ internal sealed class LocalAiGatewayLifecycle(
     private readonly object _recoveryGate = new();
     private bool _shuttingDown;
     private readonly CancellationTokenSource _publicationShutdown = new();
-    private sealed record EndpointRecovery(string GatewayId, string ModelRef, Uri Endpoint, string ConfigHash);
+    // Automatic marks an admission re-derived by a resume; it settles a landed write but never upgrades it.
+    private sealed record EndpointRecovery(string GatewayId, string ModelRef, Uri Endpoint, string ConfigHash,
+        bool Automatic = false);
     private EndpointRecovery? _endpointRecovery;
 
     public bool IsNativeMode => _store.Exists || _registeredTarget is not null ||
@@ -107,7 +112,13 @@ internal sealed class LocalAiGatewayLifecycle(
             recovery.ModelRef == LocalAiGatewayProviderDefinition.BuildPrimaryModel(install)
                 ? recovery.Endpoint.Port : null;
     }
-    public void EndEndpointRecovery() => _endpointRecovery = null;
+
+    // Explicit flows end only their own admission; an automatic one ends with its resume.
+    public void EndEndpointRecovery()
+    {
+        if (_endpointRecovery is { Automatic: false } recovery)
+            Interlocked.CompareExchange(ref _endpointRecovery, null, recovery);
+    }
 
     /// <summary>Observes durable native ownership without changing Gateway or receipt state.</summary>
     public async Task<NativeLocalAiOwnershipState> ObserveOwnershipAsync(
@@ -429,7 +440,7 @@ internal sealed class LocalAiGatewayLifecycle(
     public void Release(IGatewayAiSetupTransport transport)
     {
         if (!ReferenceEquals(_registeredTransport, transport)) return;
-        _endpointRecovery = null;
+        EndEndpointRecovery();
         _registeredTransport = null;
         _registeredTarget = null;
         SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -585,17 +596,57 @@ internal sealed class LocalAiGatewayLifecycle(
                     logger.Warn("The stopped Local AI route still needs withdrawal through its original Gateway.");
                 return;
             }
-            if (binding is null || binding.Pending || getRegistry()?.GetActive()?.Id != binding.GatewayId)
+            // A pending publication may resume; PrepareResumeAsync admits it only from Gateway readback.
+            // A pending withdrawal, or a receipt that did not record what it sent, keeps waiting.
+            if (binding is null || binding is { Pending: true, PendingLegacyProvider: null } ||
+                getRegistry()?.GetActive()?.Id != binding.GatewayId)
             {
-                logger.Warn("Local AI automatic recovery is waiting for its original Gateway and a confirmed configuration revision.");
+                logger.Warn(WaitingForConfirmedRevision);
                 return;
             }
-            var snapshot = await runtime.ResumeAsync().ConfigureAwait(false);
+            var snapshot = await runtime.ResumeAsync(_publicationShutdown.Token).ConfigureAwait(false);
             if (snapshot.State != LocalAiRuntimeState.Healthy)
-                logger.Warn("The bound Local AI runtime needs attention after Gateway reconnection.");
+                logger.Warn(_store.Load()?.Pending == true ? WaitingForConfirmedRevision :
+                    "The bound Local AI runtime needs attention after Gateway reconnection.");
         }
         catch (Exception ex) { logger.Warn($"Local AI recovery failed ({ex.GetType().Name})."); }
         finally { Interlocked.Exchange(ref _resuming, 0); }
+    }
+
+    /// <summary>
+    /// Admits an automatic resume. A pending publication is admitted only while its original Gateway
+    /// shows exactly the route that write sends, for this listener; the runtime then restores that
+    /// listener on its port and inference settles the receipt. No Gateway write is replayed, and
+    /// anything else refuses the start.
+    /// </summary>
+    public async Task<LocalAiResumeAdmission?> PrepareResumeAsync(LocalAiResolvedInstall install, CancellationToken ct)
+    {
+        if (_store.Load() is not { Pending: true }) return LocalAiResumeAdmission.Admitted;
+        // Shutdown's recovery drain must not wait on this Gateway read.
+        using var admission = CancellationTokenSource.CreateLinkedTokenSource(ct, _publicationShutdown.Token);
+        try
+        {
+            EndpointRecovery recovery;
+            await using (await _store.AcquireAsync(admission.Token).ConfigureAwait(false))
+            {
+                if (_store.Load() is not { Pending: true } binding) return LocalAiResumeAdmission.Admitted;
+                var (target, transport) = await GetTransportAsync(binding, admission.Token).ConfigureAwait(false);
+                var current = await new LocalAiGatewayRpcConfigurationTransport(target, transport)
+                    .CaptureAsync(admission.Token).ConfigureAwait(false);
+                // An unchanged revision means the write never landed: that needs explicit recovery.
+                if (current.Hash == binding.ConfigHash || install.Endpoint is not { } endpoint ||
+                    binding.ModelRef != LocalAiGatewayProviderDefinition.BuildPrimaryModel(install) ||
+                    !IsPublishedRoute(binding, install, JsonNode.Parse(current.Config.GetRawText())!))
+                    return null;
+                recovery = new(binding.GatewayId, binding.ModelRef, endpoint, current.Hash, Automatic: true);
+                _endpointRecovery = recovery;
+            }
+            return new(() => Interlocked.CompareExchange(ref _endpointRecovery, null, recovery));
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     /// <summary>Prepares the active native Gateway to publish the supplied Local AI install.</summary>
@@ -633,7 +684,7 @@ internal sealed class LocalAiGatewayLifecycle(
     private async Task PrepareCoreAsync(LocalAiResolvedInstall install, NativeLocalAiGatewayTarget target,
         IGatewayAiSetupTransport transport, CancellationToken ct)
     {
-        _endpointRecovery = null;
+        EndEndpointRecovery();
         await using var lease = await _store.AcquireAsync(ct).ConfigureAwait(false);
         var rpc = new LocalAiGatewayRpcConfigurationTransport(target, transport);
         var current = await rpc.CaptureAsync(ct).ConfigureAwait(false);
@@ -641,6 +692,16 @@ internal sealed class LocalAiGatewayLifecycle(
         if (binding is not null)
         {
             RequireBinding(binding, target);
+            // Setup preflights Use outside the runtime gate. The queued Start rechecks under
+            // that gate, so it must not replace a running resume's admission or settle its receipt.
+            if (_endpointRecovery is { Automatic: true } active)
+            {
+                if (active.GatewayId != binding.GatewayId || active.ModelRef != binding.ModelRef ||
+                    active.ModelRef != LocalAiGatewayProviderDefinition.BuildPrimaryModel(install) ||
+                    active.Endpoint != install.Endpoint)
+                    throw new LocalAiSelectionRejectedException(PendingRecoveryDetail(binding, install));
+                return;
+            }
             var observed = JsonNode.Parse(current.Config.GetRawText())!;
             binding = SettleUnconfirmedPrimary(binding, observed);
             if (binding.VerificationEndpoint is { } required)
@@ -778,6 +839,21 @@ internal sealed class LocalAiGatewayLifecycle(
             // Ordinary reconciliation can adopt a missing provider. A retry must not adopt a second edit.
             if (retryBinding is not null && (binding != retryBinding || current.Hash != retryBinding.ConfigHash))
                 throw new LocalAiGatewayWriteRejectedException();
+            // Refresh can revisit a retained listener after failed startup. It has no more
+            // authority to replay a pending automatic publication than the original resume.
+            var recovery = _endpointRecovery;
+            bool pendingAutomatic = binding is { Pending: true, AutomaticRecoveryEnabled: true, PendingLegacyProvider: not null };
+            if (recovery is { Automatic: true } || (recovery is null && pendingAutomatic))
+            {
+                if (!pendingAutomatic || current.Hash == binding.ConfigHash || reason == LocalAiQuiesceReason.Teardown ||
+                    (reason == LocalAiQuiesceReason.EndpointCycle && recovery is null) ||
+                    (recovery is not null && (recovery.GatewayId != binding.GatewayId ||
+                        recovery.ModelRef != binding.ModelRef || recovery.Endpoint != install.Endpoint)) ||
+                    !IsPublishedRoute(binding, install, config))
+                    return LocalAiEndpointLifecycleResult.Failed(PendingRecoveryDetail(binding, install));
+                if (reason == LocalAiQuiesceReason.EndpointCycle)
+                    return LocalAiEndpointLifecycleResult.Ok();
+            }
             binding = SettleUnconfirmedPrimary(binding, config);
             bool maskedRoute = config["models"]?["providers"]?["llamacpp"]?["apiKey"]?.ToString() ==
                 LocalAiGatewayProviderDefinition.CliRedactedApiKey;
@@ -851,7 +927,7 @@ internal sealed class LocalAiGatewayLifecycle(
                     binding = binding with { ConfigHash = current.Hash };
                     _store.Save(binding);
                 }
-                else if (_endpointRecovery is { } recovery && recovery.GatewayId == binding.GatewayId &&
+                else if (recovery is not null && recovery.GatewayId == binding.GatewayId &&
                     recovery.Endpoint == install.Endpoint && recovery.ModelRef == binding.ModelRef &&
                     recovery.ConfigHash == current.Hash && reason == LocalAiQuiesceReason.EndpointCycle)
                     return LocalAiEndpointLifecycleResult.Ok();
@@ -872,7 +948,8 @@ internal sealed class LocalAiGatewayLifecycle(
                     // coordinator to receive its effort metadata when the Gateway
                     // accepts it; any other verified route is already published.
                     binding = binding with { Pending = false, ConfigHash = after.Hash };
-                    if (!explicitPublication || provider is null || !LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(
+                    if (!explicitPublication || _endpointRecovery is { Automatic: true } || provider is null ||
+                        !LocalAiGatewayProviderDefinition.MatchesLegacyProviderJson(
                             provider.ToJsonString(), install, _credentials.GetOrCreate()))
                     {
                         _store.Save(binding);

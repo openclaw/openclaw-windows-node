@@ -43,6 +43,17 @@ configuration revision. A write-ahead pending flag is flushed before dispatch.
 An unacknowledged mutation remains pending across app restarts, with no blind
 replay or offline cleanup. A different Gateway cannot adopt the receipt.
 
+After a restart, automatic recovery resumes a pending publication only when the
+original Gateway shows exactly the route that write sends: the recorded provider
+shape for this listener, the owned primary and the empty Companion-added
+allowlist entry, at a changed revision. The runtime restarts the listener on its
+previous port, and inference through the Gateway settles the receipt. No write is
+replayed and no effort metadata is migrated. A pending withdrawal, a receipt that
+did not record the sent shape, an unchanged revision or any other route refuses
+the resume: nothing is quiesced or started, and the receipt waits for explicit
+recovery. A pending write left by an explicit Start or Use still needs explicit
+recovery after a restart.
+
 When a verified native endpoint already has an exact legacy provider, a failed
 read-only effort-support check retains that route and listener. A metadata
 migration whose write outcome or readback is unconfirmed also retains them. Publication still

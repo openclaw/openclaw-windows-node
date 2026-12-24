@@ -28,6 +28,14 @@ public sealed record LocalAiEndpointLifecycleResult(bool Success, string? Detail
     public static LocalAiEndpointLifecycleResult Failed(string detail) => new(false, detail);
 }
 
+/// <summary>An admitted automatic resume. Disposing it ends any endpoint recovery it admitted.</summary>
+public sealed class LocalAiResumeAdmission(Action? end = null) : IDisposable
+{
+    /// <summary>An admission that needs no recovery to end.</summary>
+    public static LocalAiResumeAdmission Admitted { get; } = new();
+    public void Dispose() => end?.Invoke();
+}
+
 /// <summary>Identifies why callers are withdrawing the managed Gateway route.</summary>
 public enum LocalAiQuiesceReason
 {
@@ -59,6 +67,13 @@ public interface ILocalAiEndpointLifecycle
     /// <summary>Validates and prepares durable routing before the runtime starts.</summary>
     Task PrepareStartAsync(LocalAiResolvedInstall install, CancellationToken cancellationToken)
         => Task.CompletedTask;
+    /// <summary>
+    /// Admits an automatic resume before the runtime starts. A durable owner may admit recovery of an
+    /// unconfirmed publication from its Gateway's current configuration; null refuses the start. The
+    /// caller disposes the admission before releasing its operation gate, so no later start inherits it.
+    /// </summary>
+    Task<LocalAiResumeAdmission?> PrepareResumeAsync(LocalAiResolvedInstall install, CancellationToken cancellationToken)
+        => Task.FromResult<LocalAiResumeAdmission?>(LocalAiResumeAdmission.Admitted);
     /// <summary>Prepares a stop for a runtime without a loadable installation receipt.</summary>
     Task PrepareUnownedStopAsync(CancellationToken cancellationToken)
         => Task.CompletedTask;
