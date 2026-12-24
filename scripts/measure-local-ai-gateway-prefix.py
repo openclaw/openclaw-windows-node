@@ -52,15 +52,22 @@ def consume(stream, started, now, show):
             return {"ttft_ms": round((first - started) * 1000, 2),
                     "completion_ms": round((now() - started) * 1000, 2), "normal_stop": True}
         payload = json.loads(data)
-        if "error" in payload:
-            raise ValueError("Gateway reported a stream error")
-        for choice in payload.get("choices", []):
+        if not isinstance(payload, dict) or "error" in payload or not isinstance(payload.get("choices"), list):
+            raise ValueError("invalid Gateway stream event")
+        for choice in payload["choices"]:
             # A usage-only trailer has no choices; no choice may follow a stop.
             if stopped:
                 raise ValueError("received a choice after normal stop")
-            if choice.get("index", 0) != 0:
+            if not isinstance(choice, dict) or choice.get("index", 0) != 0:
                 raise ValueError("unexpected additional choice")
-            chunk = (choice.get("delta") or {}).get("content") or ""
+            delta = choice.get("delta", {})
+            if not isinstance(delta, dict) or delta.get("tool_calls") or delta.get("function_call"):
+                raise ValueError("expected a text-only turn")
+            chunk = delta.get("content")
+            if chunk is None:
+                chunk = ""
+            if not isinstance(chunk, str):
+                raise ValueError("invalid content delta")
             reply += chunk
             if len(reply) > 128 or not "OK".startswith(reply.strip()):
                 raise ValueError("unexpected answer; sample not accepted")
@@ -83,8 +90,14 @@ def measure(port, variant, secret):
         models = conn.getresponse()
         if models.status != 200:
             raise ValueError(f"Gateway model discovery returned HTTP {models.status}")
-        targets = json.loads(models.read(1 << 20)).get("data", [])
-        if not any(m.get("id") in ("openclaw", "openclaw/default") for m in targets):
+        limit = 1 << 20
+        discovery = models.read(limit + 1)
+        if len(discovery) > limit:
+            raise ValueError("oversize model discovery response")
+        listing = json.loads(discovery)
+        targets = listing.get("data") if isinstance(listing, dict) else None
+        if not isinstance(targets, list) or not any(
+                isinstance(m, dict) and m.get("id") in ("openclaw", "openclaw/default") for m in targets):
             raise ValueError("expected an OpenClaw Gateway, not a model server")
         body = json.dumps({"model": "openclaw", "stream": True, "messages": [
             {"role": "system", "content": "Prefix persistence benchmark variant " + variant + "."},
@@ -92,7 +105,8 @@ def measure(port, variant, secret):
         started = time.perf_counter()
         conn.request("POST", "/v1/chat/completions", body, headers | {"Content-Type": "application/json"})
         response = conn.getresponse()
-        if response.status != 200 or not (response.getheader("Content-Type") or "").startswith("text/event-stream"):
+        media_type = (response.getheader("Content-Type") or "").partition(";")[0].strip().lower()
+        if response.status != 200 or media_type != "text/event-stream":
             raise ValueError(f"Gateway did not return an SSE response (HTTP {response.status})")
         return consume(response, started, time.perf_counter,
                        lambda visible: print(visible, file=sys.stderr, flush=True)) | {

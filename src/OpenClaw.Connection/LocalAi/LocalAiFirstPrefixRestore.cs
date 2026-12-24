@@ -5,10 +5,10 @@ namespace OpenClaw.Connection.LocalAi;
 
 internal enum LocalAiPrefixRestoreOutcome { Ineligible, AlreadyAttempted, Miss, Restored, Failed }
 
-internal sealed class LocalAiFirstPrefixRestore(LocalAiPrefixSnapshotStore store)
+internal sealed class LocalAiFirstPrefixRestore(LocalAiPrefixSnapshotStore store, Action retireGeneration)
 {
     private int _attempted;
-    private readonly TaskCompletionSource _prepared = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _prepared = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     internal async Task<LocalAiPrefixRestoreOutcome> TryRestoreAsync(LocalAiPrefixSnapshot? snapshot,
         Func<string, CancellationToken, Task<bool>> restoreFile, CancellationToken cancellationToken)
@@ -18,23 +18,32 @@ internal sealed class LocalAiFirstPrefixRestore(LocalAiPrefixSnapshotStore store
         {
             // Do not let another inference warm the slot underneath a pending cold restore.
             // This barrier covers only the bounded lookup/restore, never inference or a save.
-            await _prepared.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!await _prepared.Task.WaitAsync(cancellationToken).ConfigureAwait(false))
+                throw new InvalidOperationException("The slot restore was not confirmed. Do not reuse this router generation.");
             return LocalAiPrefixRestoreOutcome.AlreadyAttempted;
         }
+        bool restorePending = false;
         try
         {
             if (snapshot is null) return LocalAiPrefixRestoreOutcome.Ineligible;
             if (store.TryFind(snapshot) is null) return LocalAiPrefixRestoreOutcome.Miss;
-            // The router accepts a basename relative to its launch-scoped slot-save directory.
-            return await restoreFile(snapshot.FileName, cancellationToken).ConfigureAwait(false)
-                ? LocalAiPrefixRestoreOutcome.Restored : LocalAiPrefixRestoreOutcome.Failed;
+            cancellationToken.ThrowIfCancellationRequested();
+            // Losing the reply does not stop the router. Only a completed attempt can
+            // release this generation for inference, including an explicit refusal.
+            restorePending = true;
+            bool restored = await restoreFile(snapshot.FileName, cancellationToken).ConfigureAwait(false);
+            restorePending = false;
+            return restored ? LocalAiPrefixRestoreOutcome.Restored : LocalAiPrefixRestoreOutcome.Failed;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
-            System.Text.Json.JsonException or HttpRequestException or OperationCanceledException)
+        catch (Exception ex) when (!restorePending && ex is (IOException or UnauthorizedAccessException or InvalidDataException))
         {
             cancellationToken.ThrowIfCancellationRequested();
             return LocalAiPrefixRestoreOutcome.Failed;
         }
-        finally { _prepared.TrySetResult(); }
+        finally
+        {
+            _prepared.TrySetResult(!restorePending);
+            if (restorePending) retireGeneration();
+        }
     }
 }

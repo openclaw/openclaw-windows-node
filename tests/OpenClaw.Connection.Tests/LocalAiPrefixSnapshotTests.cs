@@ -83,11 +83,11 @@ public sealed class LocalAiPrefixSnapshotTests
         var saved = Identify()!;
         Directory.CreateDirectory(store.DirectoryFor(saved));
         File.WriteAllBytes(Path.Combine(store.DirectoryFor(saved), saved.FileName), [1]);
-        var generation = new LocalAiFirstPrefixRestore(store);
+        var generation = new LocalAiFirstPrefixRestore(store, () => Assert.Fail("Unexpected retirement on miss."));
         Task<bool> Unexpected(string _, CancellationToken ct) => throw new InvalidOperationException("unexpected restore");
         Assert.Equal(LocalAiPrefixRestoreOutcome.Miss, await generation.TryRestoreAsync(Identify(Chat.Replace("Rules", "New")), Unexpected, default));
         Assert.Equal(LocalAiPrefixRestoreOutcome.AlreadyAttempted, await generation.TryRestoreAsync(saved, Unexpected, default));
-        var alreadyWarm = new LocalAiFirstPrefixRestore(store);
+        var alreadyWarm = new LocalAiFirstPrefixRestore(store, () => Assert.Fail("Unexpected retirement on bypass."));
         Assert.Equal(LocalAiPrefixRestoreOutcome.Ineligible, await alreadyWarm.TryRestoreAsync(null, Unexpected, default));
         Assert.Equal(LocalAiPrefixRestoreOutcome.AlreadyAttempted, await alreadyWarm.TryRestoreAsync(saved, Unexpected, default));
     }
@@ -102,7 +102,7 @@ public sealed class LocalAiPrefixSnapshotTests
         var saved = Identify()!;
         Directory.CreateDirectory(store.DirectoryFor(saved));
         File.WriteAllBytes(Path.Combine(store.DirectoryFor(saved), saved.FileName), [1]);
-        var generation = new LocalAiFirstPrefixRestore(store);
+        var generation = new LocalAiFirstPrefixRestore(store, () => Assert.Fail("Unexpected retirement after completion."));
         var terminal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cts = new CancellationTokenSource();
         Task<bool> Restore(string name, CancellationToken token)
@@ -122,7 +122,7 @@ public sealed class LocalAiPrefixSnapshotTests
     [Theory]
     [InlineData("changed", LocalAiPrefixRestoreOutcome.Miss, 0)]
     [InlineData("refused", LocalAiPrefixRestoreOutcome.Failed, 1)]
-    [InlineData("bad receipt", LocalAiPrefixRestoreOutcome.Failed, 1)]
+    [InlineData("unsupported", LocalAiPrefixRestoreOutcome.Failed, 1)]
     [InlineData("hit", LocalAiPrefixRestoreOutcome.Restored, 1)]
     [InlineData("unknown gateway", LocalAiPrefixRestoreOutcome.Ineligible, 0)]
     public async Task OriginalChatIsForwardedOnceWithCallerAuthAndIdenticalBytes(string scenario, object expected, int restores)
@@ -136,6 +136,7 @@ public sealed class LocalAiPrefixSnapshotTests
         string body = scenario == "changed" ? Chat.Replace("Rules", "Other") : Chat;
         int real = 0, attempted = 0;
         using var forwarder = new LocalAiPrefixRouterForwarder(router, "managed", "profile", store, TimeSpan.FromSeconds(5),
+            _ => Assert.Fail("A terminal reply or a miss must not retire the router."),
             new DelegateHandler(async (message, ct) =>
             {
                 Assert.Equal(router.Authority, message.RequestUri!.Authority);
@@ -144,7 +145,8 @@ public sealed class LocalAiPrefixSnapshotTests
                 {
                     attempted++;
                     if (scenario == "refused") return new(System.Net.HttpStatusCode.Forbidden);
-                    string receipt = scenario == "bad receipt" ? "{}" : System.Text.Json.JsonSerializer.Serialize(
+                    if (scenario == "unsupported") return new(System.Net.HttpStatusCode.NotImplemented);
+                    string receipt = System.Text.Json.JsonSerializer.Serialize(
                         new { id_slot = 0, filename = saved.FileName, n_restored = 5, n_read = 1500 });
                     return new(System.Net.HttpStatusCode.OK) { Content = new StringContent(receipt) };
                 }
@@ -163,8 +165,17 @@ public sealed class LocalAiPrefixSnapshotTests
         Assert.Equal(restores, attempted);
     }
 
-    [Fact]
-    public async Task CallerAbortDuringRestoreDoesNotForwardTheAbandonedTurn()
+    [Theory]
+    [InlineData("abort")]
+    [InlineData("budget")]
+    [InlineData("disconnect")]
+    [InlineData("gateway timeout")]
+    [InlineData("accepted")]
+    [InlineData("missing receipt fields")]
+    [InlineData("wrong slot")]
+    [InlineData("wrong file")]
+    [InlineData("no bytes")]
+    public async Task UnconfirmedRestoreRetiresOnlyTheAffectedGeneration(string scenario)
     {
         using var temp = new TempDirectory("prefix-abort-");
         var store = new LocalAiPrefixSnapshotStore(new LocalAiPaths(temp.Path));
@@ -173,22 +184,74 @@ public sealed class LocalAiPrefixSnapshotTests
         File.WriteAllBytes(Path.Combine(store.DirectoryFor(saved), saved.FileName), [1]);
         var router = new Uri("http://127.0.0.1:18803/");
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cancel = new CancellationTokenSource();
-        using var forwarder = new LocalAiPrefixRouterForwarder(router, "managed", "profile", store, TimeSpan.FromMinutes(1),
+        int chats = 0;
+        var retired = new List<LocalAiPrefixRouterForwarder>();
+        using var forwarder = new LocalAiPrefixRouterForwarder(router, "managed", "profile", store,
+            scenario == "budget" ? StepTimeout / 10 : StepTimeout, retired.Add,
             new DelegateHandler(async (msg, ct) =>
             {
+                if (msg.RequestUri!.AbsolutePath == "/v1/chat/completions")
+                {
+                    Interlocked.Increment(ref chats);
+                    return new(System.Net.HttpStatusCode.OK);
+                }
                 Assert.Equal("/slots/0?action=restore", msg.RequestUri!.PathAndQuery);
                 started.SetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                throw new InvalidOperationException("expected cancellation");
+                await release.Task.WaitAsync(ct);
+                return scenario switch
+                {
+                    "gateway timeout" => new(System.Net.HttpStatusCode.GatewayTimeout),
+                    "accepted" => new(System.Net.HttpStatusCode.Accepted),
+                    "disconnect" => throw new HttpRequestException("Connection dropped"),
+                    "missing receipt fields" => new(System.Net.HttpStatusCode.OK) { Content = new StringContent("{}") },
+                    _ => new(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = System.Net.Http.Json.JsonContent.Create(new
+                        {
+                            id_slot = scenario == "wrong slot" ? 1 : 0,
+                            filename = scenario == "wrong file" ? "other.bin" : saved.FileName,
+                            n_restored = 5,
+                            n_read = scenario == "no bytes" ? 0 : 1500,
+                        }),
+                    },
+                };
             }));
-        using var original = new HttpRequestMessage(HttpMethod.Post, new Uri(router, "/v1/chat/completions"))
-            { Content = new StringContent(Chat) };
-        original.Headers.Authorization = new("Bearer", "fixture");
+        static HttpRequestMessage ChatRequest(Uri target) => new(HttpMethod.Post, new Uri(target, "/v1/chat/completions"))
+        {
+            Content = new StringContent(Chat),
+            Headers = { Authorization = new("Bearer", "fixture") },
+        };
+        using var original = ChatRequest(router);
+        using var queued = ChatRequest(router);
+        using var later = ChatRequest(router);
         var send = forwarder.ForwardAsync(original, "A", cancel.Token);
         await started.Task.WaitAsync(StepTimeout);
-        await cancel.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await send);
+        var waiting = forwarder.ForwardAsync(queued, "A", default);
+        Assert.False(waiting.IsCompleted);
+        if (scenario == "abort") await cancel.CancelAsync();
+        else if (scenario != "budget") release.SetResult();
+        if (scenario is "abort" or "budget")
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => send.WaitAsync(StepTimeout));
+        else
+            await Assert.ThrowsAsync<HttpRequestException>(() => send.WaitAsync(StepTimeout));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => waiting.WaitAsync(StepTimeout));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => forwarder.ForwardAsync(later, "A", default).WaitAsync(StepTimeout));
+        Assert.Equal(0, chats);
+        Assert.Same(forwarder, Assert.Single(retired));
+
+        var replacement = new Uri("http://127.0.0.1:18804/");
+        using var healthy = new LocalAiPrefixRouterForwarder(replacement, "managed", "profile", store, StepTimeout,
+            retired.Add, new DelegateHandler((msg, _) =>
+            {
+                Assert.Equal(new Uri(replacement, "/v1/chat/completions"), msg.RequestUri);
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));
+            }));
+        using var fresh = ChatRequest(replacement);
+        var (response, outcome) = await healthy.ForwardAsync(fresh, null, default).WaitAsync(StepTimeout);
+        using (response) Assert.True(response.IsSuccessStatusCode);
+        Assert.Equal(LocalAiPrefixRestoreOutcome.Ineligible, outcome);
     }
 
     private sealed class DelegateHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
@@ -205,6 +268,7 @@ public sealed class LocalAiPrefixSnapshotTests
         int sent = 0;
         using var forwarder = new LocalAiPrefixRouterForwarder(router, "managed", "profile",
             new LocalAiPrefixSnapshotStore(new LocalAiPaths(temp.Path)), TimeSpan.FromSeconds(5),
+            _ => Assert.Fail("A read-only probe cannot retire the router."),
             new DelegateHandler((message, ct) =>
             {
                 sent++;

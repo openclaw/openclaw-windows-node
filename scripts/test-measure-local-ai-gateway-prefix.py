@@ -42,6 +42,9 @@ class ProbeTests(unittest.TestCase):
         for stream in [frame({"content": "OK"}), frame({"content": "OK"}) + done,
                        frame(finish="stop") + done, frame({"content": "OK"}, "length") + done,
                        frame({"content": "unexpected"}) + frame(finish="stop") + done,
+                       frame({"tool_calls": [{"index": 0}]}) + frame({"content": "OK"}, "stop") + done,
+                       frame({"function_call": {"name": "fixture"}}) + frame({"content": "OK"}, "stop") + done,
+                       frame({"content": ["OK"]}, "stop") + done, b"data: []\n\n" + done,
                        frame({"content": "O"}) + b'data: {"error": {}}\n\n' + done]:
             with self.subTest(stream=stream), self.assertRaises(ValueError):
                 probe.consume(io.BytesIO(stream), 0, lambda: 0, lambda _: None)

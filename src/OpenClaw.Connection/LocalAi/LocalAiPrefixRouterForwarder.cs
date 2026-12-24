@@ -17,9 +17,13 @@ internal sealed class LocalAiPrefixRouterForwarder : IDisposable
     private readonly string _launchIdentity;
     private const int MaxInspectableBody = 1 << 20;
 
+    // On lost confirmation the owner must immediately withdraw this instance by identity,
+    // then arrange a verified replacement with restore disabled. Never replay a chat here.
+    // The notification must not block on requests, throw, or restart the process inline.
     internal LocalAiPrefixRouterForwarder(Uri router, string model, string launchIdentity, LocalAiPrefixSnapshotStore store, TimeSpan restoreBudget,
-        HttpMessageHandler? handler = null)
+        Action<LocalAiPrefixRouterForwarder> retireGeneration, HttpMessageHandler? handler = null)
     {
+        ArgumentNullException.ThrowIfNull(retireGeneration);
         if (router.Scheme != Uri.UriSchemeHttp || router.Host != "127.0.0.1" || router.UserInfo.Length != 0)
             throw new ArgumentException("Expected the verified IPv4 loopback router.", nameof(router));
         if (restoreBudget <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(restoreBudget));
@@ -27,7 +31,7 @@ internal sealed class LocalAiPrefixRouterForwarder : IDisposable
         _model = model;
         _launchIdentity = launchIdentity;
         _restoreBudget = restoreBudget;
-        _first = new(store);
+        _first = new(store, () => retireGeneration(this));
         _http = new(handler ?? new SocketsHttpHandler { UseProxy = false, UseCookies = false,
             AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.None })
         { Timeout = Timeout.InfiniteTimeSpan };
@@ -64,19 +68,28 @@ internal sealed class LocalAiPrefixRouterForwarder : IDisposable
             };
             restore.Headers.Authorization = original.Headers.Authorization;
             using var receipt = await _http.SendAsync(restore, HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
-            if (!receipt.IsSuccessStatusCode) return false;
+            // The slot endpoint returns 200 after processing. A timeout, proxy failure
+            // or acceptance alone cannot establish that the slot is idle.
+            if (receipt.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or
+                HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or
+                HttpStatusCode.NotImplemented) return false;
+            if (receipt.StatusCode != HttpStatusCode.OK)
+                throw new HttpRequestException("The router did not confirm completion of the slot restore.", null, receipt.StatusCode);
             await receipt.Content.LoadIntoBufferAsync(8192, budget.Token).ConfigureAwait(false);
-            using var result = JsonDocument.Parse(await receipt.Content.ReadAsByteArrayAsync(budget.Token).ConfigureAwait(false));
+            using var result = JsonDocument.Parse(await receipt.Content.ReadAsByteArrayAsync(budget.Token).ConfigureAwait(false),
+                new JsonDocumentOptions { AllowDuplicateProperties = false });
             var root = result.RootElement;
             bool Count(string name, out long n)
             {
                 n = 0;
                 return root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out n);
             }
-            return root.ValueKind == JsonValueKind.Object && Count("id_slot", out var slot) && slot == 0 &&
-                Count("n_restored", out var tokens) && tokens > 0 && Count("n_read", out var bytesRead) && bytesRead > 0 &&
-                root.TryGetProperty("filename", out var name) && name.ValueKind == JsonValueKind.String &&
-                name.GetRawText() == JsonSerializer.Serialize(fileName);
+            if (root.ValueKind != JsonValueKind.Object || !Count("id_slot", out var slot) || slot != 0 ||
+                !Count("n_restored", out var tokens) || tokens <= 0 || !Count("n_read", out var bytesRead) || bytesRead <= 0 ||
+                !root.TryGetProperty("filename", out var name) || name.ValueKind != JsonValueKind.String ||
+                !name.ValueEquals(fileName))
+                throw new HttpRequestException("The router receipt did not confirm the requested slot and snapshot.");
+            return true;
         }, aborted).ConfigureAwait(false);
 
         aborted.ThrowIfCancellationRequested();
