@@ -1505,6 +1505,97 @@ public sealed class NativeLocalAiLifecycleTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AutomaticRecoveryNeverRepublishesARouteWithdrawnAfterAdmission(bool listenerStarting)
+    {
+        using var fixture = new Fixture();
+        var restart = await RestartAfterLostPublicationAsync(fixture);
+        var lifecycle = restart.Lifecycle;
+        var pending = fixture.Store.Load()!;
+        fixture.Rpc.MutationTokens.Clear();
+
+        using (var admission = await lifecycle.PrepareResumeAsync(fixture.Install, default))
+        {
+            Assert.NotNull(admission);
+            if (listenerStarting)
+                Assert.True((await lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.EndpointCycle)).Success);
+
+            fixture.Rpc.Config["models"]!["providers"]!.AsObject().Remove("llamacpp");
+            fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"] = "cloud/model";
+            fixture.Rpc.Revision++;
+            var withdrawn = fixture.Rpc.Config.DeepClone();
+
+            var result = listenerStarting
+                ? await lifecycle.PublishAsync(fixture.Install)
+                : await lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.EndpointCycle);
+            Assert.Empty(fixture.Rpc.MutationTokens);
+            Assert.False(result.Success);
+            // A failed start also asks for teardown before the admission is disposed.
+            await lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.Teardown);
+            Assert.Empty(fixture.Rpc.MutationTokens);
+            Assert.Equal(0, fixture.Rpc.Verifications);
+            Assert.True(JsonNode.DeepEquals(withdrawn, fixture.Rpc.Config));
+            Assert.Equal(pending, fixture.Store.Load());
+        }
+        Assert.Null(lifecycle.GetRecoveryPort(fixture.Install));
+        // Refresh may revisit publication on the retained listener after the admission has ended.
+        Assert.False((await lifecycle.PublishAsync(fixture.Install)).Success);
+        Assert.Empty(fixture.Rpc.MutationTokens);
+        Assert.Equal(pending, fixture.Store.Load());
+
+        if (listenerStarting)
+        {
+            await lifecycle.PrepareAsync(fixture.Install, default);
+            Assert.True((await lifecycle.PublishAsync(fixture.Install)).Success);
+            Assert.Equal(fixture.Model, fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"]!.GetValue<string>());
+        }
+        else
+        {
+            await lifecycle.SetAutomaticRecoveryEnabledAsync(false);
+            Assert.True((await lifecycle.QuiesceAsync(fixture.Install)).Success);
+            Assert.Null(fixture.Rpc.Config["agents"]!["defaults"]!["models"]![fixture.Model]);
+        }
+        Assert.Single(fixture.Rpc.MutationTokens);
+        Assert.False(fixture.Store.Load()!.Pending);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AutomaticRecoveryRequiresAStableVerificationAfterOverlappingUsePreparation(bool changeDuringVerification)
+    {
+        using var fixture = new Fixture();
+        var restart = await RestartAfterLostPublicationAsync(fixture);
+        var lifecycle = restart.Lifecycle;
+        fixture.Rpc.MutationTokens.Clear();
+        using var admission = await lifecycle.PrepareResumeAsync(fixture.Install, default);
+        Assert.NotNull(admission);
+
+        // Setup preflights Use before it queues explicit Start behind the runtime operation gate.
+        await lifecycle.PrepareAsync(fixture.Install, default);
+        lifecycle.EndEndpointRecovery();
+        Assert.Equal(fixture.Install.Endpoint!.Port, lifecycle.GetRecoveryPort(fixture.Install));
+        fixture.Rpc.Config["policy"] = "keep";
+        fixture.Rpc.Revision++;
+        Assert.True((await lifecycle.QuiesceAsync(fixture.Install, LocalAiQuiesceReason.EndpointCycle)).Success);
+        var pending = fixture.Store.Load();
+        fixture.Rpc.ChangeDuringVerification = changeDuringVerification;
+        Assert.Equal(!changeDuringVerification, (await lifecycle.PublishAsync(fixture.Install)).Success);
+
+        Assert.Empty(fixture.Rpc.MutationTokens);
+        Assert.Equal(1, fixture.Rpc.Verifications);
+        Assert.Equal("keep", fixture.Rpc.Config["policy"]!.GetValue<string>());
+        if (changeDuringVerification)
+            Assert.Equal(pending, fixture.Store.Load());
+        else
+        {
+            Assert.False(fixture.Store.Load()!.Pending);
+            Assert.Equal(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
+        }
+    }
+
+    [Theory]
     [InlineData("pending-withdrawal")]
     [InlineData("other-port")]
     [InlineData("other-key")]

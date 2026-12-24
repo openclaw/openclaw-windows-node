@@ -604,8 +604,8 @@ internal sealed class LocalAiGatewayLifecycle(
                     !IsPublishedRoute(binding, install, JsonNode.Parse(current.Config.GetRawText())!))
                     return null;
                 recovery = new(binding.GatewayId, binding.ModelRef, endpoint, current.Hash, Automatic: true);
+                _endpointRecovery = recovery;
             }
-            _endpointRecovery = recovery;
             return new(() => Interlocked.CompareExchange(ref _endpointRecovery, null, recovery));
         }
         catch (Exception) when (!ct.IsCancellationRequested)
@@ -657,6 +657,16 @@ internal sealed class LocalAiGatewayLifecycle(
         if (binding is not null)
         {
             RequireBinding(binding, target);
+            // Setup preflights Use outside the runtime gate. The queued Start rechecks under
+            // that gate, so it must not replace a running resume's admission or settle its receipt.
+            if (_endpointRecovery is { Automatic: true } active)
+            {
+                if (active.GatewayId != binding.GatewayId || active.ModelRef != binding.ModelRef ||
+                    active.ModelRef != LocalAiGatewayProviderDefinition.BuildPrimaryModel(install) ||
+                    active.Endpoint != install.Endpoint)
+                    throw new LocalAiSelectionRejectedException(PendingRecoveryDetail(binding, install));
+                return;
+            }
             var observed = JsonNode.Parse(current.Config.GetRawText())!;
             binding = SettleUnconfirmedPrimary(binding, observed);
             if (binding.Pending || binding.ConfigHash != current.Hash)
@@ -748,6 +758,21 @@ internal sealed class LocalAiGatewayLifecycle(
             var rpc = new LocalAiGatewayRpcConfigurationTransport(target, transport);
             var current = await rpc.CaptureAsync(ct).ConfigureAwait(false);
             var config = JsonNode.Parse(current.Config.GetRawText())!;
+            // Refresh can revisit a retained listener after failed startup. It has no more
+            // authority to replay a pending automatic publication than the original resume.
+            var recovery = _endpointRecovery;
+            bool pendingAutomatic = binding is { Pending: true, AutomaticRecoveryEnabled: true, PendingLegacyProvider: not null };
+            if (recovery is { Automatic: true } || (recovery is null && pendingAutomatic))
+            {
+                if (!pendingAutomatic || current.Hash == binding.ConfigHash || reason == LocalAiQuiesceReason.Teardown ||
+                    (reason == LocalAiQuiesceReason.EndpointCycle && recovery is null) ||
+                    (recovery is not null && (recovery.GatewayId != binding.GatewayId ||
+                        recovery.ModelRef != binding.ModelRef || recovery.Endpoint != install.Endpoint)) ||
+                    !IsPublishedRoute(binding, install, config))
+                    return LocalAiEndpointLifecycleResult.Failed(PendingRecoveryDetail(binding, install));
+                if (reason == LocalAiQuiesceReason.EndpointCycle)
+                    return LocalAiEndpointLifecycleResult.Ok();
+            }
             binding = SettleUnconfirmedPrimary(binding, config);
             bool verifiedRecoveryPublication = false;
             if (reason == LocalAiQuiesceReason.Teardown && binding.AddedAllowlistEntry &&
@@ -792,7 +817,7 @@ internal sealed class LocalAiGatewayLifecycle(
                     binding = binding with { ConfigHash = current.Hash };
                     _store.Save(binding);
                 }
-                else if (_endpointRecovery is { } recovery && recovery.GatewayId == binding.GatewayId &&
+                else if (recovery is not null && recovery.GatewayId == binding.GatewayId &&
                     recovery.Endpoint == install.Endpoint && recovery.ModelRef == binding.ModelRef &&
                     recovery.ConfigHash == current.Hash && reason == LocalAiQuiesceReason.EndpointCycle)
                     return LocalAiEndpointLifecycleResult.Ok();
