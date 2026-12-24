@@ -688,22 +688,22 @@ internal sealed class LocalAiGatewayLifecycle(
         var verifiedRecoveryPublication = new StrongBox<bool>();
         try
         {
-            return await RunNativeOnceAsync(install, reason, ct, progress, retried: false,
+            return await RunNativeOnceAsync(install, reason, ct, progress, retryBinding: null,
                 verifiedRecoveryPublication, republishes).ConfigureAwait(false);
         }
-        catch (LocalAiGatewayWriteRejectedException)
+        catch (LocalAiGatewayWriteRejectedException ex) when (ex.RetryBinding is not null)
         {
             // Another writer, such as the file-access policy sync, landed first and left this
             // route untouched. The receipt now holds that revision: run the operation once more.
             logger.Info("A concurrent Gateway config write landed first; retrying the Local AI change once on the new revision.");
-            return await RunNativeOnceAsync(install, reason, ct, progress, retried: true,
+            return await RunNativeOnceAsync(install, reason, ct, progress, ex.RetryBinding,
                 verifiedRecoveryPublication, republishes).ConfigureAwait(false);
         }
     }
 
     private async Task<LocalAiEndpointLifecycleResult> RunNativeOnceAsync(
         LocalAiResolvedInstall install, LocalAiQuiesceReason? reason, CancellationToken ct,
-        IProgress<LocalAiRuntimeStartStage>? progress, bool retried, StrongBox<bool> verifiedRecoveryPublication,
+        IProgress<LocalAiRuntimeStartStage>? progress, LocalAiNativeBinding? retryBinding, StrongBox<bool> verifiedRecoveryPublication,
         bool republishes)
     {
         bool routeExisted = false;
@@ -727,6 +727,9 @@ internal sealed class LocalAiGatewayLifecycle(
             var current = await rpc.CaptureAsync(ct).ConfigureAwait(false);
             var config = JsonNode.Parse(current.Config.GetRawText())!;
             routeExisted = config["models"]?["providers"]?["llamacpp"] is not null;
+            // Ordinary reconciliation can adopt a missing provider. A retry must not adopt a second edit.
+            if (retryBinding is not null && (binding != retryBinding || current.Hash != retryBinding.ConfigHash))
+                throw new LocalAiGatewayWriteRejectedException();
             binding = SettleUnconfirmedPrimary(binding, config);
             if (reason == LocalAiQuiesceReason.Teardown && binding.AddedAllowlistEntry &&
                 config["agents"]?["defaults"]?["models"]?[binding.ModelRef] is { } entry &&
@@ -825,7 +828,7 @@ internal sealed class LocalAiGatewayLifecycle(
             return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (LocalAiGatewayWriteRejectedException ex) when (ex.OwnedRouteUnchanged && !retried) { throw; }
+        catch (LocalAiGatewayWriteRejectedException ex) when (ex.RetryBinding is not null && retryBinding is null) { throw; }
         catch (Exception ex)
         {
             logger.Warn($"Native Local AI route requires reconciliation ({ex.GetType().Name}).");
@@ -1076,7 +1079,7 @@ internal sealed class LocalAiGatewayLifecycle(
                     _binding = _binding with { ConfigHash = fresh.Hash };
                     store.Save(_binding);
                 }
-                throw new LocalAiGatewayWriteRejectedException(unchanged);
+                throw new LocalAiGatewayWriteRejectedException(unchanged ? _binding : null);
             }
             finally
             {

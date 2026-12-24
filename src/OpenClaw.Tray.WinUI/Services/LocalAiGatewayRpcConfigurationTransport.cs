@@ -11,16 +11,15 @@ internal sealed record LocalAiGatewayConfigurationSnapshot(JsonElement Config, s
 
 /// <summary>
 /// The Gateway refused a guarded write because another writer changed its configuration first.
-/// Nothing was written. <see cref="OwnedRouteUnchanged"/> says the newer revision left the
-/// Local AI route exactly as the write's base saw it, so the operation may run again on it.
+/// Nothing was written. Only the exact receipt and revision checked after rejection may be retried.
 /// </summary>
 internal sealed class LocalAiGatewayWriteRejectedException : Exception
 {
-    public LocalAiGatewayWriteRejectedException(bool ownedRouteUnchanged = false)
+    public LocalAiGatewayWriteRejectedException(LocalAiNativeBinding? retryBinding = null)
         : base("The Gateway configuration changed before this Local AI write, so nothing was written.") =>
-        OwnedRouteUnchanged = ownedRouteUnchanged;
+        RetryBinding = retryBinding;
 
-    public bool OwnedRouteUnchanged { get; }
+    public LocalAiNativeBinding? RetryBinding { get; }
 }
 
 /// <summary>A coherent read and a conditional merge, never a read followed by an unguarded CLI write.</summary>

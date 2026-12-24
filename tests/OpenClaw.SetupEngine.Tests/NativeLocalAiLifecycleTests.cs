@@ -1628,6 +1628,44 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.Equal(before, binding.ConfigHash);
     }
 
+    [Fact]
+    public async Task StaleRetryRefusesAnAllowlistCreatedAfterRejectionReadback()
+    {
+        using var fixture = new Fixture();
+        var defaults = fixture.Rpc.Config["agents"]!["defaults"]!.AsObject();
+        defaults.Remove("models");
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        var original = fixture.Store.Load()!;
+        string? checkedRevision = null;
+        fixture.Rpc.ConcurrentWrites = 1;
+        fixture.Rpc.ConcurrentWrite = config =>
+        {
+            config["gateway"] = new JsonObject { ["policy"] = "keep" };
+            fixture.Rpc.ReadConfig = _ =>
+            {
+                // The rejection readback sees only the policy edit. The next read sees a new allowlist.
+                checkedRevision = fixture.Rpc.Revision.ToString();
+                var snapshot = JsonSerializer.SerializeToElement(new { hash = checkedRevision, config, valid = true });
+                fixture.Rpc.ReadConfig = null;
+                defaults["models"] = new JsonObject { ["cloud/model"] = new JsonObject() };
+                fixture.Rpc.Revision++;
+                return Task.FromResult(snapshot);
+            };
+        };
+
+        var result = await fixture.Lifecycle.PublishAsync(fixture.Install);
+
+        Assert.Equal(1, fixture.Rpc.Rejections);
+        Assert.Equal(0, fixture.Rpc.Writes);
+        Assert.False(result.Success);
+        Assert.Equal("keep", fixture.Rpc.Config["gateway"]!["policy"]!.GetValue<string>());
+        Assert.NotNull(defaults["models"]!["cloud/model"]);
+        Assert.Null(defaults["models"]![fixture.Model]);
+        Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        Assert.NotNull(checkedRevision);
+        Assert.Equal(original with { ConfigHash = checkedRevision }, fixture.Store.Load());
+    }
+
     private static void ReadMasked(Fixture fixture) => fixture.Rpc.ReadConfig = _ =>
     {
         // The Gateway reads its provider key back masked, as a real Gateway does.
