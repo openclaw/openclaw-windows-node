@@ -19,6 +19,9 @@ public sealed record LocalAiEndpointLifecycleResult(bool Success, string? Detail
     /// </summary>
     public bool PreserveEndpoint { get; init; }
 
+    /// <summary>The route remains published. Restore only this saved listener and verify it before use.</summary>
+    public Uri? RestoreEndpoint { get; init; }
+
     /// <summary>Creates a successful lifecycle result.</summary>
     public static LocalAiEndpointLifecycleResult Ok() => new(true);
     /// <summary>Creates a failed lifecycle result with user-facing detail.</summary>
@@ -118,7 +121,7 @@ public interface ILocalAiEndpointLifecycle
         LocalAiQuiesceReason reason = LocalAiQuiesceReason.Teardown,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Withdraws routing for an endpoint cycle whose caller republishes Companion's provider right after.</summary>
+    /// <summary>Withdraws routing for a restart, or requires restoration of the exact existing endpoint.</summary>
     Task<LocalAiEndpointLifecycleResult> QuiesceForRepublishAsync(LocalAiResolvedInstall install,
         CancellationToken cancellationToken) => QuiesceAsync(install, LocalAiQuiesceReason.EndpointCycle, cancellationToken);
 

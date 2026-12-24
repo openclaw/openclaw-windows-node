@@ -20,6 +20,7 @@ internal sealed class LocalAiGatewayWriteRejectedException : Exception
         RetryBinding = retryBinding;
 
     public LocalAiNativeBinding? RetryBinding { get; }
+    public Uri? RestoreEndpoint { get; init; }
 }
 
 /// <summary>A coherent read and a conditional merge, never a read followed by an unguarded CLI write.</summary>

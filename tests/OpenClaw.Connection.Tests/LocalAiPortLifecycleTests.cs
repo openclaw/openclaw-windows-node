@@ -770,6 +770,81 @@ public sealed partial class LocalAiPortLifecycleTests
             events);
     }
 
+    [Theory]
+    [InlineData("start")]
+    [InlineData("resume")]
+    [InlineData("restart")]
+    [InlineData("exit")]
+    public async Task StaleWithdrawalRestoresTheSavedPortBeforePublishing(string entry)
+    {
+        using var temp = new TempDirectory("local-ai-restore-");
+        var paths = await PrepareInstallAsync(temp);
+        var store = new LocalAiManifestStore(paths);
+        var endpoint = new Uri("http://127.0.0.1:28765/v1");
+        await store.SaveAsync((await store.LoadAsync())!.Manifest with { Endpoint = endpoint.AbsoluteUri });
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        var host = new FakeProcessHost(platform, events, selectedPort: endpoint.Port);
+        var lifecycle = new FakeLifecycle(events);
+        await using var runtime = CreateRuntime(paths, host, platform, new FakeClient(events), lifecycle);
+        if (entry is "restart" or "exit")
+        {
+            Assert.Equal(LocalAiRuntimeState.Healthy, (await runtime.EnsureStartedAsync()).State);
+            events.Clear();
+        }
+        lifecycle.RestoreEndpoint = endpoint;
+        LocalAiRuntimeSnapshot result;
+        if (entry == "exit")
+        {
+            platform.Listeners.Clear();
+            result = await TriggerExitAndWaitForStateAsync(runtime, host,
+                snapshot => snapshot.State == LocalAiRuntimeState.Healthy);
+        }
+        else
+        {
+            result = entry switch
+            {
+                "restart" => await runtime.RestartAsync(),
+                "resume" => await runtime.ResumeAsync(),
+                _ => await runtime.EnsureStartedAsync(),
+            };
+        }
+        Assert.Equal(LocalAiRuntimeState.Healthy, result.State);
+        Assert.Equal(endpoint, result.Endpoint);
+        Assert.Equal("28765", ArgumentAfter(host.LastSpec!.Arguments, "--port"));
+        Assert.Equal(0, (await store.LoadAsync())!.Manifest.RequestedPort);
+        Assert.DoesNotContain("quiesce:EndpointCycle", events);
+        Assert.Single(events, item => item == "publish:28765");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StaleWithdrawalNeverAdoptsADifferentPort(bool busy)
+    {
+        using var temp = new TempDirectory("local-ai-restore-");
+        var paths = await PrepareInstallAsync(temp);
+        var store = new LocalAiManifestStore(paths);
+        var endpoint = new Uri("http://127.0.0.1:28765/v1");
+        await store.SaveAsync((await store.LoadAsync())!.Manifest with { Endpoint = endpoint.AbsoluteUri });
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        if (busy)
+            platform.Listeners.Add(new(IPAddress.Loopback, endpoint.Port, 999, "other", null, null));
+        var host = new FakeProcessHost(platform, events, selectedPort: 28_766);
+        var lifecycle = new FakeLifecycle(events) { RestoreEndpoint = endpoint, FailQuiesce = true };
+        await using var runtime = CreateRuntime(paths, host, platform, new FakeClient(events), lifecycle);
+
+        var result = await runtime.ResumeAsync();
+
+        Assert.Equal(LocalAiRuntimeState.Failed, result.State);
+        Assert.True(result.GatewayRouteRequiresResolution);
+        Assert.Equal(endpoint, (await store.LoadAsync())!.Endpoint);
+        Assert.DoesNotContain(events, item => item.StartsWith("publish:", StringComparison.Ordinal));
+        if (busy) Assert.Null(host.Process);
+        else Assert.True(host.Process!.HasExited);
+    }
+
     [Fact]
     public async Task Refresh_TrustConflictExceptionRetriesEndpointCycleBeforeStopping()
     {
@@ -4187,6 +4262,12 @@ public sealed partial class LocalAiPortLifecycleTests
         public Func<LocalAiResolvedInstall, CancellationToken, Task<LocalAiEndpointLifecycleResult>>?
             PublishHandler { get; set; }
         public List<Uri?> QuiescedEndpoints { get; } = [];
+        public Uri? RestoreEndpoint { get; set; }
+        public Task<LocalAiEndpointLifecycleResult> QuiesceForRepublishAsync(
+            LocalAiResolvedInstall install, CancellationToken cancellationToken) =>
+            RestoreEndpoint is null ? QuiesceAsync(install, LocalAiQuiesceReason.EndpointCycle, cancellationToken) :
+                Task.FromResult(LocalAiEndpointLifecycleResult.Ok() with { RestoreEndpoint = RestoreEndpoint });
+
         public Func<int, LocalAiQuiesceReason, CancellationToken, Task<LocalAiEndpointLifecycleResult>>?
             QuiesceHandler { get; set; }
         private int _quiesceCount;

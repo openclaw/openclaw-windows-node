@@ -678,6 +678,21 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                 .ConfigureAwait(false);
         }
 
+        if (quiesced.RestoreEndpoint is { } restore)
+        {
+            // The stale withdrawal left a live route. Never let an automatic bind silently move it.
+            var listeners = _platform.CaptureListeners();
+            if (!listeners.Ipv4Complete)
+                return PublishTerminalCleanupFailure("TCP listener ownership could not be determined.");
+            if (restore != install.Endpoint || (requestedPort != LocalAiPortPolicy.Automatic && requestedPort != restore.Port))
+                return PublishTerminalCleanupFailure("The selected Local AI runtime is not ready after Gateway reconnection.");
+            if (FindEndpointListeners(listeners, restore.Port).Count > 0)
+                return PublishTerminalCleanupFailure(
+                    "The previous Local AI port is in use. Free that port before recovering the unconfirmed Gateway route.");
+            requestedPort = restore.Port;
+            recoveryPort = restore.Port;
+        }
+
         LocalAiProcessStartSpec spec;
         try
         {
@@ -799,6 +814,10 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                 }
                 if (ownership.Endpoint is not null)
                 {
+                    if (recoveryPort is not null && ownership.Endpoint.Port != recoveryPort)
+                        return await FailStartupAsync(LocalAiRuntimeState.Conflict,
+                            "Managed llama-server did not bind the requested fixed port.", install,
+                            stopUnsafeListener: true).ConfigureAwait(false);
                     string runtimeModelPath = GetRuntimeModelPath(install);
                     LlamaServerRouterProbeResult probe = await _client.ProbeManagedModelAsync(
                             ownership.Endpoint,
@@ -1007,6 +1026,9 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         if (probe.IsReadyForManagedModel(runtimeModelPath))
         {
             bool endpointChanged = install.Endpoint != ownership.Endpoint;
+            if (endpointChanged && _options.GetRecoveryPort?.Invoke(install) is { } required &&
+                required != ownership.Endpoint.Port)
+                return PublishManagedFailure("Managed llama-server did not bind the requested fixed port.");
             if (_snapshot.State != LocalAiRuntimeState.Healthy || endpointChanged)
             {
                 if (endpointChanged && _snapshot.State == LocalAiRuntimeState.Healthy)
@@ -1404,7 +1426,8 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         LocalAiEndpointLifecycleResult quiesced;
         try
         {
-            quiesced = await QuiesceRouteAsync(_install!, reason, cancellationToken)
+            quiesced = await QuiesceRouteAsync(_install!, reason, cancellationToken,
+                    republishes: reason == LocalAiQuiesceReason.EndpointCycle)
                 .ConfigureAwait(false);
         }
         catch
@@ -1781,7 +1804,8 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
                             quiesced = await QuiesceRouteAsync(
                                     _install,
                                     LocalAiQuiesceReason.EndpointCycle,
-                                    CancellationToken.None)
+                                    CancellationToken.None,
+                                    republishes: true)
                                 .ConfigureAwait(false);
                         }
                         catch (Exception ex)

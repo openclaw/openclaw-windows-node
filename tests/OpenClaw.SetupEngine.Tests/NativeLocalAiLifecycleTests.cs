@@ -1684,7 +1684,7 @@ public sealed class NativeLocalAiLifecycleTests
     [InlineData("published", "key-only", LocalAiQuiesceReason.Teardown)]
     [InlineData("published", "key-only", LocalAiQuiesceReason.EndpointCycle)]
     [InlineData("republish", "key-only", LocalAiQuiesceReason.EndpointCycle)]
-    public async Task StaleRetryBehindAMaskedKeyKeepsAKeyEditUnlessACycleReplacesIt(
+    public async Task StaleRetryBehindAMaskedKeyKeepsAKeyEdit(
         string start, string change, LocalAiQuiesceReason? later)
     {
         // config.get masks the provider key, so a key-only edit by another writer reads as unchanged.
@@ -1731,11 +1731,25 @@ public sealed class NativeLocalAiLifecycleTests
             Assert.False(fixture.Store.Load()!.Pending);
             if (start == "republish")
             {
-                // Companion's provider is republished right after, so the withdrawal is retried once.
                 Assert.True(withdrawn.Success, withdrawn.Detail);
-                Assert.Equal(writes + 1, fixture.Rpc.Writes);
-                Assert.Null(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
-                Assert.Equal(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
+                Assert.Equal(fixture.Install.Endpoint, withdrawn.RestoreEndpoint);
+                Assert.Equal("placeholder-other-key", Key());
+                Assert.Equal(writes, fixture.Rpc.Writes);
+                Assert.Equal(before, fixture.Store.Load()!.ConfigHash);
+                Assert.False((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+                var reopened = fixture.CreateLifecycle();
+                reopened.Register(Record, fixture.Rpc);
+                Assert.Equal(fixture.Install.Endpoint!.Port, reopened.GetRecoveryPort(fixture.Install));
+                await reopened.PrepareStartAsync(fixture.Install, default);
+                var retry = await reopened.QuiesceForRepublishAsync(fixture.Install, default);
+                Assert.Equal(fixture.Install.Endpoint, retry.RestoreEndpoint);
+                Assert.False((await reopened.PublishAsync(fixture.Install)).Success);
+                await reopened.SetAutomaticRecoveryEnabledAsync(false);
+                Assert.False((await reopened.QuiesceAsync(fixture.Install)).Success);
+                Assert.Equal(2, fixture.Rpc.Verifications);
+                Assert.Equal(before, fixture.Store.Load()!.ConfigHash);
+                Assert.Equal(writes, fixture.Rpc.Writes);
+                Assert.Equal("placeholder-other-key", Key());
                 return;
             }
             // A stop or a non-republishing cycle is never retried over a masked key: the edit survives.
@@ -1777,8 +1791,88 @@ public sealed class NativeLocalAiLifecycleTests
         Assert.Equal("placeholder-other-key", Key());
     }
 
+    [Theory]
+    [InlineData("policy")]
+    [InlineData("withdrawn")]
+    [InlineData("verification-race")]
+    [InlineData("canceled")]
+    [InlineData("offline")]
+    public async Task StaleMaskedCycleRestoresOnlyTheVerifiedListener(string change)
+    {
+        using var fixture = new Fixture();
+        await fixture.Lifecycle.PrepareAsync(fixture.Install, default);
+        Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+        await fixture.Lifecycle.SetAutomaticRecoveryEnabledAsync(true);
+        var before = fixture.Store.Load()!;
+        ReadMasked(fixture);
+        fixture.Rpc.Patches.Clear();
+        fixture.Rpc.ConcurrentWrites = 1;
+        fixture.Rpc.ConcurrentWrite = config => config["policy"] = "keep";
+        var cycle = await fixture.Lifecycle.QuiesceForRepublishAsync(fixture.Install, default);
+        Assert.True(cycle.Success, cycle.Detail);
+        Assert.Equal(fixture.Install.Endpoint, cycle.RestoreEndpoint);
+        Assert.True(Assert.Single(fixture.Rpc.Patches).Rejected);
+        Assert.Equal(before.ConfigHash, fixture.Store.Load()!.ConfigHash);
+        Assert.NotNull(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        Assert.Equal(0, fixture.Rpc.Verifications);
+
+        if (change == "withdrawn")
+        {
+            fixture.Rpc.Config["models"]!["providers"]!.AsObject().Remove("llamacpp");
+            fixture.Rpc.Config["agents"]!["defaults"]!["model"]!["primary"] = "cloud/model";
+            fixture.Rpc.Revision++;
+        }
+        var expected = fixture.Rpc.Config.DeepClone();
+        fixture.Rpc.ChangeDuringVerification = change == "verification-race";
+        fixture.Rpc.VerificationSucceeds = change != "offline";
+        if (change == "canceled")
+        {
+            using var cancellation = new CancellationTokenSource();
+            fixture.Rpc.VerifyResponse = _ =>
+            {
+                cancellation.Cancel();
+                return Task.FromCanceled<JsonElement>(cancellation.Token);
+            };
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                fixture.Lifecycle.PublishAsync(fixture.Install, cancellation.Token));
+        }
+        else
+        {
+            var published = await fixture.Lifecycle.PublishAsync(fixture.Install);
+            Assert.Equal(change == "policy", published.Success);
+        }
+        Assert.Equal(change == "withdrawn" ? 0 : 1, fixture.Rpc.Verifications);
+        Assert.Equal("keep", fixture.Rpc.Config["policy"]!.GetValue<string>());
+        if (change == "policy")
+        {
+            Assert.Equal(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
+            Assert.Null(fixture.Lifecycle.GetRecoveryPort(fixture.Install));
+            Assert.True((await fixture.Lifecycle.PublishAsync(fixture.Install)).Success);
+            Assert.Equal(1, fixture.Rpc.Verifications);
+        }
+        else
+        {
+            var reopened = fixture.CreateLifecycle();
+            reopened.Register(Record, fixture.Rpc);
+            Assert.False((await reopened.QuiesceAsync(fixture.Install)).Success);
+            Assert.Equal(before.ConfigHash, fixture.Store.Load()!.ConfigHash);
+        }
+        Assert.True(JsonNode.DeepEquals(expected, fixture.Rpc.Config));
+        Assert.Single(fixture.Rpc.Patches);
+        if (change == "withdrawn")
+        {
+            fixture.Rpc.Config["agents"]!["defaults"]!["models"]!.AsObject().Remove(fixture.Model);
+            fixture.Rpc.Revision++;
+            await fixture.Lifecycle.SetAutomaticRecoveryEnabledAsync(false);
+            Assert.True((await fixture.Lifecycle.QuiesceAsync(fixture.Install)).Success);
+            Assert.Single(fixture.Rpc.Patches);
+            await fixture.Lifecycle.ForgetWithdrawnAsync(Record.Id, default);
+            Assert.False(fixture.Store.Exists);
+        }
+    }
+
     [Fact]
-    public async Task ResumeAfterRestartRetriesItsStaleEndpointCycleWithdrawalBehindAMaskedKey()
+    public async Task ResumeAfterStaleMaskedWithdrawalAndMissingFilesKeepsTheRouteForRecovery()
     {
         // After the app restarts, the published provider reads back masked. Resume first withdraws the
         // route for an endpoint cycle, and the startup file-policy write lands just before it.
@@ -1805,13 +1899,18 @@ public sealed class NativeLocalAiLifecycleTests
 
         await fixture.Lifecycle.ResumeAsync(runtime);
 
-        // The stale write is the endpoint-cycle withdrawal, and the same withdrawal is applied on retry.
+        // The endpoint-cycle withdrawal was refused. A missing listener cannot prove the new revision.
+        Assert.Equal(LocalAiRuntimeState.Failed, runtime.Snapshot.State);
+        Assert.True(runtime.Snapshot.GatewayRouteRequiresResolution);
+        Assert.Single(fixture.Rpc.Patches);
         var withdrawal = JsonNode.Parse(fixture.Rpc.Patches[0].Raw)!;
         Assert.True(fixture.Rpc.Patches[0].Rejected);
         Assert.True(withdrawal["models"]!["providers"]!.AsObject().ContainsKey("llamacpp"));
         Assert.Null(withdrawal["models"]!["providers"]!["llamacpp"]);
         Assert.Null(withdrawal["agents"]);
-        Assert.Equal((fixture.Rpc.Patches[0].Raw, false), fixture.Rpc.Patches[1]);
+        Assert.NotNull(fixture.Rpc.Config["models"]!["providers"]!["llamacpp"]);
+        Assert.NotEqual(fixture.Rpc.Revision.ToString(), fixture.Store.Load()!.ConfigHash);
+        Assert.Equal(0, fixture.Rpc.Verifications);
         Assert.Equal("policy", fixture.Rpc.Config["gateway"]!["nodes"]!["fileAccess"]!.GetValue<string>());
     }
 
