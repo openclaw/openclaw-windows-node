@@ -125,6 +125,11 @@ public interface ILocalAiEndpointLifecycle
     Task<LocalAiEndpointLifecycleResult> QuiesceForRepublishAsync(LocalAiResolvedInstall install,
         CancellationToken cancellationToken) => QuiesceAsync(install, LocalAiQuiesceReason.EndpointCycle, cancellationToken);
 
+    /// <summary>Verifies and withdraws a retained route before Restart releases its still-live listener.</summary>
+    Task<LocalAiEndpointLifecycleResult> WithdrawRetainedRouteAsync(LocalAiResolvedInstall install,
+        CancellationToken cancellationToken) => Task.FromResult(LocalAiEndpointLifecycleResult.Failed(
+            "The Local AI gateway provider could not be safely disabled."));
+
     /// <summary>Publishes managed routing for a verified Local AI endpoint.</summary>
     Task<LocalAiEndpointLifecycleResult> PublishAsync(
         LocalAiResolvedInstall install,

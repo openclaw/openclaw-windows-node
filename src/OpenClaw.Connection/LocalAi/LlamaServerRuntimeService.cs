@@ -1429,6 +1429,18 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             quiesced = await QuiesceRouteAsync(_install!, reason, cancellationToken,
                     republishes: reason == LocalAiQuiesceReason.EndpointCycle)
                 .ConfigureAwait(false);
+            if (quiesced.RestoreEndpoint is not null && _managedProcess is { HasExited: false })
+            {
+                // A cold start can restore the port. A live Restart cannot release it while still routed.
+                _preserveEndpointOnPublicationFailure = true;
+                cancellationToken.ThrowIfCancellationRequested();
+                var withdrawn = await _options.EndpointLifecycle.WithdrawRetainedRouteAsync(_install!, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!withdrawn.Success || withdrawn.RestoreEndpoint is not null)
+                    return PublishManagedFailure(withdrawn.Detail ??
+                        "The Local AI route could not be safely disabled; the managed listener remains running.");
+                _preserveEndpointOnPublicationFailure = false;
+            }
         }
         catch
         {

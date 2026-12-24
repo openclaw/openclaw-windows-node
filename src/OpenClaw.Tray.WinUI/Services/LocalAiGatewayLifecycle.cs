@@ -441,13 +441,20 @@ internal sealed class LocalAiGatewayLifecycle(
             registry.Changed += (_, _) => SelectionChanged?.Invoke(this, EventArgs.Empty);
         manager.StateChanged += (_, snapshot) =>
         {
-            lock (_recoveryGate)
-            {
-                if (!_shuttingDown && snapshot.OperatorState == RoleConnectionState.Connected && _store.Exists &&
-                    Interlocked.CompareExchange(ref _resuming, 1, 0) == 0)
-                    Volatile.Write(ref _resumeTask, ResumeAsync(runtime));
-            }
+            if (snapshot.OperatorState == RoleConnectionState.Connected)
+                _ = ResumeAsync(runtime);
         };
+    }
+
+    internal Task ResumeAsync(ILocalAiRuntime runtime)
+    {
+        lock (_recoveryGate)
+        {
+            if (_shuttingDown || !_store.Exists) return Task.CompletedTask;
+            if (Interlocked.CompareExchange(ref _resuming, 1, 0) == 0)
+                Volatile.Write(ref _resumeTask, ResumeCoreAsync(runtime));
+            return _resumeTask ?? Task.CompletedTask;
+        }
     }
 
     // Only a startup admitted for this WSL Gateway may delay its handoff.
@@ -510,9 +517,17 @@ internal sealed class LocalAiGatewayLifecycle(
             return;
         }
         if (binding.GatewayId != expected.GatewayId || binding.ModelRef != expected.ModelRef ||
-            (!expected.RequiresManagedLocalAi && (binding.Pending || binding.VerificationEndpoint is not null || !binding.AutomaticRecoveryEnabled ||
+            (!expected.RequiresManagedLocalAi && (binding.Pending || !binding.AutomaticRecoveryEnabled ||
                 binding.EndpointBinding != expected.EndpointBinding || binding.IdentityBinding != expected.IdentityBinding)))
             return;
+        if (!expected.RequiresManagedLocalAi && binding.VerificationEndpoint is not null)
+        {
+            // A saved pin alone doesn't start recovery. Join only work already admitted by Attach.
+            Task? recovery;
+            lock (_recoveryGate) recovery = _resumeTask;
+            if (recovery is not null) await recovery.WaitAsync(ct).ConfigureAwait(false);
+            return;
+        }
         await WaitForRecoveryAsync(expected.ModelRef, runtime, () => Volatile.Read(ref _resumeTask), ct,
             requiresManagedLocalAi: expected.RequiresManagedLocalAi);
     }
@@ -556,7 +571,7 @@ internal sealed class LocalAiGatewayLifecycle(
             throw new InvalidOperationException("The selected Local AI runtime is not ready after Gateway reconnection.");
     }
 
-    internal async Task ResumeAsync(ILocalAiRuntime runtime)
+    private async Task ResumeCoreAsync(ILocalAiRuntime runtime)
     {
         try
         {
@@ -696,6 +711,11 @@ internal sealed class LocalAiGatewayLifecycle(
         CancellationToken cancellationToken) => _store.Exists ? RunNativeAsync(install, LocalAiQuiesceReason.EndpointCycle,
             cancellationToken, republishes: true) : wsl.QuiesceAsync(install, LocalAiQuiesceReason.EndpointCycle, cancellationToken);
 
+    public Task<LocalAiEndpointLifecycleResult> WithdrawRetainedRouteAsync(LocalAiResolvedInstall install,
+        CancellationToken cancellationToken) =>
+        RunNativeOnceAsync(install, LocalAiQuiesceReason.EndpointCycle, cancellationToken, null, null,
+            new StrongBox<bool>(), republishes: false, withdrawRetained: true);
+
     /// <summary>Publishes the native route or delegates publication to WSL ownership.</summary>
     public Task<LocalAiEndpointLifecycleResult> PublishAsync(LocalAiResolvedInstall install,
         CancellationToken cancellationToken = default) =>
@@ -730,7 +750,7 @@ internal sealed class LocalAiGatewayLifecycle(
     private async Task<LocalAiEndpointLifecycleResult> RunNativeOnceAsync(
         LocalAiResolvedInstall install, LocalAiQuiesceReason? reason, CancellationToken ct,
         IProgress<LocalAiRuntimeStartStage>? progress, LocalAiNativeBinding? retryBinding, StrongBox<bool> verifiedRecoveryPublication,
-        bool republishes)
+        bool republishes, bool withdrawRetained = false)
     {
         bool routeExisted = false;
         try
@@ -743,6 +763,8 @@ internal sealed class LocalAiGatewayLifecycle(
             progress?.Report(LocalAiRuntimeStartStage.CheckingConfiguration);
             await using var lease = await _store.AcquireAsync(ct).ConfigureAwait(false);
             var binding = _store.Load();
+            if (withdrawRetained && (binding?.VerificationEndpoint is null || binding.AutomaticRecoveryEnabled))
+                return LocalAiEndpointLifecycleResult.Failed(UnconfirmedGatewayChangeDetail);
             if (binding is null)
                 return reason is not null ? LocalAiEndpointLifecycleResult.Ok() :
                     LocalAiEndpointLifecycleResult.Failed("Choose Use Local AI for the selected native Gateway before publishing its endpoint.");
@@ -761,8 +783,7 @@ internal sealed class LocalAiGatewayLifecycle(
                 LocalAiGatewayProviderDefinition.CliRedactedApiKey;
             bool canRestore = republishes && !binding.Pending && install.Endpoint is not null && maskedRoute &&
                 IsPublishedRoute(binding, install, config, requireSentShape: false);
-            if (binding.VerificationEndpoint is null && canRestore && binding.ConfigHash != current.Hash &&
-                _endpointRecovery is null)
+            if (binding.VerificationEndpoint is null && canRestore && binding.ConfigHash != current.Hash)
             {
                 // The competing write can land before our first read, not only at dispatch.
                 binding = binding with { VerificationEndpoint = install.Endpoint };
@@ -778,14 +799,15 @@ internal sealed class LocalAiGatewayLifecycle(
                     _store.Save(binding with { VerificationEndpoint = null, ConfigHash = current.Hash });
                     return LocalAiEndpointLifecycleResult.Ok();
                 }
-                if (binding.Pending || required != install.Endpoint || (reason is not null && !republishes) ||
+                if (binding.Pending || required != install.Endpoint || (reason is not null && !republishes && !withdrawRetained) ||
                     !IsPublishedRoute(binding, install, config, requireSentShape: false))
                     return LocalAiEndpointLifecycleResult.Failed(PendingRecoveryDetail(binding, install));
                 if (republishes)
                     return LocalAiEndpointLifecycleResult.Ok() with { RestoreEndpoint = required };
                 await VerifyAndSaveAsync(binding, transport, rpc, current.Hash, ct, progress).ConfigureAwait(false);
                 _endpointRecovery = null;
-                return LocalAiEndpointLifecycleResult.Ok();
+                if (!withdrawRetained) return LocalAiEndpointLifecycleResult.Ok();
+                binding = binding with { VerificationEndpoint = null, ConfigHash = current.Hash };
             }
             if (reason == LocalAiQuiesceReason.Teardown && binding.AddedAllowlistEntry &&
                 config["agents"]?["defaults"]?["models"]?[binding.ModelRef] is { } entry &&
@@ -868,7 +890,7 @@ internal sealed class LocalAiGatewayLifecycle(
             _store.Save(binding);
             var guarded = new JournaledTransport(
                 new(target, transport) { EndpointCycle = reason == LocalAiQuiesceReason.EndpointCycle }, _store, binding,
-                reason, canRestore ? install.Endpoint : null, async proofCt => (await new GatewayAiSetupClient(transport)
+                reason, canRestore || withdrawRetained ? install.Endpoint : null, async proofCt => (await new GatewayAiSetupClient(transport)
                     .VerifyConfiguredAsync(binding.ModelRef, proofCt).ConfigureAwait(false)).Ok);
             var coordinator = new LocalAiGatewayProviderCoordinator(guarded, _credentials.GetOrCreate, logger, getString);
             var ownedInstall = install with { Manifest = install.Manifest with { GatewayFallbackModel = binding.PreviousPrimary } };
@@ -884,11 +906,11 @@ internal sealed class LocalAiGatewayLifecycle(
             return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (LocalAiGatewayWriteRejectedException ex) when (ex.RestoreEndpoint is not null)
+        catch (LocalAiGatewayWriteRejectedException ex) when (!withdrawRetained && ex.RestoreEndpoint is not null)
         {
             return LocalAiEndpointLifecycleResult.Ok() with { RestoreEndpoint = ex.RestoreEndpoint };
         }
-        catch (LocalAiGatewayWriteRejectedException ex) when (ex.RetryBinding is not null && retryBinding is null) { throw; }
+        catch (LocalAiGatewayWriteRejectedException ex) when (!withdrawRetained && ex.RetryBinding is not null && retryBinding is null) { throw; }
         catch (Exception ex)
         {
             logger.Warn($"Native Local AI route requires reconciliation ({ex.GetType().Name}).");
