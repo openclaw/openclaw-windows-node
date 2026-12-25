@@ -1190,6 +1190,100 @@ public sealed class LocalAiGatewayProviderCoordinatorTests
         Assert.Equal("LegacyGateway", resolution.RecoveryTarget?.DistroName);
     }
 
+    [Fact]
+    public void LocalAiSetupRoute_UsesLoopbackAdministrationForManagedTailscaleUrl()
+    {
+        GatewayRecord owner = ManagedRecord("managed", "OpenClawGateway") with
+        {
+            Url = "wss://gateway.tailnet.ts.net",
+            IsLocal = true,
+            OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale,
+        };
+
+        LocalAiSetupResolution resolution = LocalAiSetupRoutePolicy.Decide(
+            LocalAiGatewayDistroResolver.FindOwners([owner]),
+            hasLocalGateway: true,
+            localGatewayId: owner.Id,
+            hasDistro: true,
+            hasDistroDataDirectory: true,
+            distroIsAppOwned: true,
+            managedTailscaleAdministrationUrl: "ws://127.0.0.1:18889");
+
+        Assert.Equal(LocalAiSetupRoute.Recovery, resolution.Route);
+        Assert.Equal("managed", resolution.RecoveryTarget?.GatewayId);
+        Assert.Equal("OpenClawGateway", resolution.RecoveryTarget?.DistroName);
+        Assert.Equal(18889, resolution.RecoveryTarget?.GatewayPort);
+        Assert.NotEqual(443, resolution.RecoveryTarget?.GatewayPort);
+        Assert.Equal("wss://gateway.tailnet.ts.net", owner.Url);
+    }
+
+    [Fact]
+    public void LocalAiSetupRoute_BlocksManagedTailscaleUrlWithoutAdministrationUrl()
+    {
+        GatewayRecord owner = ManagedRecord("managed", "OpenClawGateway") with
+        {
+            Url = "wss://gateway.tailnet.ts.net",
+            IsLocal = true,
+        };
+
+        Assert.Equal(
+            LocalAiSetupRoute.Blocked,
+            LocalAiSetupRoutePolicy.Decide(
+                [owner],
+                hasLocalGateway: true,
+                localGatewayId: owner.Id,
+                hasDistro: true,
+                hasDistroDataDirectory: true,
+                distroIsAppOwned: true).Route);
+    }
+
+    [Fact]
+    public void LocalAiSetupRoute_BlocksTailscaleAdministrationOnTheServePort()
+    {
+        GatewayRecord owner = ManagedRecord("managed", "OpenClawGateway") with
+        {
+            Url = "wss://gateway.tailnet.ts.net",
+            IsLocal = true,
+        };
+
+        Assert.Equal(
+            LocalAiSetupRoute.Blocked,
+            LocalAiSetupRoutePolicy.Decide(
+                [owner],
+                hasLocalGateway: true,
+                localGatewayId: owner.Id,
+                hasDistro: true,
+                hasDistroDataDirectory: true,
+                distroIsAppOwned: true,
+                managedTailscaleAdministrationUrl: "ws://127.0.0.1:443").Route);
+    }
+
+    [Theory]
+    [InlineData("wss://gateway.example")]
+    [InlineData("wss://user:secret@gateway.tailnet.ts.net")]
+    [InlineData("wss://gateway.tailnet.ts.net/path")]
+    [InlineData("wss://gateway.tailnet.ts.net?token=secret")]
+    [InlineData("https://gateway.tailnet.ts.net")]
+    public void LocalAiSetupRoute_BlocksRemoteUrlThatIsNotTailscaleServe(string url)
+    {
+        GatewayRecord owner = ManagedRecord("managed", "OpenClawGateway") with
+        {
+            Url = url,
+            IsLocal = true,
+        };
+
+        Assert.Equal(
+            LocalAiSetupRoute.Blocked,
+            LocalAiSetupRoutePolicy.Decide(
+                [owner],
+                hasLocalGateway: true,
+                localGatewayId: owner.Id,
+                hasDistro: true,
+                hasDistroDataDirectory: true,
+                distroIsAppOwned: true,
+                managedTailscaleAdministrationUrl: "ws://127.0.0.1:18889").Route);
+    }
+
     [Theory]
     [InlineData("http://127.0.0.1:18789")]
     [InlineData("ws://127.0.0.1:18789/path")]

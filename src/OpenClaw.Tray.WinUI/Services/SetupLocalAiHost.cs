@@ -327,7 +327,9 @@ internal sealed class SetupLocalAiHost(
         var owners = snapshot is null ? [] : LocalAiGatewayDistroResolver.FindOwners(snapshot.Records);
         if (owners.Count != 1 || owners[0].Id != target.GatewayId || snapshot?.ActiveId != target.GatewayId ||
             GatewayRecordEditing.ResolveManagedDistroName(owners[0])?.Trim() != target.DistroName ||
-            !GatewayRecordEditing.AreEquivalentLoopbackEndpoints(owners[0].Url, $"ws://127.0.0.1:{target.GatewayPort}"))
+            !GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
+                GatewayRecordEditing.RecoveryAdministrationUrl(owners[0], target.GatewayPort),
+                $"ws://127.0.0.1:{target.GatewayPort}"))
         {
             const string message = "The managed Gateway changed. Refresh before using Local AI.";
             if (!mutationStarted)

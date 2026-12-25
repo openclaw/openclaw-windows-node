@@ -75,6 +75,13 @@ public sealed class WindowManagerTests
         Assert.Contains("new LocalAiManifestStore(", resolver);
         Assert.Contains("install?.Manifest.ModelCatalogId", resolver);
         Assert.Contains("LocalAiSetupRoutePolicy.Decide(", resolver);
+        Assert.Contains("registry.GetActive()?.Id", resolver);
+        Assert.Contains("ManagedGatewayListenerPort.TryReadAsync", resolver);
+        var routeStart = manager.IndexOf(
+            "private async Task<LocalAiSetupResolution> ResolveLocalAiSetupRouteAsync()",
+            StringComparison.Ordinal);
+        var routeEnd = manager.IndexOf("private ISetupLocalAiHost CreateLocalAiSetupHost()", routeStart, StringComparison.Ordinal);
+        Assert.DoesNotContain("SetupGatewayUrl", manager[routeStart..routeEnd]);
         AssertInOrder(
             manager,
             "if (resolution.Route == LocalAiSetupRoute.Provision)",
