@@ -37,8 +37,20 @@ public sealed class KokoroModelManager
 
     // Static so two managers over the same data directory coalesce against the
     // same in-flight download. Ordinal: pack ids are fixed catalog keys.
-    private static readonly ConcurrentDictionary<string, Lazy<Task>> InFlightDownloads = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight> InFlightDownloads = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, DownloadProgressBroadcast> ProgressByPack = new(StringComparer.Ordinal);
+
+    private static readonly AsyncLocal<Action<long>?> BytesWritten = new();
+
+    /// <summary>
+    /// Proofs observe bytes the shared transfer writes after a waiter returns.
+    /// Production leaves this unset.
+    /// </summary>
+    internal static Action<long>? TestOnlyBytesWritten
+    {
+        get => BytesWritten.Value;
+        set => BytesWritten.Value = value;
+    }
 
     private static readonly string[] ChineseVoiceIds =
     [
@@ -234,6 +246,7 @@ public sealed class KokoroModelManager
                         await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
                         downloaded += bytesRead;
                         progress?.Report((downloaded, pack.TotalSizeBytes));
+                        TestOnlyBytesWritten?.Invoke(downloaded);
                     }
                 }
 

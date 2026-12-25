@@ -22,7 +22,11 @@ public sealed class WhisperModelManager
     // model would otherwise both write the same .tmp file. Static so an
     // additional manager instance constructed elsewhere (e.g. the Settings
     // page's status-only check) doesn't bypass the lock.
-    private static readonly ConcurrentDictionary<string, Lazy<Task>> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static WhisperModelInfo? TestOnlyModel { get; set; }
+
+    private static readonly TimeSpan DownloadOperationTimeout = TimeSpan.FromMinutes(30);
 
     /// <summary>
     /// Known Whisper model definitions.
@@ -98,7 +102,8 @@ public sealed class WhisperModelManager
             InFlightDownloads,
             key,
             token => DownloadModelCoreAsync(info, destPath, progress, token),
-            cancellationToken);
+            cancellationToken,
+            DownloadOperationTimeout);
     }
 
     private async Task DownloadModelCoreAsync(
@@ -123,7 +128,7 @@ public sealed class WhisperModelManager
 
         try
         {
-            using var httpClient = AllowedAssetDownload.CreateClient(TimeSpan.FromMinutes(30));
+            using var httpClient = AllowedAssetDownload.CreateClient(DownloadOperationTimeout);
             using var response = await AllowedAssetDownload.GetAsync(httpClient, info.DownloadUrl, cancellationToken);
             response.EnsureSuccessStatusCode();
 
@@ -131,17 +136,14 @@ public sealed class WhisperModelManager
             using (var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken))
             using (var fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920))
             {
-                var buffer = new byte[81920];
-                long downloadedBytes = 0;
-                int bytesRead;
-
-                while ((bytesRead = await contentStream.ReadAsync(buffer, cancellationToken)) > 0)
-                {
-                    await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
-                    downloadedBytes += bytesRead;
-                    progress?.Report((downloadedBytes, totalBytes));
-                }
-
+                await BoundedDownload.CopyAsync(
+                    contentStream,
+                    fileStream,
+                    info.ApproximateSizeBytes,
+                    info.Name,
+                    cancellationToken,
+                    progress,
+                    totalBytes);
                 await fileStream.FlushAsync(cancellationToken);
             }
 
@@ -195,6 +197,13 @@ public sealed class WhisperModelManager
 
     private static WhisperModelInfo FindModel(string modelName)
     {
+        if (TestOnlyModel is { } testOnly &&
+            (string.Equals(testOnly.Name, modelName, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(testOnly.FileName, modelName, StringComparison.OrdinalIgnoreCase)))
+        {
+            return testOnly;
+        }
+
         foreach (var m in AvailableModels)
         {
             if (string.Equals(m.Name, modelName, StringComparison.OrdinalIgnoreCase))
@@ -207,8 +216,8 @@ public sealed class WhisperModelManager
 /// <summary>Metadata about a Whisper model variant.</summary>
 /// <param name="FileName">On-disk filename (e.g. "ggml-base.bin").</param>
 /// <param name="Name">Short identifier used by callers ("tiny" / "base" / "small").</param>
-/// <param name="ApproximateSizeBytes">Approximate size hint for UI; the
-/// actual size is asserted against <paramref name="Sha256"/> after download.</param>
+/// <param name="ApproximateSizeBytes">Published model size in bytes. This is
+/// both the progress fallback and the hard limit before hash verification.</param>
 /// <param name="DownloadUrl">HTTPS URL of the model file.</param>
 /// <param name="Sha256">Pinned lowercase hex SHA-256 of the downloaded file.
 /// MUST be set; downloads are refused when null. See the catalog for the

@@ -41,7 +41,9 @@ public sealed class PiperVoiceManager
     // from two callers (e.g. UI and a programmatic caller). Static so two
     // PiperVoiceManager instances over the same data directory still
     // coalesce against the same in-flight task.
-    private static readonly ConcurrentDictionary<string, Lazy<Task>> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Task> PendingCleanup = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object InstallDirectoryGate = new();
 
     /// <summary>
     /// Curated catalog of Piper voices we offer in the UI. Each entry is
@@ -63,25 +65,32 @@ public sealed class PiperVoiceManager
     [
         new("en_US-amy-low",     "English (US): Amy (low quality, fast)",   "en-US",
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-low.tar.bz2",
-            "c70f5284a09a7fd4ed203b39b2ff51cac1432b422b852eb647b481dade3cf639"),
+            "c70f5284a09a7fd4ed203b39b2ff51cac1432b422b852eb647b481dade3cf639")
+            { ArchiveSizeBytes = 67_095_344 },
         new("en_US-libritts-high","English (US): LibriTTS (high quality)",  "en-US",
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-libritts-high.tar.bz2",
-            "d9d35056703fd38ed38e95c202a50f603fefdc8a92a7b6332c4f1a41616eac72"),
+            "d9d35056703fd38ed38e95c202a50f603fefdc8a92a7b6332c4f1a41616eac72")
+            { ArchiveSizeBytes = 131_033_598 },
         new("en_GB-alan-low",    "English (GB): Alan (low quality, fast)",  "en-GB",
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alan-low.tar.bz2",
-            "1308e730b7a12c3b64b669d65daa0138fcb83b1a086edee92fa9fa68cb0290dd"),
+            "1308e730b7a12c3b64b669d65daa0138fcb83b1a086edee92fa9fa68cb0290dd")
+            { ArchiveSizeBytes = 67_086_942 },
         new("en_GB-northern_english_male-medium", "English (GB): Northern English Male (medium quality)", "en-GB",
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-northern_english_male-medium.tar.bz2",
-            "2bb2c1e709f58c11f17c693b3b38f500e110e7f54f2651774ec48b8d41f12c55"),
+            "2bb2c1e709f58c11f17c693b3b38f500e110e7f54f2651774ec48b8d41f12c55")
+            { ArchiveSizeBytes = 67_210_490 },
         new("fr_FR-siwis-low",   "Français (FR): Siwis (low quality, fast)","fr-FR",
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-low.tar.bz2",
-            "3d69170c160c8375c4123901a72a3845222b39456d39ab74f5bbd7310952b5af"),
+            "3d69170c160c8375c4123901a72a3845222b39456d39ab74f5bbd7310952b5af")
+            { ArchiveSizeBytes = 26_522_254 },
         new("de_DE-thorsten-low","Deutsch (DE): Thorsten (low quality)",    "de-DE",
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-thorsten-low.tar.bz2",
-            "41fab35910fdcec4696b031951d8fd6c262e594cf77b35e1068fadbeb5a091a6"),
+            "41fab35910fdcec4696b031951d8fd6c262e594cf77b35e1068fadbeb5a091a6")
+            { ArchiveSizeBytes = 67_101_576 },
         new("zh_CN-huayan-medium","中文 (CN): Huayan (medium quality)",      "zh-CN",
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-zh_CN-huayan-medium.tar.bz2",
-            "dbdfec42b91d9cee31cce9ff4b3e9c305eb6fbf60546d071f7e46273554cce6b"),
+            "dbdfec42b91d9cee31cce9ff4b3e9c305eb6fbf60546d071f7e46273554cce6b")
+            { ArchiveSizeBytes = 67_255_926 },
     ];
 
     public PiperVoiceManager(string dataDirectory, IOpenClawLogger logger)
@@ -159,7 +168,8 @@ public sealed class PiperVoiceManager
             InFlightDownloads,
             key,
             token => DownloadVoiceCoreAsync(info, progress, token),
-            cancellationToken);
+            cancellationToken,
+            DownloadOperationTimeout);
     }
 
     private async Task DownloadVoiceCoreAsync(
@@ -176,34 +186,44 @@ public sealed class PiperVoiceManager
                 "Add a verified hash to AvailableVoices before enabling this voice.");
         }
 
-        var voiceDir = Path.Combine(_voicesDirectory, info.VoiceId);
+        var voiceDir = Path.GetFullPath(GetVoiceDirectory(info.VoiceId));
+        if (PendingCleanup.TryGetValue(voiceDir, out var pending))
+            await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+
         var installMarkerPath = GetInstallMarkerPath(info.VoiceId);
         var tarballPath = Path.Combine(voiceDir, $"{info.VoiceId}.tar.bz2.tmp");
-        var hadExpectedLayout = HasExpectedVoiceLayout(info.VoiceId);
+        var hadExpectedLayout = false;
         var extractionVerified = false;
+        var extractorExit = Task.CompletedTask;
         _logger.Info($"Downloading Piper voice '{info.VoiceId}' from {info.DownloadUrl}");
 
         try
         {
-            Directory.CreateDirectory(voiceDir);
-            File.WriteAllText(installMarkerPath, string.Empty);
-            using var httpClient = AllowedAssetDownload.CreateClient(TimeSpan.FromMinutes(10));
+            // The flight is already published. A delete that checked before
+            // publication must finish before this installer touches the folder.
+            lock (InstallDirectoryGate)
+            {
+                hadExpectedLayout = HasExpectedVoiceLayout(info.VoiceId);
+                Directory.CreateDirectory(voiceDir);
+                File.WriteAllText(installMarkerPath, string.Empty);
+            }
+            using var httpClient = AllowedAssetDownload.CreateClient(DownloadOperationTimeout);
             using var response = await AllowedAssetDownload.GetAsync(httpClient, info.DownloadUrl, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
-            var totalBytes = response.Content.Headers.ContentLength ?? 0;
+            var totalBytes = response.Content.Headers.ContentLength ?? info.ArchiveSizeBytes;
             using (var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
             using (var fileStream = new FileStream(tarballPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920))
             {
-                var buffer = new byte[81920];
-                long downloaded = 0;
-                int bytesRead;
-                while ((bytesRead = await contentStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-                {
-                    await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-                    downloaded += bytesRead;
-                    progress?.Report((downloaded, totalBytes));
-                }
+                await BoundedDownload.CopyAsync(
+                    contentStream,
+                    fileStream,
+                    info.ArchiveSizeBytes,
+                    info.VoiceId,
+                    cancellationToken,
+                    progress,
+                    totalBytes).ConfigureAwait(false);
             }
 
             // SECURITY: verify SHA-256 of the downloaded tarball BEFORE we
@@ -215,7 +235,16 @@ public sealed class PiperVoiceManager
             await VerifyHashAsync(tarballPath, info.Sha256, info.VoiceId, cancellationToken);
 
             _logger.Info($"Extracting Piper voice '{info.VoiceId}'");
-            await ExtractTarBz2Async(tarballPath, voiceDir, cancellationToken).ConfigureAwait(false);
+            // The archive is verified. tar keeps its own lifetime from here.
+            // Canceling the download must not kill that process, or a retry
+            // can write the same directory while the old extractor is still running.
+            await ExtractTarBz2Async(
+                TestOnlyExtractionArchive ?? tarballPath,
+                voiceDir,
+                CancellationToken.None,
+                TestOnlyExtractorFileName ?? "tar",
+                TestOnlyExtractionTimeout,
+                exit => extractorExit = exit).ConfigureAwait(false);
 
             // Verify the extraction produced the files we expect; if not,
             // tear the half-extracted dir down so a retry starts clean.
@@ -229,26 +258,56 @@ public sealed class PiperVoiceManager
             File.Delete(installMarkerPath);
             _logger.Info($"Piper voice '{info.VoiceId}' verified and ready at {voiceDir}");
         }
-        catch
+        finally
         {
-            // Best-effort cleanup — leaves the user able to retry without
-            // leftover partial files.
-            try { if (File.Exists(tarballPath)) File.Delete(tarballPath); }
-            catch (Exception cleanupEx) { _logger.Debug($"PiperVoiceManager: post-failure tarball cleanup failed: {cleanupEx.Message}"); }
+            // A timeout can return before the kill worker runs. Keep the marker
+            // and fence the next writer until this exact process has exited.
+            if (extractorExit.IsCompletedSuccessfully)
+            {
+                Cleanup();
+            }
+            else
+            {
+                _logger.Debug($"PiperVoiceManager: deferring cleanup of '{info.VoiceId}' until extractor exit.");
+                var cleanup = CleanupAfterExitAsync();
+                PendingCleanup[voiceDir] = cleanup;
+                BoundedProcessWait.ObserveFault(cleanup);
+                _ = cleanup.ContinueWith(
+                    completed => PendingCleanup.TryRemove(new KeyValuePair<string, Task>(voiceDir, completed)),
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+        }
+
+        async Task CleanupAfterExitAsync()
+        {
             try
             {
-                if (!extractionVerified && !hadExpectedLayout && Directory.Exists(voiceDir))
+                await extractorExit.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"Cannot confirm extractor exit for '{info.VoiceId}'. Keeping the installation blocked.", ex);
+                throw;
+            }
+            Cleanup();
+        }
+
+        void Cleanup()
+        {
+            try { if (File.Exists(tarballPath)) File.Delete(tarballPath); }
+            catch (Exception cleanupEx) { _logger.Debug($"PiperVoiceManager: tarball cleanup failed: {cleanupEx.Message}"); }
+            if (extractionVerified)
+                return;
+            try
+            {
+                if (!hadExpectedLayout && Directory.Exists(voiceDir))
                     Directory.Delete(voiceDir, recursive: true);
                 if (!Directory.Exists(voiceDir) && File.Exists(installMarkerPath))
                     File.Delete(installMarkerPath);
             }
             catch (Exception cleanupEx) { _logger.Debug($"PiperVoiceManager: post-failure voiceDir cleanup failed: {cleanupEx.Message}"); }
-            throw;
-        }
-        finally
-        {
-            try { if (File.Exists(tarballPath)) File.Delete(tarballPath); }
-            catch (Exception cleanupEx) { _logger.Debug($"PiperVoiceManager: finally tarball cleanup failed: {cleanupEx.Message}"); }
         }
     }
 
@@ -286,15 +345,20 @@ public sealed class PiperVoiceManager
         var dir = Path.Combine(_voicesDirectory, info.VoiceId);
         var markerPath = GetInstallMarkerPath(info.VoiceId);
         var deleted = false;
-        if (Directory.Exists(dir))
+        lock (InstallDirectoryGate)
         {
-            Directory.Delete(dir, recursive: true);
-            deleted = true;
-        }
-        if (File.Exists(markerPath))
-        {
-            File.Delete(markerPath);
-            deleted = true;
+            if (InFlightDownloads.ContainsKey(info.VoiceId) || PendingCleanup.ContainsKey(Path.GetFullPath(dir)))
+                throw new InvalidOperationException("The Piper voice installation is still in progress.");
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+                deleted = true;
+            }
+            if (File.Exists(markerPath))
+            {
+                File.Delete(markerPath);
+                deleted = true;
+            }
         }
         if (!deleted) return false;
         _logger.Info($"Deleted Piper voice '{info.VoiceId}'");
@@ -365,27 +429,16 @@ public sealed class PiperVoiceManager
     }
 
     /// <summary>
-    /// Extract a .tar.bz2 archive in-place. We use SharpCompress (already a
-    /// transitive dependency via PiperSharp's ecosystem, but explicit here)
-    /// so we don't need to shell out to tar.exe.
+    /// Extract a verified .tar.bz2 archive in-place with the OS tar executable.
     /// </summary>
     internal static async Task ExtractTarBz2Async(
         string archivePath,
         string destinationDir,
         CancellationToken cancellationToken,
         string extractorFileName = "tar",
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null,
+        Action<Task>? observeExit = null)
     {
-        // SharpCompress isn't a direct dep of OpenClaw.Shared today; we
-        // intentionally use the BCL .tar reader on top of a bzip2 stream
-        // from a small inline implementation. Keeping the dep surface small
-        // matters in this assembly because everything here is also referenced
-        // from OpenClaw.Cli.
-        //
-        // .NET 7+ ships System.Formats.Tar; bzip2 is not in the BCL, so we
-        // bring it in via a thin wrapper. For now the simplest-correct path
-        // is to call out to the OS-bundled `tar` (Win10 1803+ ships it),
-        // which transparently handles bz2.
         var psi = new System.Diagnostics.ProcessStartInfo
         {
             FileName = extractorFileName,
@@ -405,7 +458,9 @@ public sealed class PiperVoiceManager
             result = await BoundedProcessWait.WaitAsync(
                 proc,
                 timeout ?? BoundedProcessWait.DefaultTimeout,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                TestOnlyCleanupScheduler,
+                observeExit).ConfigureAwait(false);
         }
         catch (TimeoutException ex)
         {
@@ -423,8 +478,28 @@ public sealed class PiperVoiceManager
         }
     }
 
+    internal static PiperVoiceInfo? TestOnlyVoice { get; set; }
+
+    /// <summary>
+    /// Proofs replace tar after the archive hash is verified. Production
+    /// leaves both unset and extracts the verified archive with tar.
+    /// </summary>
+    internal static string? TestOnlyExtractorFileName { get; set; }
+
+    internal static string? TestOnlyExtractionArchive { get; set; }
+    internal static TimeSpan? TestOnlyExtractionTimeout { get; set; }
+    internal static TaskScheduler? TestOnlyCleanupScheduler { get; set; }
+
+    private static readonly TimeSpan DownloadOperationTimeout = TimeSpan.FromMinutes(10);
+
     private static PiperVoiceInfo FindVoice(string voiceId)
     {
+        if (TestOnlyVoice is { } testOnly &&
+            string.Equals(testOnly.VoiceId, voiceId, StringComparison.OrdinalIgnoreCase))
+        {
+            return testOnly;
+        }
+
         foreach (var v in AvailableVoices)
         {
             if (string.Equals(v.VoiceId, voiceId, StringComparison.OrdinalIgnoreCase))
@@ -454,4 +529,11 @@ public sealed record PiperVoiceInfo(
     string DisplayName,
     string LanguageTag,
     string DownloadUrl,
-    string? Sha256);
+    string? Sha256)
+{
+    /// <summary>
+    /// Exact archive size from the published release asset.
+    /// Downloads require a positive limit and reject bodies that exceed it.
+    /// </summary>
+    public long ArchiveSizeBytes { get; init; }
+}
