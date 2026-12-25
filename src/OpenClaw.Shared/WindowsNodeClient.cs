@@ -74,6 +74,7 @@ public class WindowsNodeClient : WebSocketClientBase
     private readonly PendingRequestRegistry _progressRequests = new();
     private readonly ConcurrentDictionary<string, GatewayFileInvocation> _fileInvocations = new();
     private static readonly TimeSpan ProgressAckTimeout = TimeSpan.FromSeconds(5);
+    internal const string McpTimeoutMessage = "MCP timed out. Check whether the tool ran before retrying.";
 
     // Events
     public event EventHandler<NodeInvokeRequest>? InvokeReceived;
@@ -641,7 +642,7 @@ public class WindowsNodeClient : WebSocketClientBase
         }
 
         var generation = CurrentConnectionGeneration;
-        var deadline = CreateInvocationDeadline(payload, invocation!.Token);
+        var deadline = CreateInvocationDeadline(payload, invocation!.Token, out var hasDeadline);
         GatewayFileInvocation? fileInvocation = null;
         if (NeedsFileChannel(command, args))
         {
@@ -661,6 +662,7 @@ public class WindowsNodeClient : WebSocketClientBase
             request.FileChannel = fileInvocation.Channel;
         }
         var ownedFileInvocation = fileInvocation;
+        var mcpCommand = dispatchEntry.CanonicalName == Mcp.McpToolBridge.GatewayMcpCommand;
         _ = Task.Run(async () =>
         {
             try
@@ -673,10 +675,13 @@ public class WindowsNodeClient : WebSocketClientBase
                     response.Ok,
                     response.Payload,
                     response.Error,
-                    response.ErrorCode, generation, FileCommandParser.Commands.Contains(command)) : Task.CompletedTask,
+                    response.ErrorCode, generation, FileCommandParser.Commands.Contains(command),
+                    mcpCommand: mcpCommand,
+                    mcpDeadline: hasDeadline && response.ErrorCode != "TIMEOUT" ? deadline.Token : null) : Task.CompletedTask,
                 error => IsCurrentConnectionGeneration(generation) ? SendNodeInvokeResultAsync(requestId, false, null, error,
                     errorCode: FileCommandParser.Commands.Contains(command) ? "INVALID_REQUEST" : null,
-                    generation: generation, fileCommand: FileCommandParser.Commands.Contains(command)) : Task.CompletedTask,
+                    generation: generation, fileCommand: FileCommandParser.Commands.Contains(command),
+                    mcpCommand: mcpCommand) : Task.CompletedTask,
                 invocation!, deadline.Token);
             }
             finally
@@ -699,13 +704,17 @@ public class WindowsNodeClient : WebSocketClientBase
             (command == "file.fetch" && args.TryGetProperty("transport", out var transport) &&
                 transport.ValueKind == JsonValueKind.String && transport.GetString() == "binary"));
 
-    private static CancellationTokenSource CreateInvocationDeadline(JsonElement payload, CancellationToken ct)
+    private static CancellationTokenSource CreateInvocationDeadline(JsonElement payload, CancellationToken ct, out bool hasDeadline)
     {
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        hasDeadline = false;
         if (payload.TryGetProperty("timeoutMs", out var value) && value.ValueKind == JsonValueKind.Number &&
             value.TryGetDouble(out var ms) && double.IsFinite(ms) && ms > 0 &&
             ms <= FileLimits.SafeInteger && Math.Truncate(ms) == ms)
+        {
             deadline.CancelAfter((int)Math.Min(ms, FileLimits.TransferTimeoutMs));
+            hasDeadline = true;
+        }
         return deadline;
     }
 
@@ -759,7 +768,9 @@ public class WindowsNodeClient : WebSocketClientBase
         string? error,
         string? errorCode = null,
         long? generation = null,
-        bool fileCommand = false)
+        bool fileCommand = false,
+        bool mcpCommand = false,
+        CancellationToken? mcpDeadline = null)
     {
         // Gateway expects: id (not requestId), nodeId, ok, payload (not result)
         var response = new
@@ -791,7 +802,15 @@ public class WindowsNodeClient : WebSocketClientBase
             return;
         }
         _logger.Info($"[NODE] Sending invoke result for {requestId}: ok={success}");
-        if (generation.HasValue)
+        if (generation.HasValue && mcpCommand)
+        {
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(mcpDeadline ?? CancellationToken);
+            if (!mcpDeadline.HasValue)
+                budget.CancelAfter(ProgressAckTimeout);
+            if (!await SendMcpFrameAsync(json, generation.Value, budget.Token))
+                throw new IOException("MCP result delivery was not confirmed.");
+        }
+        else if (generation.HasValue)
             await SendRawAsync(json, generation.Value, CancellationToken);
         else
             await SendRawAsync(json);
@@ -1008,9 +1027,16 @@ public class WindowsNodeClient : WebSocketClientBase
         var responseId = root.TryGetProperty("id", out var idProp)
             ? idProp.GetString()
             : null;
-        if (_progressRequests.TryTake(responseId, out var progress) && progress is ApprovalRequestResolution ack)
+        if (_progressRequests.TryTake(responseId, out var progress))
         {
-            ack.TryComplete(root.TryGetProperty("ok", out var accepted) && accepted.ValueKind == JsonValueKind.True);
+            var ok = root.TryGetProperty("ok", out var accepted) && accepted.ValueKind == JsonValueKind.True;
+            if (progress is ApprovalRequestResolution ack)
+                ack.TryComplete(ok);
+            else if (progress is WizardRequestResolution inventory)
+                inventory.TryComplete(ok && root.TryGetProperty("payload", out var body) && body.ValueKind == JsonValueKind.Object &&
+                    body.TryGetProperty("nodeId", out var node) && node.ValueKind == JsonValueKind.String &&
+                    node.GetString() == FullDeviceId && body.TryGetProperty("tools", out var tools) &&
+                    tools.ValueKind == JsonValueKind.Array ? tools.Clone() : default);
             return;
         }
         var pendingConnectRequestId = Volatile.Read(ref _pendingConnectRequestId);
@@ -1163,11 +1189,61 @@ public class WindowsNodeClient : WebSocketClientBase
             RaiseStatusChanged(ConnectionStatus.Connected);
             HandshakeSucceeded?.Invoke(this, EventArgs.Empty);
             if (_isPaired)
+            {
                 StartHostStatsPublishing();
+                if (PublishPluginToolsAsync is { } publish)
+                {
+                    var lifetime = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+                    Interlocked.Exchange(ref _pluginToolsLifetime, lifetime)?.Cancel();
+                    _ = PublishToolsAsync(publish, sourceConnectionGeneration, lifetime.Token);
+                }
+            }
         }
     }
 
     private Timer? _hostStatsTimer;
+
+    internal Func<Func<object[], CancellationToken, Task<JsonElement>>, CancellationToken, Task>? PublishPluginToolsAsync { get; set; }
+    private CancellationTokenSource? _pluginToolsLifetime;
+
+    private Task<bool> SendMcpFrameAsync(string frame, long generation, CancellationToken token)
+    {
+        var send = SendRawAsync(frame, generation, token);
+        // Only the transport can interrupt a partial frame. Observe a late fault if the caller leaves.
+        _ = send.ContinueWith(t => _logger.Debug($"[NODE] MCP send failed: {t.Exception!.GetBaseException().GetType().Name}"),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        return send.WaitAsync(token);
+    }
+
+    private async Task PublishToolsAsync(
+        Func<Func<object[], CancellationToken, Task<JsonElement>>, CancellationToken, Task> publish,
+        long generation, CancellationToken ct)
+    {
+        try
+        {
+            await publish(async (tools, token) =>
+            {
+                const string method = "node.pluginTools.update";
+                var id = Guid.NewGuid().ToString("N");
+                var pending = _progressRequests.RegisterWizard(id, method);
+                try
+                {
+                    var frame = JsonSerializer.Serialize(new { type = "req", id, method, @params = new { tools } });
+                    using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    budget.CancelAfter(ProgressAckTimeout);
+                    if (!await SendMcpFrameAsync(frame, generation, budget.Token).ConfigureAwait(false))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        return default;
+                    }
+                    return await pending.Task.WaitAsync(budget.Token).ConfigureAwait(false);
+                }
+                finally { _progressRequests.TryRemove(pending.Handle); }
+            }, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception) { _logger.Warn("[NODE] Plugin tool publication failed."); }
+    }
 
     /// <summary>Publishes host statistics so the Gateway's Systems inventory can show this machine's resources.</summary>
     private void StartHostStatsPublishing()
@@ -1724,11 +1800,13 @@ public class WindowsNodeClient : WebSocketClientBase
             }
 
             stopwatch.Stop();
+            var mcpFailed = request.Command == Mcp.McpToolBridge.GatewayMcpCommand &&
+                diagnostic?.ErrorCategory == NodeToolErrorCategory.CommandFailed;
             RaiseInvokeCompleted(
                 request.Id,
                 request.Command,
-                response.Ok && response.FileOutcome is not { Ok: false },
-                response.FileOutcome?.Message ?? response.Error,
+                response.Ok && response.FileOutcome is not { Ok: false } && !mcpFailed,
+                mcpFailed ? "MCP_TOOL_REPORTED_ERROR" : response.FileOutcome?.Message ?? response.Error,
                 stopwatch.Elapsed);
         }
         // slopwatch-ignore: SW003 Caller cancellation has a protocol response; shutdown cancellation does not.
@@ -1759,8 +1837,17 @@ public class WindowsNodeClient : WebSocketClientBase
                 category);
             if (localCancellation)
             {
-                try { await sendErrorResponse("File channel closed or request timed out"); }
-                catch { }
+                try
+                {
+                    if (request.Command == Mcp.McpToolBridge.GatewayMcpCommand)
+                        await sendResponse(new NodeInvokeResponse { Id = request.Id, ErrorCode = "TIMEOUT", Error = McpTimeoutMessage });
+                    else
+                        await sendErrorResponse("File channel closed or request timed out");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Debug($"[NODE] Failed to deliver timeout: {ex.GetType().Name}");
+                }
             }
         }
         catch (Exception ex)
@@ -2170,12 +2257,18 @@ public class WindowsNodeClient : WebSocketClientBase
 
     private Action CaptureTransportCleanup()
     {
+        var catalog = Interlocked.Exchange(ref _pluginToolsLifetime, null);
         var cancelInvocations = _activeInvocations.CaptureTransportCancellation();
         var fileInvocations = _fileInvocations.Values.ToArray();
         var drainProgressRequests = _progressRequests.CaptureDrain();
         // Each step runs even when an earlier one throws, so file channels and progress waiters are always released.
         return () =>
         {
+            if (catalog != null)
+            {
+                RunTransportLossCallback(catalog.Cancel, "plugin tool cancellation");
+                catalog.Dispose();
+            }
             RunTransportLossCallback(cancelInvocations, "invocation cancellation");
             foreach (var invocation in fileInvocations)
                 RunTransportLossCallback(invocation.Channel.Abort, "file channel abort");
