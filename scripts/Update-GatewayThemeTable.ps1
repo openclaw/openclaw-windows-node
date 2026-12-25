@@ -52,54 +52,109 @@ function ConvertTo-CSharpString([string]$value) {
     return '"' + ($value -replace '\\', '\\' -replace '"', '\"') + '"'
 }
 
-# Theme descriptors and their order come from the protocol's BUILTIN_THEMES.
-$themeSource = Get-UpstreamText 'packages/gateway-protocol/src/theme.ts'
-$descriptorPattern = 'id:\s*"(?<id>[a-z0-9-]+)",\s*name:\s*"(?<name>[^"]+)",(?<branding>[\s\S]*?)description:\s*"(?<description>(?:[^"\\]|\\.)*)"'
-
 # Branding resolved with upstream resolveThemeBranding defaults; an unknown value fails the run so a new
 # upstream option is handled deliberately rather than shipped as a fallback.
-function Resolve-Branding([string]$id, [string]$fields) {
-    # $fields is the whole entry, so a key after description is still seen; a non-literal value fails.
-    function Get-Field([string]$name) {
-        $key = [regex]::Match($fields, "(?m)^\s*$name\s*:\s*(?<value>[^\r\n]*?)\s*,?\s*$")
-        if (-not $key.Success) { return $null }
-        $literal = [regex]::Match($key.Groups['value'].Value, '\A"(?<value>[^"]*)"\z')
-        if (-not $literal.Success) { throw "Built-in theme $id sets $name to a non-literal value: $($key.Groups['value'].Value)" }
-        return $literal.Groups['value'].Value
-    }
-    $mascot = Get-Field 'mascot'
-    if (-not $mascot) { $mascot = 'claw' }
-    $brandIcon = Get-Field 'brandIcon'
-    if (-not $brandIcon) { $brandIcon = if ($mascot -eq 'claw') { 'claw' } else { 'mark' } }
-    $working = Get-Field 'workingIndicator'
-    if (-not $working) { $working = if ($mascot -eq 'claw') { 'claw' } else { 'dots' } }
-    if ($mascot -notin 'claw', 'none') { throw "Built-in theme $id has an unknown mascot '$mascot'." }
-    if ($brandIcon -notin 'claw', 'mark') { throw "Built-in theme $id has an unknown brand icon '$brandIcon'." }
-    if ($working -notin 'claw', 'dots', 'brand', 'none') { throw "Built-in theme $id has an unknown working indicator '$working'." }
+function Resolve-Branding([string]$id, [hashtable]$fields) {
+    $mascot = $fields['mascot'] ?? 'claw'
+    $brandIcon = $fields['brandIcon'] ?? ($mascot -ceq 'claw' ? 'claw' : 'mark')
+    $working = $fields['workingIndicator'] ?? ($mascot -ceq 'claw' ? 'claw' : 'dots')
+    if ($mascot -cnotin 'claw', 'none') { throw "Built-in theme $id has an unknown mascot '$mascot'." }
+    if ($brandIcon -cnotin 'claw', 'mark') { throw "Built-in theme $id has an unknown brand icon '$brandIcon'." }
+    if ($working -cnotin 'claw', 'dots', 'brand', 'none') { throw "Built-in theme $id has an unknown working indicator '$working'." }
     return [pscustomobject]@{ Mascot = $mascot; BrandIcon = $brandIcon; WorkingIndicator = $working }
 }
 
-$descriptors = @([regex]::Matches($themeSource, $descriptorPattern))
-$themes = @(for ($index = 0; $index -lt $descriptors.Count; $index++) {
-    $descriptor = $descriptors[$index]
-    # The entry runs to the next descriptor, or to the closing brace after the last description.
-    $end = if ($index + 1 -lt $descriptors.Count) { $descriptors[$index + 1].Index } else {
-        $themeSource.IndexOf('}', $descriptor.Index + $descriptor.Length)
+# Newer protocol revisions re-export the array and apply branding outside the descriptors.
+# Read only the known literal branch and mapping, never evaluate TypeScript or follow arbitrary imports.
+$themeSource = Get-UpstreamText 'packages/gateway-protocol/src/theme.ts'
+$split = $themeSource -cmatch '(?m)^export \{ BUILTIN_THEMES \} from "\./theme-builtins\.js";\s*$'
+$overrideIds = @()
+if ($split) {
+    $themeSource = Get-UpstreamText 'packages/gateway-protocol/src/theme-builtins.ts'
+    $brandingSource = Get-UpstreamText 'packages/gateway-protocol/src/theme-builtin-branding.ts'
+    # Non-overridden entries depend on the same defaults as Resolve-Branding above.
+    $defaults = @'
+const mascot = source?.mascot ?? "claw";
+return {
+  mascot,
+  brandName: source?.brandName ?? "OpenClaw",
+  brandIcon: source?.brandIcon ?? (mascot === "claw" ? "claw" : "mark"),
+  workingIndicator: source?.workingIndicator ?? (mascot === "claw" ? "claw" : "dots"),
+'@
+    $resolver = [regex]::Match($brandingSource, '(?m)^export function resolveThemeBranding\([^{]+\): ThemeBranding \{(?<body>[^;]+;[^;]+);\s*\}')
+    if (-not ($resolver.Groups['body'].Value.Trim() -replace '\s+', ' ').StartsWith(
+        ($defaults -replace '\s+', ' '), [StringComparison]::Ordinal)) {
+        throw 'Unsupported resolveThemeBranding defaults in theme-builtin-branding.ts.'
+    }
+    $overridePattern = @'
+(?mx)^export\ function\ builtinThemeBrandingOverrides\(theme:\ ThemeId\ \|\ "custom"\)\s*\{
+    \s*if\s*\(theme\s*===\s*"(?<id>[a-z0-9-]+)"(?:\s*\|\|\s*theme\s*===\s*"(?<id>[a-z0-9-]+)")*\)\s*\{
+    \s*return\s*\{\s*mascot:\s*"(?<mascot>[a-z]+)",\s*brandIcon:\s*"(?<brandIcon>[a-z]+)",
+    \s*workingIndicator:\s*"(?<working>[a-z]+)",\s*lobsterdex:\s*false,?\s*\}\s*as\s+const;
+    \s*\}\s*return\s+undefined;\s*\}\s*\z
+'@
+    $branch = [regex]::Match($brandingSource, $overridePattern)
+    if (-not $branch.Success) { throw 'Unsupported builtinThemeBrandingOverrides in theme-builtin-branding.ts.' }
+    $overrideIds = @($branch.Groups['id'].Captures | ForEach-Object Value)
+    $overrideFields = @{
+        mascot = $branch.Groups['mascot'].Value
+        brandIcon = $branch.Groups['brandIcon'].Value
+        workingIndicator = $branch.Groups['working'].Value
+    }
+}
+
+$catalog = [regex]::Match($themeSource, '(?m)^(?:export )?const BUILTIN_THEMES(?:: readonly ThemeDescriptor\[\])?\s*=\s*(?:/\* @__PURE__ \*/\s*)?(?<mapped>\()?\s*\[(?<entries>[^\]]*)\](?<tail>[^;]*);')
+if (-not $catalog.Success) { throw 'Unsupported BUILTIN_THEMES declaration.' }
+$mapping = ''
+if ($catalog.Groups['mapped'].Success) {
+    $brandingArgument = $split ? ' builtinThemeBrandingOverrides(theme.id),' : ''
+    $mapping = 'satisfies Array<Omit<ThemeDescriptor, "source" | "modes">> ).map<ThemeDescriptor>((theme) => ' +
+        "Object.assign(theme,$brandingArgument " + '{ source: "builtin", modes: ["light", "dark"], ' +
+        '} satisfies Pick<ThemeDescriptor, "source" | "modes">), )'
+}
+if (($catalog.Groups['tail'].Value.Trim() -replace '\s+', ' ') -cne $mapping -or
+    ($split -and (-not $mapping -or $themeSource -cnotmatch '(?m)^import \{ builtinThemeBrandingOverrides \} from "\./theme-builtin-branding\.js";\r?$' -or
+        $themeSource.Substring($catalog.Index + $catalog.Length).Trim()))) {
+    throw 'Unsupported BUILTIN_THEMES branding mapping.'
+}
+
+# Consume the entire array: skipping a malformed entry or borrowing a field from its neighbor is not safe.
+$entries = $catalog.Groups['entries'].Value.Trim()
+$entryPattern = '\G\{\s*(?<fields>[^{}]+)\}\s*(?:,\s*|\z)'
+$fieldPattern = '\G(?:(?<key>id|name|description|mascot|brandIcon|workingIndicator):\s*"(?<value>[^"\\\r\n]*)"|(?<key>lobsterdex):\s*false)\s*(?:,\s*|\z)'
+$offset = 0
+$themes = @(foreach ($entry in [regex]::Matches($entries, $entryPattern)) {
+    $offset += $entry.Length
+    $text = $entry.Groups['fields'].Value.Trim()
+    $fields = @{}
+    $consumed = 0
+    foreach ($field in [regex]::Matches($text, $fieldPattern)) {
+        $consumed += $field.Length
+        $key = $field.Groups['key'].Value
+        if ($fields.ContainsKey($key)) { throw "Unsupported BUILTIN_THEMES duplicate field '$key'." }
+        $fields[$key] = $field.Groups['value'].Value
+    }
+    $id = $fields['id']
+    if ($consumed -ne $text.Length -or -not $id -or $id -cnotmatch '^[a-z0-9-]+$' -or -not $fields['name'] -or
+        -not $fields.ContainsKey('description') -or ($split -and $fields.Count -ne 3)) {
+        throw "Unsupported BUILTIN_THEMES entry '$id'."
     }
     [pscustomobject]@{
-        Id = $descriptor.Groups['id'].Value; Name = $descriptor.Groups['name'].Value
-        Description = $descriptor.Groups['description'].Value
-        Branding = Resolve-Branding $descriptor.Groups['id'].Value $themeSource.Substring($descriptor.Index, $end - $descriptor.Index)
+        Id = $id; Name = $fields['name']; Description = $fields['description']
+        Branding = if ($id -cin $overrideIds) { Resolve-Branding $id $overrideFields } else { Resolve-Branding $id $fields }
     }
 })
-if ($themes.Count -lt 1) { throw 'No BUILTIN_THEMES entries were found.' }
+if ($offset -ne $entries.Length -or $themes.Count -lt 1) { throw 'Unsupported BUILTIN_THEMES array.' }
 
 $idSource = Get-UpstreamText 'packages/gateway-protocol/src/theme-ids.ts'
-$idBlock = [regex]::Match($idSource, 'BUILTIN_THEME_IDS\s*=\s*\[(?<ids>[^\]]*)\]').Groups['ids'].Value
-$builtinIds = @([regex]::Matches($idBlock, '"([a-z0-9-]+)"') | ForEach-Object { $_.Groups[1].Value })
+$idBlock = [regex]::Match($idSource, '(?m)^(?:export )?const BUILTIN_THEME_IDS\s*=\s*\[\s*"(?<id>[a-z0-9-]+)"(?:\s*,\s*"(?<id>[a-z0-9-]+)")*\s*,?\s*\](?: as const)?;')
+$builtinIds = @($idBlock.Groups['id'].Captures | ForEach-Object Value)
 $descriptorIds = @($themes | ForEach-Object Id)
-if (($builtinIds -join ',') -ne ($descriptorIds -join ',')) {
+if (($builtinIds -join ',') -cne ($descriptorIds -join ',') -or @($builtinIds | Sort-Object -Unique).Count -ne $builtinIds.Count) {
     throw "BUILTIN_THEME_IDS ($($builtinIds -join ',')) and BUILTIN_THEMES ($($descriptorIds -join ',')) disagree."
+}
+foreach ($id in $overrideIds) {
+    if ($id -cnotin $builtinIds) { throw "Unknown builtinThemeBrandingOverrides id '$id'." }
 }
 
 function Get-CatalogLines($theme) {
