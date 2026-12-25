@@ -37,7 +37,10 @@ public sealed class Issue1642SelectionTests
         Assert.Same(expected, outcome.SelectedRelease);
         if (input.BackendFound && input.BackendSelectedTag == input.ExpectedSelectedTag)
         {
-            Assert.Empty(boundary.Activated);
+            // Updatum's own pick already matches, so this is not a fallback, but the offered
+            // release is still activated to narrow the release notes to it.
+            Assert.Null(outcome.ActivatedFallbackTag);
+            Assert.Equal(new[] { input.ExpectedSelectedTag }, boundary.Activated);
         }
         else
         {

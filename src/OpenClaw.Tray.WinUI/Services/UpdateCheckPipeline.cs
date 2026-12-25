@@ -199,6 +199,10 @@ internal static class UpdateCheckPipeline
                 boundary.GetSelectedRelease()?.TagName,
                 StringComparison.Ordinal))
         {
+            // Updatum agrees on the winner, but on the alpha channel its releases-ahead list
+            // still holds every newer release, and the prompt's notes are formatted from that
+            // list oldest first. Narrow it to the offered release so What's New matches.
+            selected.Activate();
             return new UpdateCheckOutcome(UpdateFound: true, SelectedRelease: selected);
         }
 

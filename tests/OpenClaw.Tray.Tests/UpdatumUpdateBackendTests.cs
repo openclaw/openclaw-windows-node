@@ -94,7 +94,51 @@ public sealed class UpdatumUpdateBackendTests
         }
     }
 
-    private static Release ReleaseWithAsset(string tag, string assetName, string downloadUrl)
+    [Fact]
+    public async Task AlphaPromptNotesShowOnlyTheOfferedReleaseWhenUpdatumAgreesOnTheWinner()
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_UPDATE_CHANNEL", "alpha");
+        var id = Guid.NewGuid().ToString("N");
+        var manager = new UpdatumManager("openclaw", "openclaw-windows-node")
+        {
+            AssetRegexPattern = $"openclaw-notes-{id}",
+            AssetExtensionFilter = ".zip",
+        };
+        var offered = ReleaseWithAsset("v2026.11.12-alpha.1", $"openclaw-notes-{id}-1.zip",
+            "https://example.invalid/1.zip", $"{UpdateReleasePolicy.OrdinaryMarker}\nNotes for 2026.11.12-alpha.1",
+            prerelease: true);
+        var older = ReleaseWithAsset("v2026.11.4-alpha.2", $"openclaw-notes-{id}-2.zip",
+            "https://example.invalid/2.zip", $"{UpdateReleasePolicy.OrdinaryMarker}\nNotes for 2026.11.4-alpha.2",
+            prerelease: true);
+        // The state an alpha check leaves behind: Updatum's own winner (the first entry ahead)
+        // is the same release Companion picks, and the older compatible alpha is still listed.
+        SetUpdatumList(manager, nameof(UpdatumManager.Releases), [offered, older]);
+        SetUpdatumList(manager, nameof(UpdatumManager.ReleasesAhead), [offered, older]);
+        var backend = new UpdatumUpdateBackend(manager);
+
+        var outcome = await UpdateCheckPipeline.CheckAsync(new CheckedBackend(backend), "2026.11.3");
+
+        Assert.True(outcome.UpdateFound);
+        Assert.Equal("v2026.11.12-alpha.1", outcome.SelectedRelease?.TagName);
+        var notes = backend.GetChangelog();
+        Assert.NotNull(notes);
+        Assert.Contains("Notes for 2026.11.12-alpha.1", notes);
+        Assert.DoesNotContain("Notes for 2026.11.4-alpha.2", notes);
+    }
+
+    private static void SetUpdatumList(UpdatumManager manager, string property, IReadOnlyList<Release> releases) =>
+        typeof(UpdatumManager).GetProperty(property)!.SetValue(manager, releases);
+
+    /// <summary>A backend whose check already ran and found an update, without reaching GitHub.</summary>
+    private sealed class CheckedBackend(UpdatumUpdateBackend backend) : IUpdateCheckBoundary
+    {
+        public Task<bool> CheckForUpdatesAsync() => Task.FromResult(true);
+        public UpdateReleaseCandidate? GetSelectedRelease() => backend.GetSelectedRelease();
+        public IEnumerable<UpdateReleaseCandidate> GetReleaseCandidates() => backend.GetReleaseCandidates();
+    }
+
+    private static Release ReleaseWithAsset(string tag, string assetName, string downloadUrl,
+        string body = UpdateReleasePolicy.SecurityMarker, bool prerelease = false)
     {
         var now = DateTimeOffset.UtcNow;
         var asset = new ReleaseAsset(
@@ -102,7 +146,7 @@ public sealed class UpdatumUpdateBackendTests
             "application/octet-stream", 32, 0, now, now, downloadUrl, new Author());
         return new Release(
             downloadUrl, downloadUrl, downloadUrl, downloadUrl, 1, "node", tag, "main", tag,
-            UpdateReleasePolicy.SecurityMarker, false, false, now, now, new Author(),
+            body, false, prerelease, now, now, new Author(),
             downloadUrl, downloadUrl, new[] { asset });
     }
 

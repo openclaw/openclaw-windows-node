@@ -554,7 +554,7 @@
       "expectedSelectedTag": null
     },
     {
-      "name": "backend-pick-matching-alpha-winner-is-not-reactivated",
+      "name": "backend-pick-matching-alpha-winner-narrows-notes-to-it",
       "current": "2026.9.5-alpha.97",
       "channel": "alpha",
       "releases": [
