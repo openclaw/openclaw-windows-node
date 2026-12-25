@@ -51,12 +51,52 @@ internal static class SetupStartupPolicy
         return false;
     }
 
-    // A failed Off keeps Off, even if the installer shortcut, Run key or logon task survived:
-    // a stored On would make the next settings save register a logon task or Run key, and
-    // launch reconciliation would stop retrying the removal. Later saves and launches retry it.
-    public static bool ResolveUnpackagedAfterFailedChange(bool requested, Func<bool> registrationExists,
-        Func<bool> shortcutExists)
-        => requested && (registrationExists() || shortcutExists());
+    // Only a confirmed enabled task or a surviving Run value may turn Off back to On.
+    // A disabled or mismatched task blocks successful removal but must not cause
+    // the next unrelated settings save to register startup.
+    // A failed Off stays Off when the logon task and Run value are gone, even if the
+    // installer shortcut survived. Storing On in that case would register a task on
+    // the next settings save and stop launch reconciliation from retrying the shortcut.
+    // When Windows cannot answer, the request stands: only a definite answer may
+    // overwrite the user's intent, so the next save retries removal instead of
+    // registering startup again.
+    public static bool ResolveUnpackagedAfterFailedChange(bool requested, Func<bool?> registrationExists,
+        Func<bool> shortcutExists, Exception? failure = null)
+    {
+        if (failure is AutoStartRefusedException { UnpackagedStartupConfirmed: true })
+            return true;
+
+        return registrationExists() switch
+        {
+            true => true,
+            null => requested,
+            false => requested && shortcutExists(),
+        };
+    }
+
+    /// <summary>
+    /// Only an exact enabled task proves startup. Different includes disabled tasks;
+    /// it proves neither that the app will launch nor that the task was removed.
+    /// </summary>
+    public static bool? TaskRegistration(StartupTaskInspection? inspection) => inspection switch
+    {
+        StartupTaskInspection.Absent => false,
+        StartupTaskInspection.ExpectedEnabled => true,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Reads a RegGetValueW status for the Run value: success is present, file or path
+    /// not found is absent, and any other error (for example access denied) is no answer.
+    /// </summary>
+    public static bool? RunValueRegistration(int queryStatus) => queryStatus switch
+    {
+        0 => true,
+        ErrorFileNotFound or ErrorPathNotFound => false,
+        _ => null,
+    };
+
+    private const int ErrorFileNotFound = 2, ErrorPathNotFound = 3;
 
     public static async Task ApplyClassicPreferenceAsync(bool? preference, Func<bool, Task> apply, Func<Task> warn)
     {
