@@ -19,6 +19,8 @@ internal sealed class UpdateCoordinator(
     SettingsManager? settings,
     Func<IOperatorGatewayClient?> getGatewayClient,
     Func<XamlRoot?> getXamlRoot,
+    Func<Window?> getStoreOwnerWindow,
+    Func<Window?> getCurrentStoreOwnerWindow,
     Action exit,
     Func<IUpdateBackend>? createUpdater = null)
 {
@@ -39,6 +41,10 @@ internal sealed class UpdateCoordinator(
     private int _updateInstallInProgress;
 #endif
     private int _manualUpdateCheckInFlight;
+    private readonly StoreUpdateWorkflow _storeUpdates = new(error =>
+        Logger.Warn($"Store update operation failed: {error.GetType().Name}, 0x{error.HResult:X8}"));
+    // Includes time spent in Windows consent prompts and downloading over slow connections.
+    private const int StoreUpdateTimeoutSeconds = 1800;
 
     public static UpdateCommandCenterInfo BuildInitialInfo() => new()
     {
@@ -64,6 +70,11 @@ internal sealed class UpdateCoordinator(
 
         if (PackageHelper.IsPackaged)
         {
+            if (_storeUpdates.IsRunning)
+            {
+                _updateCheckGate.Release();
+                return true;
+            }
             // A Store-installed package is updated by Windows, not by the release updater.
             // Self-updating from GitHub releases would bypass the Store, and the
             // packaged app must not claim update ownership from a legacy install.
@@ -448,6 +459,11 @@ internal sealed class UpdateCoordinator(
         try
         {
             Logger.Info("Manual update check requested");
+            if (PackageHelper.IsPackaged)
+            {
+                await CheckStoreUpdatesAsync();
+                return;
+            }
             // Pass userInitiated=true so an explicit click bypasses the
             // "remind me later" SkippedUpdateTag — the user is asking *now*.
             var shouldContinue = await CheckForUpdatesAsync(userInitiated: true);
@@ -507,6 +523,65 @@ internal sealed class UpdateCoordinator(
         }
     }
 
+    private async Task CheckStoreUpdatesAsync()
+    {
+        var storeRelease = !AppIdentity.IsDev;
+#if DEBUG
+        storeRelease = false;
+#endif
+        var timeoutSeconds = StoreUpdateTimeoutSeconds;
+        var configuredTimeout = Environment.GetEnvironmentVariable("OPENCLAW_STORE_UPDATE_TIMEOUT_SECONDS");
+        if (!string.IsNullOrWhiteSpace(configuredTimeout) &&
+            (!int.TryParse(configuredTimeout, out timeoutSeconds) || timeoutSeconds <= 0 ||
+                timeoutSeconds > int.MaxValue / 1000))
+        {
+            Logger.Warn("Invalid OPENCLAW_STORE_UPDATE_TIMEOUT_SECONDS; using the default.");
+            timeoutSeconds = StoreUpdateTimeoutSeconds;
+        }
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        StoreUpdateState outcome;
+        try
+        {
+            outcome = await _storeUpdates.RunAsync(
+                storeRelease && PackageHelper.IsStoreSigned,
+                () =>
+                {
+                    var owner = getStoreOwnerWindow()
+                        ?? throw new InvalidOperationException("Store updates require a visible owner window.");
+                    return new StoreUpdateBackend(
+                        WinRT.Interop.WindowNative.GetWindowHandle(owner),
+                        () => _settings?.SaveOrThrow(),
+                        () => ReferenceEquals(owner, getCurrentStoreOwnerWindow()) && owner.AppWindow.IsVisible);
+                },
+                PublishStoreUpdateState,
+                deadline.Token);
+        }
+        catch (Exception error) when (StoreUpdateWorkflow.IsBoundaryFailure(error))
+        {
+            Logger.Warn($"Store update admission failed: {error.GetType().Name}, 0x{error.HResult:X8}");
+            outcome = StoreUpdateState.Failed;
+        }
+
+        PublishStoreUpdateState(outcome);
+        await ShowUpdateInfoDialogAsync(
+            "Store",
+            LocalizationHelper.GetString("Menu_CheckForUpdates"),
+            appState.UpdateInfo!.Detail!,
+            requireStoreOwner: true);
+    }
+
+    private void PublishStoreUpdateState(StoreUpdateState state)
+    {
+        Logger.Info($"Manual Store update: {state}");
+        appState.UpdateInfo = new UpdateCommandCenterInfo
+        {
+            Status = state.ToString(),
+            CurrentVersion = PackageHelper.PackageVersion ?? AppVersionInfo.Version,
+            CheckedAt = DateTime.UtcNow,
+            Detail = LocalizationHelper.GetString($"Update_Store_{state}")
+        };
+    }
+
     private void ReportUpdaterUnavailable(Exception error)
     {
         _updaterLoader.MarkUnavailable(error);
@@ -521,12 +596,19 @@ internal sealed class UpdateCoordinator(
         };
     }
 
-    private async Task ShowUpdateInfoDialogAsync(string logKey, string title, string message)
+    private async Task ShowUpdateInfoDialogAsync(
+        string logKey, string title, string message, bool requireStoreOwner = false)
     {
         // Prefer the Hub window when open so the dialog appears modal to what
         // the user is actually looking at; fall back to the hidden keep-alive
         // window so the dialog still renders if the Hub has been dismissed.
-        var xamlRoot = getXamlRoot();
+        // A long-running Store request must not put a modal dialog on the hidden
+        // runtime anchor. Its terminal state remains visible when About is reopened.
+        var xamlRoot = requireStoreOwner
+            ? getCurrentStoreOwnerWindow() is { AppWindow.IsVisible: true } owner
+                ? (owner.Content as FrameworkElement)?.XamlRoot
+                : null
+            : getXamlRoot();
         if (xamlRoot == null)
         {
             Logger.Warn($"[Update] No XAML root available to show dialog: {logKey}");
