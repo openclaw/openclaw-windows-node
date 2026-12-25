@@ -353,7 +353,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
         Assert.True(result.IsAllow);
         Assert.NotNull(capturing.Captured);
         Assert.False(capturing.Captured!.AllowAlwaysAvailable);
-        Assert.Empty(new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main").Allowlist);
+        Assert.Empty(new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main").Allowlist);
     }
 
     // ── Policy-currency re-check on the prompt path (macOS parity) ──
@@ -1328,7 +1328,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
 
         Assert.True(result.IsAllow);
 
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         var entry = Assert.Single(resolved.Allowlist);
         Assert.EndsWith("wsl.exe", entry.Pattern!, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("allow-always", entry.Source);
@@ -1426,7 +1426,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
 
         Assert.True(allowed.IsAllow);
         Assert.True(prompt.Captured!.AllowAlwaysAvailable);
-        var entry = Assert.Single(new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main").Allowlist);
+        var entry = Assert.Single(new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main").Allowlist);
         Assert.Equal("allow-always", entry.Source);
         Assert.Equal(tool, entry.Pattern);
         Assert.True(ExecArgPattern.Matches(entry.ArgPattern, argv));
@@ -1453,7 +1453,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
 
         // Recording usage is expected; widening the rule is not.
         var entry = Assert.Single(
-            new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main").Allowlist);
+            new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main").Allowlist);
         Assert.Equal("**/hostname.exe", entry.Pattern);
         Assert.Null(entry.Source);
         Assert.Null(entry.ArgPattern);
@@ -1494,7 +1494,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
                 "command-host-upgrade");
         Assert.True(allowed.IsAllow);
 
-        var allowlist = new ExecApprovalsStore(_dir, NullLogger.Instance)
+        var allowlist = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir)
             .ResolveReadOnly("main").Allowlist;
         Assert.Equal(2, allowlist.Count);
         var legacy = Assert.Single(allowlist, e => e.Source is null);
@@ -1517,7 +1517,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
         Assert.True(result.IsAllow);
 
         var entry = Assert.Single(
-            new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main").Allowlist);
+            new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main").Allowlist);
         Assert.Equal("**/hostname.exe", entry.Pattern);
         Assert.Null(entry.Source);
         Assert.Null(entry.ArgPattern);
@@ -1632,7 +1632,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
 
         // The stored rule describes the inner executable, not the carrier, so a later
         // request that reaches the same program by another route is also authorized.
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         var entry = Assert.Single(resolved.Allowlist);
         Assert.EndsWith("hostname.exe", entry.Pattern!, StringComparison.OrdinalIgnoreCase);
 
@@ -1694,7 +1694,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
         Assert.True(result.IsAllow);
         Assert.Equal(bound.Argv.ToArray(), result.Execution!.Argv.ToArray());
         Assert.Equal(bound.Pattern, result.Execution.Argv[0], StringComparer.OrdinalIgnoreCase);
-        Assert.Empty(new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main").Allowlist);
+        Assert.Empty(new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main").Allowlist);
     }
 
     // The carrier form survives a one-time allow, but both launch-time lookups are pinned:
@@ -1735,7 +1735,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
         Assert.Equal(bound!.ExecutionArgv.ToArray(), result.Execution.Argv.ToArray());
 
         // A one-time allow still persists nothing: pinning is a transport choice only.
-        Assert.Empty(new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main").Allowlist);
+        Assert.Empty(new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main").Allowlist);
     }
 
     [Fact]
@@ -1781,7 +1781,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
                 })),
                 "windows-code-host");
 
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         var entry = Assert.Single(resolved.Allowlist);
 
         // The persisted rule carries the exact argument vector that was approved, so
@@ -1924,7 +1924,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
                 "allow-always-full");
 
         Assert.True(result.IsAllow);
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         Assert.Empty(resolved.Allowlist);
     }
 
@@ -2050,7 +2050,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
             .HandleAsync(Req("""{"command":["where"]}"""), "pr8-A");
 
         Assert.True(result.IsAllow);
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         Assert.Single(resolved.Allowlist);
         Assert.NotNull(resolved.Allowlist[0].Pattern);
         Assert.Contains("where", resolved.Allowlist[0].Pattern, StringComparison.OrdinalIgnoreCase);
@@ -2090,7 +2090,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
         var result = await MakeCoordinator().HandleAsync(Req("""{"command":["where"]}"""), "pr8-C");
 
         Assert.True(result.IsAllow);
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         Assert.Single(resolved.Allowlist);
         Assert.NotNull(resolved.Allowlist[0].LastUsedAt);
     }
@@ -2106,7 +2106,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
             .HandleAsync(Req("""{"command":["where"]}"""), "pr8-D");
 
         Assert.True(result.IsAllow);
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         Assert.Empty(resolved.Allowlist);
     }
 
@@ -2122,7 +2122,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
         await coordinator.HandleAsync(Req("""{"command":["where"]}"""), "pr8-E1");
         await coordinator.HandleAsync(Req("""{"command":["where"]}"""), "pr8-E2");
 
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         Assert.Single(resolved.Allowlist);
     }
 
@@ -2149,7 +2149,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
             .HandleAsync(Req("""{"command":["where"]}"""), "pr8-F");
 
         Assert.True(result.IsAllow);
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         Assert.Single(resolved.Allowlist);
         Assert.NotNull(resolved.Allowlist[0].LastUsedAt);
     }
@@ -2177,7 +2177,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
         var result = await MakeCoordinator().HandleAsync(Req("""{"command":["where"]}"""), "pr8-G");
 
         Assert.True(result.IsAllow);
-        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolved = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         Assert.Single(resolved.Allowlist);
         Assert.NotNull(resolved.Allowlist[0].LastUsedAt);
     }
@@ -2216,7 +2216,7 @@ public class ExecApprovalsCoordinatorTests : IDisposable
         _output.WriteLine("=== After allowlist hit (correlationId=proof-2) ===");
         _output.WriteLine(File.ReadAllText(filePath));
 
-        var resolvedAfter = new ExecApprovalsStore(_dir, NullLogger.Instance).ResolveReadOnly("main");
+        var resolvedAfter = new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir).ResolveReadOnly("main");
         Assert.Single(resolvedAfter.Allowlist);
         Assert.NotNull(resolvedAfter.Allowlist[0].Pattern);
         Assert.NotNull(resolvedAfter.Allowlist[0].LastUsedAt);

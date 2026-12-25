@@ -16,7 +16,7 @@ public sealed class NavigationIntegrationTests
     {
         temp = new TempDir();
         var services = new ServiceCollection();
-        var execApprovalsStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance);
+        var execApprovalsStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance, stateDirOverride: temp.Path);
         services.AddOpenClawTrayCore(new AppServiceContext(
             new RecordingUiDispatcher(),
             new FakeAppCommands(),

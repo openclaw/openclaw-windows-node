@@ -37,7 +37,7 @@ public class ExecApprovalsStoreTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    private ExecApprovalsStore Store() => new(_dir, _log);
+    private ExecApprovalsStore Store() => Store(_dir);
 
     private ExecApprovalsStore Store(string stateDir) => new(_dir, _log, stateDir);
 
@@ -1793,7 +1793,7 @@ public class ExecApprovalsStoreTests : IDisposable
         }
         """;
 
-    private ExecApprovalsStore StoreAt(string dataPath) => new(dataPath, _log);
+    private ExecApprovalsStore StoreAt(string dataPath) => new(dataPath, _log, stateDirOverride: dataPath);
 
     private static void WriteFile(string filePath, string json) => File.WriteAllText(filePath, json);
 
