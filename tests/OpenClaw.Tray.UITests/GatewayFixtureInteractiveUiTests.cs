@@ -1,3 +1,4 @@
+using OpenClaw.GatewayFixtureHost;
 using OpenClaw.TestSupport.Gateway;
 
 namespace OpenClaw.Tray.UITests;
@@ -261,6 +262,152 @@ public sealed partial class GatewayFixtureUiTests
             await CaptureIfRequestedAsync(run, "question-outage-reconnected.png");
         }, scenario: GatewayScenario.CreateInteractive(), releasePendingResponses: ReleaseHandshake,
             testTimeout: OutageTestBudget, interactionTimeout: OutageQuestionExpiry);
+    }
+
+    private const string QuestionReadNotice = "An agent question could not be read. Open web chat to respond.";
+    private const string QuestionCheckingNotice = "The answer was not confirmed. Checking its status.";
+    private const string QuestionExpiredSummary = "Question expired";
+    private const string QuestionCancelPrefix = "ChatQuestionCancel_";
+    // A reconnect after the fixture closes the app's socket, on a loaded runner.
+    private static readonly TimeSpan RefusalReconnectTimeout = TimeSpan.FromSeconds(45);
+    // The unread question's deadline ends the refused connection's idle period, after several retry
+    // intervals of the normal schedule. It leaves room for the reconnect before it.
+    private static readonly TimeSpan UnreadRefusalQuestionExpiry = TimeSpan.FromSeconds(60);
+    // Session setup waits at their 20 s defaults with slack, then the refused reconnect, the deadline
+    // and the recovery reconnect. App startup and cleanup still fit in the soak's 300 s hang limit.
+    private static readonly TimeSpan UnreadRefusalTestBudget =
+        TimeSpan.FromSeconds(90) + UnreadRefusalQuestionExpiry + 2 * RefusalReconnectTimeout;
+    // The client's 15-second reply deadline and the one-second status check after it, with slack.
+    private static readonly TimeSpan LostAnswerTimeout = TimeSpan.FromSeconds(60);
+    // Outlasts the lost-answer test, so only the Gateway's resolution settles that question.
+    private static readonly TimeSpan LostAnswerQuestionExpiry = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan LostAnswerTestBudget =
+        TimeSpan.FromSeconds(120) + LostAnswerTimeout + RefusalReconnectTimeout;
+
+    // The refusal leaves the question visible but blocked. Skip ignores answer validity, so a disabled
+    // Skip shows the interaction guard itself.
+    private static bool ShowsBlockedQuestion(GatewayFixtureRun run, string notice) =>
+        FindText(run, notice) is { Cached.IsOffscreen: false }
+        && FindButton(run, "Submit answer") is { Current.IsEnabled: false }
+        && FindButton(run, "Cancel question") is { Current.IsEnabled: false };
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task InteractiveQuestionReadRefusalShowsNoticeAndPausesReadsThroughExpiryUntilReconnect()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.EmptyTitle, GatewayScenario.EmptySessionKey);
+            run.Gateway.Interactive!.Playback.Select("question-choice");
+            await run.InvokeAsync("app.chat.send", new
+            {
+                threadId = GatewayScenario.EmptySessionKey,
+                message = "Synthetic unread question refusal proof.",
+            });
+            // A chosen answer makes Submit valid, so only the refusal can disable it.
+            Invoke(await WaitForElementByIdAsync(run, "ChatQuestionOption_fixture_choice_0", "native question option"));
+            var cancelId = "";
+            await WaitUiAsync(run, () => FindButton(run, "Submit answer")?.Current.IsEnabled == true
+                && (cancelId = FindButton(run, "Cancel question")?.Current.AutomationId ?? "")
+                    .StartsWith(QuestionCancelPrefix, StringComparison.Ordinal),
+                "enabled native answer submission");
+            var resultId = "ChatQuestionResult_" + cancelId[QuestionCancelPrefix.Length..];
+            int Lists(string? outcome = null) => run.Gateway.Requests.Count(r => r.Method == "question.list"
+                && (outcome is null || r.Outcome == outcome));
+
+            // One refusal shows the read notice at once; an ordinary failed read needs three.
+            run.Gateway.ForbidQuestionList();
+            var listsBefore = Lists();
+            await run.Gateway.CloseConnectionsAsync();
+            await WaitUiAsync(run, () => Lists("error:FORBIDDEN") == 1 && ShowsBlockedQuestion(run, QuestionReadNotice),
+                "refused reconnect read blocks the unread question with the read notice", RefusalReconnectTimeout);
+            var idle = System.Diagnostics.Stopwatch.StartNew();
+            await CaptureIfRequestedAsync(run, "question-read-refused-unread.png");
+
+            // The deadline replaces the card with this question's summary, not nothing. The app's local
+            // expiry keeps the notice; the Gateway's expiry event, usually first, names the outcome.
+            // No read follows on this connection either way.
+            var summary = "";
+            await WaitUiAsync(run, () => (summary = FindById(run, resultId)?.Current.Name ?? "")
+                    is QuestionReadNotice or QuestionExpiredSummary
+                && FindButton(run, "Submit answer") is null && FindButton(run, "Cancel question") is null,
+                "question deadline replaces the refused card with its summary", UnreadRefusalQuestionExpiry);
+            output.WriteLine($"Refused connection stayed idle {idle.Elapsed.TotalSeconds:F0} s through the question deadline " +
+                $"with {Lists() - listsBefore} question.list read(s) since the reconnect; first summary: " +
+                (summary == QuestionReadNotice ? "local expiry with the read notice." : "Gateway expiry event."));
+            Assert.Equal(listsBefore + 1, Lists());
+            await CaptureIfRequestedAsync(run, "question-read-refused-expired.png");
+
+            // A new connection reads again. The summary keeps the Gateway's expiry without the notice.
+            run.Gateway.AllowQuestionList();
+            var reads = Lists("ok");
+            await run.Gateway.CloseConnectionsAsync();
+            await WaitUiAsync(run, () => Lists("ok") > reads
+                && FindById(run, resultId)?.Current.Name == QuestionExpiredSummary
+                && FindText(run, QuestionReadNotice) is null,
+                "Gateway expiry shown after the reconnect read", RefusalReconnectTimeout);
+            Assert.Equal(0, run.Gateway.Requests.Count(r => r.Method == "question.resolve"));
+            run.Gateway.Interactive.ThrowIfFaulted();
+            await CaptureIfRequestedAsync(run, "question-read-refused-reconnected.png");
+        }, scenario: GatewayScenario.CreateInteractive(), testTimeout: UnreadRefusalTestBudget,
+            interactionTimeout: UnreadRefusalQuestionExpiry);
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task InteractiveQuestionLostAnswerStaysBlockedWhileReadsAreRefusedAndAfterReconnect()
+    {
+        await WithAppAsync(async run =>
+        {
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await SelectSessionAsync(run, GatewayScenario.EmptyTitle, GatewayScenario.EmptySessionKey);
+            run.Gateway.Interactive!.Playback.Select("question-choice");
+            await run.InvokeAsync("app.chat.send", new
+            {
+                threadId = GatewayScenario.EmptySessionKey,
+                message = "Synthetic lost answer refusal proof.",
+            });
+            Invoke(await WaitForElementByIdAsync(run, "ChatQuestionOption_fixture_choice_0", "native question option"));
+            await WaitUiAsync(run, () => FindButton(run, "Submit answer")?.Current.IsEnabled == true,
+                "enabled native answer submission");
+            int Lists(string? outcome = null) => run.Gateway.Requests.Count(r => r.Method == "question.list"
+                && (outcome is null || r.Outcome == outcome));
+
+            // The Gateway receives the answer, but its reply never arrives on this open connection.
+            // Nothing needs a read yet, so the refusal applies only once the answer is unconfirmed.
+            run.Gateway.ForbidQuestionList();
+            var listsBefore = Lists();
+            var intercepted = run.Gateway.InterceptNextRequest("question.resolve");
+            await InvokeWhenEnabledAsync(run, () => FindButton(run, "Submit answer"), "native answer submission");
+            var answer = await intercepted.WaitAsync(LostAnswerTimeout);
+            // After the client's reply deadline, the unconfirmed answer's first status check is refused.
+            await WaitUiAsync(run, () => Lists("error:FORBIDDEN") == 1 && ShowsBlockedQuestion(run, QuestionReadNotice)
+                && FindText(run, QuestionCheckingNotice) is null,
+                "refused status check keeps the unconfirmed answer blocked with the read notice", LostAnswerTimeout);
+            Assert.Equal(listsBefore + 1, Lists());
+            await CaptureIfRequestedAsync(run, "question-lost-answer-refused.png");
+            Assert.Equal(listsBefore + 1, Lists());
+
+            // A successful read would make an unread question answerable again. This answer may have landed,
+            // so it keeps checking and stays blocked.
+            run.Gateway.AllowQuestionList();
+            var reads = Lists("ok");
+            await run.Gateway.CloseConnectionsAsync();
+            await WaitUiAsync(run, () => Lists("ok") > reads && ShowsBlockedQuestion(run, QuestionCheckingNotice)
+                && FindText(run, QuestionReadNotice) is null,
+                "successful read keeps the unconfirmed answer checking and blocked", RefusalReconnectTimeout);
+            await CaptureIfRequestedAsync(run, "question-lost-answer-checking.png");
+
+            // The Gateway applies the held answer, and its event settles the question with one answer sent.
+            await run.Gateway.Interactive.ResolveQuestionExternallyAsync(answer);
+            await WaitUiAsync(run, () => FindById(run, "ChatQuestionPanel") is null
+                && FindById(run, "ChatComposerInput") is { Current.IsOffscreen: false },
+                "Gateway answer settles the unconfirmed question");
+            Assert.Equal(1, run.Gateway.Requests.Count(r => r.Method == "question.resolve"));
+            run.Gateway.Interactive.ThrowIfFaulted();
+        }, scenario: GatewayScenario.CreateInteractive(), testTimeout: LostAnswerTestBudget,
+            interactionTimeout: LostAnswerQuestionExpiry);
     }
 
     [GatewayFixtureUiFact]

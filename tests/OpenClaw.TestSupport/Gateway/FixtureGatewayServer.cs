@@ -681,6 +681,30 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     public void ForbidProfileRead() => OverrideProfileRead(_ =>
         throw new FixtureRequestException("FORBIDDEN", "Synthetic profile access failure."));
 
+    /// <summary>Refuses <c>question.list</c> as the Gateway does for a session without a verified user profile.</summary>
+    public void ForbidQuestionList()
+    {
+        lock (_sync) _readResponses["question.list"] = _ =>
+            throw new FixtureRequestException("FORBIDDEN", "Session-scoped access requires a verified user profile.");
+    }
+
+    /// <summary>
+    /// Fails <c>question.list</c> with retryable <c>UNAVAILABLE</c>, as the Gateway does while it cannot load
+    /// the authenticated user profile yet.
+    /// </summary>
+    public void RefuseQuestionListUntilProfileLoads()
+    {
+        lock (_sync) _readResponses["question.list"] = _ =>
+            throw new FixtureRequestException("UNAVAILABLE", "Authenticated profile is unavailable.",
+                detailCode: "AUTHENTICATED_PROFILE_UNAVAILABLE");
+    }
+
+    /// <summary>Restores normal <c>question.list</c> replies after either refusal.</summary>
+    public void AllowQuestionList()
+    {
+        lock (_sync) _readResponses.Remove("question.list");
+    }
+
     public void OverrideSessionListRead(Func<JsonElement, object> response)
     {
         lock (_sync) _sessionListRead = response;
