@@ -821,9 +821,12 @@ internal sealed class WindowManager : IWindowManager
         if (!reset && after is not null && manager.OperatorClient?.AuthenticatedSigningDeviceId is { } signing &&
             currentRegistry is { } registry)
         {
-            var path = registry.GetIdentityDirectory(after.Id);
-            try { SetupCompletionAuthority.RequirePersistedIdentity(path, SetupCompletionAuthority.CaptureIdentity(path, signing)); }
-            catch (SetupNativeOwnershipException) { reset = true; }
+            try
+            {
+                var path = LegacyStartupDeviceToken.SelectIdentityDirectory(registry, after.Id, after.Url);
+                SetupCompletionAuthority.RequirePersistedIdentity(path, SetupCompletionAuthority.CaptureIdentity(path, signing));
+            }
+            catch (Exception ex) when (ex is SetupNativeOwnershipException or DeviceIdentityLoadException) { reset = true; }
         }
         if (reset) await manager.DisconnectIfCurrentAsync(snapshot);
     }

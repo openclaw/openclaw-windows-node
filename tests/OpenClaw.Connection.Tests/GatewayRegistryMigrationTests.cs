@@ -384,6 +384,33 @@ public class GatewayRegistryMigrationTests : IDisposable
     }
 
     [Fact]
+    public void MigrateFromSettings_DoesNotCopyTheIdentityWhenTheStampCannotBeWritten()
+    {
+        const string url = "wss://test.example.com";
+        var identity = new DeviceIdentity(_tempDir);
+        identity.Initialize();
+        identity.StoreDeviceTokenForRole("operator", "paired-tok", ["operator.read"]);
+        _registry.Changed += (_, e) =>
+        {
+            foreach (var record in e.Records)
+            {
+                Directory.CreateDirectory(Path.Combine(
+                    _registry.GetIdentityDirectory(record.Id),
+                    LegacyStartupDeviceToken.BoundUrlFileName));
+            }
+        };
+
+        Assert.True(_registry.MigrateFromSettings(url, "tok", null, false, null, null, 0, 0, _tempDir));
+
+        var migrated = _registry.GetActive()!;
+        var identityDir = _registry.GetIdentityDirectory(migrated.Id);
+        Assert.False(File.Exists(Path.Combine(identityDir, "device-key-ed25519.json")));
+        var reloaded = new GatewayRegistry(_tempDir);
+        reloaded.Load();
+        Assert.Equal(url, reloaded.GetActive()!.Url);
+    }
+
+    [Fact]
     public void MigrateFromSettings_PersistsToFile()
     {
         _registry.MigrateFromSettings(
