@@ -312,6 +312,67 @@ public sealed partial class GatewayFixtureUiTests
         }, scenario: GatewayScenario.CreateBrowse(allowChatSend: true));
     }
 
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task ResetEndBeforeEchoSettlesComposerAndSendsQueuedFollowUp()
+    {
+        var scenario = GatewayScenario.CreateBrowse(allowChatSend: true, allowSessionMutations: true);
+        await WithAppAsync(async run =>
+        {
+            await OpenCorrelationChatAsync(run);
+            var sessionKey = GatewayScenario.MainSessionKey;
+            var reset = await run.InvokeAsync("app.chat.reset", new { threadId = sessionKey });
+            Assert.True(reset.GetProperty("reset").GetBoolean(), reset.ToString());
+
+            run.Gateway.HoldChatSends();
+            var hello = SendCorrelationPromptAsync(run, "hello");
+            await run.Gateway.WaitForRequestAsync("chat.send", sessionKey);
+            await WaitPrimaryActionAsync(run, "Stop");
+            run.Gateway.ReleaseChatSends();
+            await hello;
+            var runId = Assert.Single(run.Gateway.ChatRunIds(sessionKey));
+
+            await PublishLifecycleAsync(run, runId, "end");
+            await run.Gateway.PublishChatUserAsync(sessionKey, "hello");
+            await PublishLifecycleAsync(run, runId, "start");
+            await WaitPrimaryActionAsync(run, "Send");
+            var settled = await CorrelationTimelineAsync(run);
+            Assert.False(settled.GetProperty("turnActive").GetBoolean());
+            await CaptureIfRequestedAsync(run, "reset-end-before-echo-composer-send.png");
+
+            await PublishLifecycleAsync(run, runId, "start");
+            await WaitPrimaryActionAsync(run, "Send");
+            var replay = await CorrelationTimelineAsync(run);
+            Assert.False(replay.GetProperty("turnActive").GetBoolean());
+            await CaptureIfRequestedAsync(run, "reset-replay-composer-send.png");
+
+            var secondReset = await run.InvokeAsync("app.chat.reset", new { threadId = sessionKey });
+            Assert.True(secondReset.GetProperty("reset").GetBoolean(), secondReset.ToString());
+            run.Gateway.HoldChatSends();
+            var queuedHello = SendCorrelationPromptAsync(run, "hello");
+            await run.Gateway.WaitForRequestAsync("chat.send", sessionKey, occurrence: 2);
+            await run.InvokeAsync("app.chat.send", new { threadId = sessionKey, message = "next" });
+            await run.WaitForAsync(async () =>
+            {
+                var listed = await run.InvokeAsync("app.chat.queue.list", new { threadId = sessionKey });
+                return listed.GetProperty("selectedThread").GetProperty("messages").EnumerateArray()
+                    .Any(message => message.GetProperty("text").GetString() == "next"
+                        && message.GetProperty("sendState").GetString() == "Queued");
+            }, "queued follow-up before the echo");
+            await WaitPrimaryActionAsync(run, "Stop");
+            await CaptureIfRequestedAsync(run, "reset-queued-follow-up.png");
+            var sendsBeforeDispatch = run.Gateway.Requests.Count(request => request.Method == "chat.send");
+            run.Gateway.ReleaseChatSends();
+            await queuedHello;
+            var followUpRunId = run.Gateway.ChatRunIds(sessionKey).Last();
+            await PublishLifecycleAsync(run, followUpRunId, "end");
+            await run.Gateway.PublishChatUserAsync(sessionKey, "hello");
+            await PublishLifecycleAsync(run, followUpRunId, "start");
+            await run.Gateway.WaitForRequestAsync("chat.send", sessionKey, occurrence: sendsBeforeDispatch + 1);
+            await CaptureIfRequestedAsync(run, "reset-follow-up-dispatched.png");
+        }, allowSessionMutations: true, scenario: scenario);
+    }
+
     // 160x96 orange PNG with a teal diagonal band, so captures show a real decoded picture.
     private const string InlineImagePngBase64 =
         "iVBORw0KGgoAAAANSUhEUgAAAKAAAABgCAIAAAAVRe7OAAABeUlEQVR42u3bQQrCUBQEwX9uz+CdFcETZGGwpyCC61f0rJJzns8Lz+txPH/xnGvAmCeAMU8AM+4DY54AxjwBzLgPjHkCGPMEMOM+MOY7gT+/Xxljvgf4+49xG1jKfWDME8AWewJYyn1gzBPAFnsCWMp9YMwTwBZ7AljKfWDME8AWewJYyn1gzBPAFnsCWMp9YMwTwBZ7AljKfWDME8AWewJYyn1gzBPAFnsCWMp9YMwTwBZ7AljKfWDME8AWewJYyn1gzBPAFnsCWMp9YMwTwBZ7AljKfWDME8AWewJYyn1gzBPAFnsCWMp9YMxLbydNGo+9gbaX8uSbpEvMw6/8bxhvf9YxkLLPs+LMgOOLjTaeMtc4M9H4YrOMpwwyzowwvtjw4imTizMziy82rXjKqOLMkOKLjSeeMps4M5X4YvOIpwwjzowhvtgA4im7fpzZ3eOL7eLxlJ27zuzQcWYnjhu7b5zZZePMbho3dtA4s1PGmR0xbuyCbeY3ESaX3SzCCWEAAAAASUVORK5CYII=";
