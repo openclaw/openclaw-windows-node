@@ -45,7 +45,23 @@ internal sealed record ConfigSavePlan(
 internal static class ConfigEditorModel
 {
     // Gateway's placeholder for hidden values in config.get; config.patch restores it by position.
+    // A legacy placeholder such as "***" is not this mask and is never restored.
     private const string RedactedSentinel = "__OPENCLAW_REDACTED__";
+
+    private static readonly HashSet<string> RedactionSentinels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "[REDACTED]",
+        "<redacted>",
+        "***",
+        "*****",
+        "********",
+    };
+
+    private static bool IsRedactionSentinel(string? value) =>
+        value != null && RedactionSentinels.Contains(value.Trim());
+
+    private static bool IsNativeGatewayRedactionMask(string? value) =>
+        string.Equals(value, RedactedSentinel, StringComparison.Ordinal);
 
     internal static JsonElement? ResolveSchemaAtPath(JsonElement schema, string path)
     {
@@ -574,6 +590,556 @@ internal static class ConfigEditorModel
         }
 
         return value;
+    }
+
+    public static string? FindUneditedRedactionSentinel(
+        JsonElement updated,
+        IEnumerable<string> editedPaths,
+        JsonElement baseDocument,
+        IEnumerable<string>? replacePaths = null)
+    {
+        var edited = new HashSet<string>(editedPaths, StringComparer.OrdinalIgnoreCase);
+        var replaced = new HashSet<string>(replacePaths ?? [], StringComparer.Ordinal);
+        return FindBlockedRedactionSentinel(
+            updated, baseDocument, "", edited, baseDocument, updated, null, replaced, false, false);
+    }
+
+    public static JsonElement OmitUntouchedRedactionSentinels(
+        JsonElement document,
+        IEnumerable<string> editedPaths) =>
+        OmitUntouchedRedactionSentinels(document, editedPaths, document);
+
+    /// <summary>
+    /// Removes untouched placeholders that Gateway keeps when the key is absent. Lists named in
+    /// <paramref name="replacePaths"/> are replaced wholesale, so an absent key there would delete
+    /// the stored secret; those lists are sent unchanged and Gateway restores their native masks.
+    /// </summary>
+    public static JsonElement OmitUntouchedRedactionSentinels(
+        JsonElement document,
+        IEnumerable<string> editedPaths,
+        JsonElement baseDocument,
+        IEnumerable<string>? replacePaths = null)
+    {
+        var node = JsonNode.Parse(document.GetRawText());
+        if (node is null)
+            return document.Clone();
+
+        var edited = new HashSet<string>(editedPaths, StringComparer.OrdinalIgnoreCase);
+        var replaced = new HashSet<string>(replacePaths ?? [], StringComparer.Ordinal);
+        var arraysToDrop = new List<ArrayLocation>();
+        RemoveUntouchedRedactionSentinels(
+            node, "", edited, baseDocument, document, baseDocument, null, null, arraysToDrop, replaced);
+        foreach (var array in arraysToDrop)
+            array.Parent.Remove(array.Key);
+
+        using var rewritten = JsonDocument.Parse(node.ToJsonString());
+        return rewritten.RootElement.Clone();
+    }
+
+    private static string? FindBlockedRedactionSentinel(
+        JsonElement updated,
+        JsonElement baseDocument,
+        string path,
+        HashSet<string> edited,
+        JsonElement baseRoot,
+        JsonElement submittedRoot,
+        string? outermostNonIdArray,
+        HashSet<string> replaced,
+        bool arrayElement,
+        bool secretRefId)
+    {
+        if (updated.ValueKind == JsonValueKind.Object)
+        {
+            var baseObject = baseDocument.ValueKind == JsonValueKind.Object
+                ? baseDocument
+                : default;
+            var loadedSecretRef = IsSecretRefShape(baseObject);
+            foreach (var property in updated.EnumerateObject())
+            {
+                var childPath = string.IsNullOrEmpty(path) ? property.Name : $"{path}.{property.Name}";
+                var childBase = default(JsonElement);
+                if (baseObject.ValueKind == JsonValueKind.Object)
+                    baseObject.TryGetProperty(property.Name, out childBase);
+                // Gateway masks every value under localService.env by path, so a
+                // source and id pair there are environment variables, not a SecretRef.
+                var hit = FindBlockedRedactionSentinel(
+                    property.Value, childBase, childPath, edited, baseRoot, submittedRoot, outermostNonIdArray, replaced,
+                    false, loadedSecretRef && property.Name.Equals("id", StringComparison.Ordinal) &&
+                        !childPath.Contains("localService.env.", StringComparison.OrdinalIgnoreCase));
+                if (hit != null)
+                    return hit;
+            }
+        }
+        else if (updated.ValueKind == JsonValueKind.Array)
+        {
+            var idKeyed = baseDocument.ValueKind == JsonValueKind.Array && ArrayIsIdKeyed(baseDocument);
+            var nextOuter = outermostNonIdArray;
+            if (nextOuter is null && baseDocument.ValueKind == JsonValueKind.Array && !idKeyed && path.Length > 0)
+                nextOuter = path;
+            JsonElement[]? loadedItems = null;
+            Dictionary<string, int>? loadedIds = null;
+            var index = 0;
+            foreach (var item in updated.EnumerateArray())
+            {
+                var childPath = $"{path}[{index}]";
+                var childBase = default(JsonElement);
+                var namedBase = default(JsonElement);
+                if (idKeyed && TryGetObjectId(item, out var id) &&
+                    TryFindArrayItemById(baseDocument, id, out var matched))
+                {
+                    childBase = matched;
+                }
+                else if (!idKeyed && baseDocument.ValueKind == JsonValueKind.Array)
+                {
+                    loadedItems ??= baseDocument.EnumerateArray().ToArray();
+                    if (index < loadedItems.Length)
+                        childBase = loadedItems[index];
+                    // A masked id puts the list in position order, but an entry whose visible
+                    // id names one other loaded entry may be that entry, so check it against both.
+                    if (EntryId(item) is { } visibleId &&
+                        (loadedIds ??= IndexUniqueIds(loadedItems)).TryGetValue(visibleId, out var named) &&
+                        named != index)
+                    {
+                        namedBase = loadedItems[named];
+                    }
+                }
+
+                var hit = namedBase.ValueKind == JsonValueKind.Undefined
+                    ? null
+                    : FindBlockedRedactionSentinel(
+                        item, namedBase, childPath, edited, baseRoot, submittedRoot, nextOuter, replaced, true, false);
+                hit ??= FindBlockedRedactionSentinel(
+                    item, childBase, childPath, edited, baseRoot, submittedRoot, nextOuter, replaced, true, false);
+                index++;
+                if (hit != null)
+                    return hit;
+            }
+        }
+        else if (updated.ValueKind == JsonValueKind.String &&
+                 IsRedactionSentinel(updated.GetString()))
+        {
+            var loadedSentinel = baseDocument.ValueKind == JsonValueKind.String &&
+                                 IsRedactionSentinel(baseDocument.GetString());
+            // __OPENCLAW_REDACTED__ stays out of the Channels sentinel set.
+            // A direct edit of a credential that replaces that mask with a
+            // legacy placeholder is the same refusal as the parent-object edit.
+            if (edited.Contains(path))
+            {
+                return IsCredentialPath(path)
+                    || LoadedNativeMaskOutsideSecretRefId(baseDocument, secretRefId)
+                    || ReplacesGatewayMask(baseDocument, updated.GetString())
+                    ? path
+                    : null;
+            }
+
+            if (HasAncestorEdit(edited, path) &&
+                !SameSentinel(baseDocument, updated.GetString()) &&
+                (IsCredentialPath(path) ||
+                 LoadedNativeMaskOutsideSecretRefId(baseDocument, secretRefId) ||
+                 ReplacesGatewayMask(baseDocument, updated.GetString())))
+            {
+                return path;
+            }
+
+            // Object fields and id-keyed array fields can be left out of the
+            // patch. Gateway keeps the stored secret for an absent key. An array
+            // whose entries lack stable ids is replaced wholesale, so an indexed
+            // edit inside that array cannot drop the masked credential safely.
+            if (ShouldOmitUntouchedSentinel(path))
+            {
+                // A replaced list is written as sent, so this placeholder cannot be left out.
+                if (IsUnderReplacePath(path, replaced))
+                    return path;
+
+                if (outermostNonIdArray != null && EditedPathInsideArray(edited, outermostNonIdArray))
+                    return path;
+
+                return null;
+            }
+
+            if (!loadedSentinel || !IsCredentialPath(path))
+                return null;
+
+            // An untouched list of credential strings is left out whole, like an untouched
+            // list of objects without ids, so Gateway keeps the stored list.
+            if (arrayElement &&
+                !IsUnderReplacePath(path, replaced) &&
+                outermostNonIdArray != null &&
+                !EditedPathInsideArray(edited, outermostNonIdArray))
+            {
+                return null;
+            }
+
+            return path;
+        }
+
+        return null;
+    }
+
+    private static string LeafName(string path)
+    {
+        var name = path;
+        var bracket = name.LastIndexOf('[');
+        if (bracket >= 0 && name.EndsWith("]", StringComparison.Ordinal))
+            name = name[..bracket];
+        var dot = name.LastIndexOf('.');
+        return dot >= 0 ? name[(dot + 1)..] : name;
+    }
+
+    private static bool IsCredentialPath(string path)
+    {
+        var name = LeafName(path);
+
+        return name.Contains("token", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("webhook", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("apikey", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("api_key", StringComparison.OrdinalIgnoreCase) ||
+            GatewayKeyName.IsMatch(name) ||
+            name.Equals("key", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Gateway's sensitive-path patterns for key names, so an unmasked value such as an
+    // environment reference on private_key gets the same refusal as privateKey.
+    private static readonly System.Text.RegularExpressions.Regex GatewayKeyName = new(
+        "(?:api|encrypt|private).?key|serviceaccount(?:ref)?$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static bool ShouldOmitUntouchedSentinel(string path)
+    {
+        if (!path.Contains('[', StringComparison.Ordinal))
+            return true;
+
+        // A masked array element is not a property we can drop. A credential
+        // field on an item inside the array is.
+        return IsCredentialPath(path) && !path.EndsWith(']');
+    }
+
+    private static void RemoveUntouchedRedactionSentinels(
+        JsonNode node,
+        string path,
+        HashSet<string> edited,
+        JsonElement baseRoot,
+        JsonElement submittedRoot,
+        JsonElement loadedNode,
+        string? outermostNonIdArray,
+        ArrayLocation? outermostArray,
+        List<ArrayLocation> arraysToDrop,
+        HashSet<string> replaced)
+    {
+        if (node is JsonObject obj)
+        {
+            var loadedObject = loadedNode.ValueKind == JsonValueKind.Object ? loadedNode : default;
+            var removals = new List<string>();
+            foreach (var property in obj)
+            {
+                var childPath = string.IsNullOrEmpty(path) ? property.Key : $"{path}.{property.Key}";
+                if (IsUnderReplacePath(childPath, replaced))
+                    continue;
+
+                var loadedChild = default(JsonElement);
+                if (loadedObject.ValueKind == JsonValueKind.Object)
+                    loadedObject.TryGetProperty(property.Key, out loadedChild);
+
+                if (property.Value is JsonValue value &&
+                    value.TryGetValue<string>(out var text) &&
+                    (IsRedactionSentinel(text) ||
+                     IsNativeGatewayRedactionMask(text)) &&
+                    !edited.Contains(childPath) &&
+                    ShouldOmitUntouchedSentinel(childPath))
+                {
+                    // Leave a native mask on a non-credential leaf, including a
+                    // SecretRef id. The gateway uses that mask to restore the
+                    // stored id or to refuse a provider change.
+                    if (IsNativeGatewayRedactionMask(text) &&
+                        !IsCredentialPath(childPath))
+                    {
+                        continue;
+                    }
+
+                    if (!IsCredentialPath(childPath) && !LoadedValueIsSentinel(loadedChild))
+                        continue;
+
+                    if (HasAncestorEdit(edited, childPath) && !SameSentinel(loadedChild, text))
+                        continue;
+
+                    if (outermostArray is null)
+                        removals.Add(property.Key);
+                    else if (outermostNonIdArray is null ||
+                        !EditedPathInsideArray(edited, outermostNonIdArray))
+                    {
+                        arraysToDrop.Add(outermostArray.Value);
+                    }
+
+                    continue;
+                }
+
+                var childOuter = outermostNonIdArray;
+                var childArray = outermostArray;
+                if (childArray is null &&
+                    property.Value is JsonArray &&
+                    loadedChild.ValueKind == JsonValueKind.Array &&
+                    !ArrayIsIdKeyed(loadedChild))
+                {
+                    childOuter = childPath;
+                    childArray = new ArrayLocation(obj, property.Key);
+                }
+
+                if (property.Value is not null)
+                    RemoveUntouchedRedactionSentinels(
+                        property.Value,
+                        childPath,
+                        edited,
+                        baseRoot,
+                        submittedRoot,
+                        loadedChild,
+                        childOuter,
+                        childArray,
+                        arraysToDrop,
+                        replaced);
+            }
+
+            foreach (var key in removals)
+                obj.Remove(key);
+        }
+        else if (node is JsonArray array)
+        {
+            var loadedArray = loadedNode.ValueKind == JsonValueKind.Array ? loadedNode : default;
+            var idKeyed = loadedArray.ValueKind == JsonValueKind.Array && ArrayIsIdKeyed(loadedArray);
+            var nextOuter = outermostNonIdArray;
+            if (nextOuter is null && loadedArray.ValueKind == JsonValueKind.Array && !idKeyed && path.Length > 0)
+                nextOuter = path;
+            for (var index = 0; index < array.Count; index++)
+            {
+                if (array[index] is not JsonNode item)
+                    continue;
+
+                var loadedItem = default(JsonElement);
+                if (idKeyed &&
+                    item is JsonObject itemObject &&
+                    itemObject["id"] is JsonValue idValue &&
+                    idValue.TryGetValue<string>(out var id) &&
+                    TryFindArrayItemById(loadedArray, id, out var matched))
+                {
+                    loadedItem = matched;
+                }
+                else if (!idKeyed &&
+                    loadedArray.ValueKind == JsonValueKind.Array &&
+                    index < loadedArray.GetArrayLength())
+                {
+                    loadedItem = loadedArray[index];
+                }
+
+                var itemPath = $"{path}[{index}]";
+                if (item is JsonValue element &&
+                    element.TryGetValue<string>(out var elementText) &&
+                    IsRedactionSentinel(elementText))
+                {
+                    if (outermostArray is not null &&
+                        nextOuter is not null &&
+                        !edited.Contains(itemPath) &&
+                        IsCredentialPath(itemPath) &&
+                        LoadedValueIsSentinel(loadedItem) &&
+                        !(HasAncestorEdit(edited, itemPath) && !SameSentinel(loadedItem, elementText)) &&
+                        !EditedPathInsideArray(edited, nextOuter))
+                    {
+                        arraysToDrop.Add(outermostArray.Value);
+                    }
+
+                    continue;
+                }
+
+                RemoveUntouchedRedactionSentinels(
+                    item,
+                    itemPath,
+                    edited,
+                    baseRoot,
+                    submittedRoot,
+                    loadedItem,
+                    nextOuter,
+                    outermostArray,
+                    arraysToDrop,
+                    replaced);
+            }
+        }
+    }
+
+    // Gateway formats a replace path with "[]" for list entries, for example "agents.list[].tools".
+    private static bool IsUnderReplacePath(string path, HashSet<string> replaced)
+    {
+        if (replaced.Count == 0)
+            return false;
+
+        var normalized = System.Text.RegularExpressions.Regex.Replace(path, @"\[\d+\]", "[]");
+        foreach (var replacePath in replaced)
+        {
+            if (normalized.Equals(replacePath, StringComparison.Ordinal))
+                return true;
+            if (normalized.Length > replacePath.Length &&
+                normalized.StartsWith(replacePath, StringComparison.Ordinal) &&
+                normalized[replacePath.Length] is '.' or '[')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private readonly record struct ArrayLocation(JsonObject Parent, string Key);
+
+    // Same entry ids as PrepareSave: a masked id cannot identify its entry, so the list is matched by position.
+    private static bool ArrayIsIdKeyed(JsonElement array) =>
+        array.ValueKind == JsonValueKind.Array && IsIdKeyed(array);
+
+    private static bool EditedPathInsideArray(HashSet<string> edited, string arrayPath)
+    {
+        foreach (var path in edited)
+        {
+            if (path.Equals(arrayPath, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (path.StartsWith(arrayPath + "[", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (IsAncestorEdit(path, arrayPath))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasAncestorEdit(HashSet<string> edited, string path)
+    {
+        foreach (var editedPath in edited)
+        {
+            if (IsAncestorEdit(editedPath, path))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsAncestorEdit(string editedPath, string arrayPath)
+    {
+        if (editedPath.Length == 0 || editedPath.Length >= arrayPath.Length)
+            return false;
+        if (!arrayPath.StartsWith(editedPath, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var boundary = arrayPath[editedPath.Length];
+        return boundary is '.' or '[';
+    }
+
+    private static bool SameSentinel(JsonElement loaded, string? submitted) =>
+        loaded.ValueKind == JsonValueKind.String &&
+        string.Equals(loaded.GetString(), submitted, StringComparison.Ordinal);
+
+    // Gateway masks values by schema hints and path patterns, not only by credential names.
+    // A SecretRef id names the secret rather than holding it, so it stays editable.
+    private static bool LoadedNativeMaskOutsideSecretRefId(JsonElement loaded, bool secretRefId) =>
+        loaded.ValueKind == JsonValueKind.String &&
+        IsNativeGatewayRedactionMask(loaded.GetString()) &&
+        !secretRefId;
+
+    // Same shape test as Gateway's isSecretRefShape: a string source and a string id.
+    private static bool IsSecretRefShape(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object &&
+        value.TryGetProperty("source", out var source) &&
+        source.ValueKind == JsonValueKind.String &&
+        value.TryGetProperty("id", out var id) &&
+        id.ValueKind == JsonValueKind.String;
+
+    // A legacy placeholder must not replace a SecretRef object whose id is still masked.
+    // Ordinary string fields may still store a mask literal.
+    private static bool ReplacesGatewayMask(JsonElement loaded, string? submitted)
+    {
+        if (!IsRedactionSentinel(submitted) || SameSentinel(loaded, submitted))
+            return false;
+
+        return loaded.ValueKind is JsonValueKind.Object or JsonValueKind.Array &&
+            ContainsGatewayMask(loaded);
+    }
+
+    private static bool ContainsGatewayMask(JsonElement node)
+    {
+        switch (node.ValueKind)
+        {
+            case JsonValueKind.String:
+                var text = node.GetString();
+                return IsNativeGatewayRedactionMask(text) || IsRedactionSentinel(text);
+            case JsonValueKind.Object:
+                foreach (var property in node.EnumerateObject())
+                {
+                    if (ContainsGatewayMask(property.Value))
+                        return true;
+                }
+
+                return false;
+            case JsonValueKind.Array:
+                foreach (var item in node.EnumerateArray())
+                {
+                    if (ContainsGatewayMask(item))
+                        return true;
+                }
+
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static bool LoadedValueIsSentinel(JsonElement loaded) =>
+        loaded.ValueKind == JsonValueKind.String &&
+        IsRedactionSentinel(loaded.GetString());
+
+    private static bool TryGetObjectId(JsonElement item, out string id)
+    {
+        id = "";
+        if (item.ValueKind != JsonValueKind.Object ||
+            !item.TryGetProperty("id", out var idElement) ||
+            idElement.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        id = idElement.GetString() ?? "";
+        return id.Length > 0;
+    }
+
+    private static bool TryFindArrayItemById(JsonElement array, string id, out JsonElement item)
+    {
+        foreach (var candidate in array.EnumerateArray())
+        {
+            if (TryGetObjectId(candidate, out var candidateId) &&
+                string.Equals(candidateId, id, StringComparison.Ordinal))
+            {
+                item = candidate;
+                return true;
+            }
+        }
+
+        item = default;
+        return false;
+    }
+
+    // Maps each id that names exactly one loaded entry to that entry's index.
+    private static Dictionary<string, int> IndexUniqueIds(JsonElement[] items)
+    {
+        var unique = new Dictionary<string, int>(StringComparer.Ordinal);
+        var duplicated = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < items.Length; index++)
+        {
+            if (EntryId(items[index]) is not { } id || duplicated.Contains(id))
+                continue;
+            if (!unique.TryAdd(id, index))
+            {
+                unique.Remove(id);
+                duplicated.Add(id);
+            }
+        }
+
+        return unique;
     }
 
     private static void SetPath(JsonNode node, string dotPath, JsonNode? value)
