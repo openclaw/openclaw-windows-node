@@ -1453,10 +1453,10 @@ widths of 768 pixels and below. The existing `agents.list` response supplies the
 selected agent's image and emoji, with no new request or copied identity.
 
 Welcome guidance, the Recent chats label, and the four starter prompts are
-bundled in the app's native `.resw` resources for all six supported languages.
-They match the current web welcome copy, but Windows owns its presentation and
-updates the strings with the app. No welcome RPC, catalog download, or Gateway
-upgrade is required. Clicking a suggestion sends its displayed text through the
+bundled in the app's native `.resw` resources for all seven supported languages.
+Windows follows the web welcome flow but ships its own translations with the app.
+No welcome RPC, catalog download, or Gateway upgrade is required.
+Clicking a suggestion sends its displayed text through the
 normal chat send path. Copy uses the app's startup UI language and the existing
 Windows resource fallback, independently of the connected Gateway version.
 
