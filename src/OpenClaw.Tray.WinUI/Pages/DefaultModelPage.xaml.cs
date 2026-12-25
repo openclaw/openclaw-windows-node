@@ -34,6 +34,8 @@ public sealed partial class DefaultModelPage : Page
     private IReadOnlyList<ModelProviderLoginOption>? _renderedLoginOptions;
     private bool _suppressProviderSelection;
     private Task? _providerDialogTask;
+    // The model IDs last written by discovery; user-typed IDs are never overwritten.
+    private string? _autoFilledModelIds;
 
     /// <summary>Initializes the page and attaches its view-owned model-provider dialog callbacks.</summary>
     public DefaultModelPage()
@@ -206,6 +208,17 @@ public sealed partial class DefaultModelPage : Page
         StartProviderSignInButton.IsEnabled = p.CanStartLogin;
         AddCustomProviderButton.IsEnabled = p.CanAddCustom;
 
+        string? discovery = p.ModelDiscovery switch
+        {
+            CustomModelDiscoveryState.Loading => LocalizationHelper.GetString("DefaultModelPage_CustomModelsDiscovering"),
+            CustomModelDiscoveryState.Found => LocalizationHelper.Format("DefaultModelPage_CustomModelsFoundFormat", p.DiscoveredModelCount),
+            CustomModelDiscoveryState.Empty => LocalizationHelper.GetString("DefaultModelPage_CustomModelsEmpty"),
+            CustomModelDiscoveryState.Failed => LocalizationHelper.GetString("DefaultModelPage_CustomModelsFailed"),
+            _ => null,
+        };
+        CustomModelDiscoveryText.Text = discovery ?? string.Empty;
+        CustomModelDiscoveryText.Visibility = discovery is null ? Visibility.Collapsed : Visibility.Visible;
+
         (string? status, bool isError) = FormatProviderStatus(p);
         ProviderStatusText.Text = status ?? string.Empty;
         ProviderStatusText.Visibility = status is null ? Visibility.Collapsed : Visibility.Visible;
@@ -353,13 +366,41 @@ public sealed partial class DefaultModelPage : Page
             AsyncEventHandlerGuard.Run(vm.Providers.StartLoginAsync, new AppLogger(), nameof(OnStartProviderSignIn));
     }
 
+    private string SelectedCustomApi() =>
+        (CustomProviderApiSelector.SelectedItem as ComboBoxItem)?.Tag as string ?? ModelProviderWire.OpenAiCompletionsApi;
+
+    private void OnCustomEndpointLostFocus(object sender, RoutedEventArgs e) => DiscoverCustomModels();
+
+    private void OnCustomProviderApiChanged(object sender, SelectionChangedEventArgs e) => DiscoverCustomModels();
+
+    private void DiscoverCustomModels()
+    {
+        // SelectionChanged also fires during InitializeComponent, before a view model is attached.
+        if (_viewModel is not { } vm)
+            return;
+        string baseUrl = CustomProviderBaseUrlBox.Text;
+        string api = SelectedCustomApi();
+        string apiKey = CustomProviderApiKeyBox.Password;
+        AsyncEventHandlerGuard.Run(async () =>
+        {
+            IReadOnlyList<string>? ids = await vm.Providers.DiscoverCustomModelsAsync(baseUrl, api, apiKey);
+            if (ids is null)
+                return;
+            string current = CustomProviderModelsBox.Text;
+            if (current.Trim().Length != 0 && !string.Equals(current, _autoFilledModelIds, StringComparison.Ordinal))
+                return;
+            _autoFilledModelIds = string.Join(", ", ids);
+            CustomProviderModelsBox.Text = _autoFilledModelIds;
+        }, new AppLogger(), nameof(DiscoverCustomModels));
+    }
+
     private void OnAddCustomProvider(object sender, RoutedEventArgs e)
     {
         if (_viewModel is not { } vm)
             return;
         string providerId = CustomProviderIdBox.Text;
         string baseUrl = CustomProviderBaseUrlBox.Text;
-        string api = (CustomProviderApiSelector.SelectedItem as ComboBoxItem)?.Tag as string ?? ModelProviderWire.OpenAiCompletionsApi;
+        string api = SelectedCustomApi();
         string apiKey = CustomProviderApiKeyBox.Password;
         string models = CustomProviderModelsBox.Text;
         AsyncEventHandlerGuard.Run(async () =>
@@ -368,6 +409,7 @@ public sealed partial class DefaultModelPage : Page
             CustomProviderApiKeyBox.Password = string.Empty;
             if (!added)
                 return;
+            _autoFilledModelIds = null;
             CustomProviderIdBox.Text = string.Empty;
             CustomProviderBaseUrlBox.Text = string.Empty;
             CustomProviderModelsBox.Text = string.Empty;
