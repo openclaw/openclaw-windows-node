@@ -44,8 +44,11 @@ internal static class UpdateReleasePolicy
     internal const string SecurityMarker =
         "<!-- openclaw-update: security-critical -->";
 
-    private static readonly System.Text.RegularExpressions.Regex MarkerShapePattern = new(
-        @"<!--\s*openclaw-update\s*:.*?-->",
+    // Counts marker openings rather than complete comments, so a marker comment that is
+    // split across lines or never closed still counts and fails classification closed
+    // instead of vanishing. Each exact marker contains exactly one opening.
+    private static readonly System.Text.RegularExpressions.Regex MarkerOpeningPattern = new(
+        @"<!--\s*openclaw-update\s*:",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase |
         System.Text.RegularExpressions.RegexOptions.Compiled);
 
@@ -70,7 +73,7 @@ internal static class UpdateReleasePolicy
         // classification closed rather than silently disappear from the counts above. A
         // valid ordinary marker combined with such a malformed marker would otherwise be
         // misread as an unambiguous "ordinary" release.
-        var totalMarkerLikeCount = MarkerShapePattern.Matches(release.Body).Count;
+        var totalMarkerLikeCount = MarkerOpeningPattern.Matches(release.Body).Count;
         if (totalMarkerLikeCount != ordinaryMarkerCount + securityMarkerCount)
         {
             return ReleaseSecurityClassification.Unverified;
@@ -218,8 +221,10 @@ internal static class UpdateCheckPipeline
     /// <summary>
     /// Applies extended-stable deferral to a completed check. Returns the outcome
     /// to offer, or null when the update is deferred. When an ordinary winner is
-    /// deferred, the newest eligible security-critical release is activated and
-    /// offered instead, so a newer ordinary release cannot hide it.
+    /// deferred, the newest eligible release that is not explicitly ordinary
+    /// (security-critical, or with a missing or ambiguous marker) is activated and
+    /// offered instead, so a newer ordinary release cannot hide an update that the
+    /// release policy keeps visible.
     /// </summary>
     public static UpdateCheckOutcome? ApplyGatewayPolicy(
         IUpdateCheckBoundary boundary,
@@ -233,20 +238,22 @@ internal static class UpdateCheckPipeline
         if (!CompanionUpdateSuppressionPolicy.ShouldSuppress(gatewayStatus, outcome))
             return outcome;
 
-        var security = SelectNewest(
+        // Only an explicit ordinary marker permits deferral; missing, duplicated or
+        // conflicting markers keep the update visible (docs/RELEASING.md).
+        var visible = SelectNewest(
             boundary,
             currentVersion,
             IsAlphaChannelEnabled,
-            release => UpdateReleasePolicy.Classify(release) ==
-                ReleaseSecurityClassification.Security);
-        if (security is null)
+            release => UpdateReleasePolicy.Classify(release) !=
+                ReleaseSecurityClassification.Ordinary);
+        if (visible is null)
             return null;
 
-        security.Activate();
+        visible.Activate();
         return new UpdateCheckOutcome(
             UpdateFound: true,
-            SelectedRelease: security,
-            ActivatedFallbackTag: security.TagName);
+            SelectedRelease: visible,
+            ActivatedFallbackTag: visible.TagName);
     }
 
     private static UpdateReleaseCandidate? SelectNewest(

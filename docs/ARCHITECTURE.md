@@ -121,8 +121,9 @@ coordinator does not start a check while its prompt or install is open. Such a
 skipped check keeps the known update's Available status through
 `UpdateBusyStatusPolicy`, so Remind Later does not leave a busy failure. When an
 extended-stable Gateway defers an ordinary winner,
-`UpdateCheckPipeline.ApplyGatewayPolicy` offers the newest eligible
-security-critical release instead, so a newer ordinary alpha cannot hide it. Store, development and Debug admission remains unchanged.
+`UpdateCheckPipeline.ApplyGatewayPolicy` offers the newest eligible release
+that is not explicitly ordinary instead (security-critical, or with a missing
+or ambiguous marker), so a newer ordinary alpha cannot hide it. Store, development and Debug admission remains unchanged.
 
 | Concern | Canonical owner | Status |
 | --- | --- | --- |

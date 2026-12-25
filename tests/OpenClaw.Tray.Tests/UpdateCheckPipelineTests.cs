@@ -71,6 +71,37 @@ public sealed class UpdateCheckPipelineTests
         Assert.Equal(ReleaseSecurityClassification.Unverified, classification);
     }
 
+    [Theory]
+    [InlineData("<!-- openclaw-update: ordinary -->\n<!-- openclaw-update:\nsecurity-critical -->")]
+    [InlineData("<!-- openclaw-update: ordinary -->\r\n<!-- openclaw-update:\r\nsecurity-critical -->")]
+    [InlineData("<!-- openclaw-update: ordinary -->\n<!--\nopenclaw-update:\nunknown\n-->")]
+    [InlineData("<!-- openclaw-update: ordinary -->\n<!-- openclaw-update: security-critical")]
+    [InlineData("<!-- openclaw-update: security-critical\n<!-- openclaw-update: ordinary -->")]
+    [InlineData("<!-- openclaw-update: <!-- openclaw-update: ordinary -->")]
+    public void Classify_SecondMarkerSplitOrUnterminated_IsUnverified(string body)
+    {
+        // A marker comment that spans lines or is never closed must still count, so an
+        // exact ordinary marker next to it is ambiguous and keeps the update visible
+        // (docs/RELEASING.md).
+        var release = Candidate("v2026.9.1", body: body);
+
+        var classification = UpdateReleasePolicy.Classify(release);
+
+        Assert.Equal(ReleaseSecurityClassification.Unverified, classification);
+    }
+
+    [Fact]
+    public void Classify_OrdinaryMarkerBesideUnrelatedMultilineComment_IsOrdinary()
+    {
+        var release = Candidate(
+            "v2026.9.1",
+            body: $"{UpdateReleasePolicy.OrdinaryMarker}\n<!-- reviewer note:\nnot a classification -->");
+
+        var classification = UpdateReleasePolicy.Classify(release);
+
+        Assert.Equal(ReleaseSecurityClassification.Ordinary, classification);
+    }
+
     [Fact]
     public void ShouldSuppress_OnlyTrustedOrdinaryExtendedStableUpdate()
     {

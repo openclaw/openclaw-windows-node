@@ -99,14 +99,58 @@ public sealed class Issue1642SelectionTests
         Assert.Equal(["v2026.11.4"], boundary.Activated);
     }
 
+    [Fact]
+    public async Task ExtendedStable_DeferredOrdinaryAlpha_OffersNewerUnclassifiedStableOverOlderSecurity()
+    {
+        // ClawSweeper's case: Companion 2026.12.8 with alpha enabled. v2026.12.16 has no
+        // classification marker, so the release policy keeps it visible even though the
+        // newer v2026.12.18-alpha.1 is explicitly ordinary and deferred.
+        using var environment = new EnvironmentScope("OPENCLAW_UPDATE_CHANNEL", "alpha");
+        var boundary = new ListBoundary(
+            ("v2026.12.9", Security, false, true),
+            ("v2026.12.16", "Release notes without a classification marker", false, true),
+            ("v2026.12.18-alpha.1", Ordinary, true, true));
+
+        var checkedOutcome = await UpdateCheckPipeline.CheckAsync(boundary, "2026.12.8");
+        Assert.Equal("v2026.12.18-alpha.1", checkedOutcome.SelectedRelease?.TagName);
+        boundary.Activated.Clear();
+
+        var offered = UpdateCheckPipeline.ApplyGatewayPolicy(
+            boundary, "2026.12.8", checkedOutcome, ExtendedStable);
+
+        Assert.NotNull(offered);
+        Assert.True(offered.UpdateFound);
+        Assert.Equal("v2026.12.16", offered.SelectedRelease?.TagName);
+        Assert.Equal("v2026.12.16", offered.ActivatedFallbackTag);
+        Assert.Equal(["v2026.12.16"], boundary.Activated);
+    }
+
     [Theory]
-    [InlineData(Ordinary)]
     [InlineData("Release notes without a classification marker")]
-    public async Task ExtendedStable_NoSecurityRelease_DefersWithoutActivating(string olderBody)
+    [InlineData("<!-- openclaw-update: ordinary --><!-- openclaw-update: security-critical -->")]
+    public async Task ExtendedStable_DeferredOrdinaryAlpha_KeepsUnverifiedReleaseVisible(string olderBody)
     {
         using var environment = new EnvironmentScope("OPENCLAW_UPDATE_CHANNEL", "alpha");
         var boundary = new ListBoundary(
             ("v2026.11.4", olderBody, false, true),
+            ("v2026.11.5-alpha.2", Ordinary, true, true));
+        var checkedOutcome = await UpdateCheckPipeline.CheckAsync(boundary, "2026.11.3");
+        boundary.Activated.Clear();
+
+        var offered = UpdateCheckPipeline.ApplyGatewayPolicy(
+            boundary, "2026.11.3", checkedOutcome, ExtendedStable);
+
+        Assert.NotNull(offered);
+        Assert.Equal("v2026.11.4", offered.SelectedRelease?.TagName);
+        Assert.Equal(["v2026.11.4"], boundary.Activated);
+    }
+
+    [Fact]
+    public async Task ExtendedStable_OnlyOrdinaryReleases_DefersWithoutActivating()
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_UPDATE_CHANNEL", "alpha");
+        var boundary = new ListBoundary(
+            ("v2026.11.4", Ordinary, false, true),
             ("v2026.11.5-alpha.2", Ordinary, true, true));
         var checkedOutcome = await UpdateCheckPipeline.CheckAsync(boundary, "2026.11.3");
         boundary.Activated.Clear();

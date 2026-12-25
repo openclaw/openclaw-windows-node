@@ -192,7 +192,7 @@ internal sealed class UpdateCoordinator(
                 if (!ReferenceEquals(offered, checkOutcome))
                 {
                     Logger.Info(
-                        $"Extended-stable Gateway deferred {checkOutcome.SelectedRelease?.TagName}; offering security release {offered.ActivatedFallbackTag}");
+                        $"Extended-stable Gateway deferred {checkOutcome.SelectedRelease?.TagName}; offering {offered.ActivatedFallbackTag}, which is not marked ordinary");
                 }
                 checkOutcome = offered;
             }
