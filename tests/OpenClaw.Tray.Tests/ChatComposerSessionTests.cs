@@ -11,11 +11,48 @@ namespace OpenClaw.Tray.Tests;
 /// <summary>
 /// Characterization tests for <see cref="ChatComposerSession"/> and
 /// <see cref="ChatComposerFactory"/>: exactly-once disposal cascading to both the
-/// view model and controller, and that the factory itself is stateless (starts no
-/// background work and produces an independent session per call).
+/// view model and controller, and that the factory starts no background work and
+/// produces independent drafts while retaining app-session folder disclosure.
 /// </summary>
 public sealed class ChatComposerSessionTests
 {
+    [Fact]
+    public void FolderDisclosureSurvivesNavigationAndNewMountsWithoutSavingPolicy()
+    {
+        var dispatcher = new RecordingUiDispatcher();
+        using var temp = new TempDirectory();
+        var settings = new SettingsManager(temp.Path);
+        settings.SaveOrThrow();
+        using var store = new SettingsStore(settings, dispatcher);
+        var commands = new FakeAppCommands();
+        var status = new SandboxStatusStore();
+        var folders = new SandboxFolderAccessService(store, commands, status,
+            () => new OpenClaw.Shared.Mxc.MxcRequestContext
+            {
+                WindowsDirectory = @"C:\Windows", SystemDirectory = @"C:\Windows\System32",
+                UserFolders = [], ProtectedPaths = [],
+            });
+        var factory = new ChatComposerFactory(dispatcher, store, status, folders);
+        var provider = new FakeChatDataProviderForComposerTests();
+        var host = new ChatComposerHostActions(null, null, null, null);
+        var path = Path.Combine(temp.Path, "settings.json");
+        var before = File.ReadAllBytes(path);
+        using (var first = factory.Create(provider, host, false))
+        {
+            Assert.True(first.FolderAccess!.FoldersExpanded);
+            first.FolderAccess.SetFoldersExpanded(false);
+            first.ApplyInputs(MakeInputs("other"));
+            Assert.False(first.FolderAccess.FoldersExpanded);
+        }
+        using var next = factory.Create(provider, host, false);
+        Assert.False(next.FolderAccess!.FoldersExpanded);
+        next.FolderAccess.SetFoldersExpanded(true);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.Equal(0, commands.NotifySettingsSavedCount);
+        using var freshApp = new ChatComposerFactory(dispatcher, store, status, folders).Create(provider, host, false);
+        Assert.True(freshApp.FolderAccess!.FoldersExpanded);
+    }
+
     private static ChatComposerInputs MakeInputs(string threadId) =>
         new(
             "connected",

@@ -7,6 +7,9 @@ using OpenClaw.Chat;
 using OpenClaw.Shared;
 using OpenClaw.Shared.Sessions;
 using OpenClawTray.Helpers;
+using OpenClawTray.Presentation;
+using OpenClawTray.Services;
+using OpenClawTray.Windows;
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -164,7 +167,53 @@ public static class ReactorChatHostExtensions
             SpeechTargetChanged: onSpeechTargetChanged,
             SessionCreated: onSessionCreated,
             SessionPromoted: onSessionPromoted,
-            ComposerChanged: onComposerChanged);
+            ComposerChanged: onComposerChanged,
+            SystemToolsSettingsNavigation: async () =>
+            {
+                var app = (App)Application.Current;
+                if (!await ((IAppCommands)app).TryNavigateAsync("permissions") ||
+                    app.ActiveHubWindow is not WorkspaceWindow { IsSettingsVisible: true, SettingsView: { } settings })
+                    throw new InvalidOperationException(LocalizationHelper.GetString("SharedFolders_SettingsUnavailable"));
+                settings.RevealSearchTarget(new(HubSearchTargetKind.Page, "permissions", "SystemRun"));
+            },
+            FolderPickerRequest: async () =>
+            {
+                if (target.XamlRoot?.ContentIslandEnvironment.AppWindowId is not { } windowId)
+                    throw new InvalidOperationException("The chat window is not available for folder selection.");
+                var picker = new global::Windows.Storage.Pickers.FolderPicker
+                {
+                    SuggestedStartLocation = global::Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+                };
+                picker.FileTypeFilter.Add("*");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, Microsoft.UI.Win32Interop.GetWindowFromWindowId(windowId));
+                using var modal = beginModal?.Invoke();
+                return (await picker.PickSingleFolderAsync())?.Path;
+            },
+            ConfirmFolderAccessRemovalAsync: async path =>
+            {
+                if (target.XamlRoot is null)
+                    throw new InvalidOperationException("The chat window is not available for folder access confirmation.");
+                var dialog = new ContentDialog
+                {
+                    Title = LocalizationHelper.GetString("SharedFolders_RemoveTitle"),
+                    Content = new StackPanel
+                    {
+                        Spacing = 12,
+                        Children =
+                        {
+                            new TextBlock { Text = path, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+                            new TextBlock { Text = LocalizationHelper.GetString("SharedFolders_RemoveBody"), TextWrapping = TextWrapping.Wrap },
+                            new TextBlock { Text = LocalizationHelper.GetString("SharedFolders_RemoveLimitations"), TextWrapping = TextWrapping.Wrap, FontSize = 12 },
+                        },
+                    },
+                    PrimaryButtonText = LocalizationHelper.GetString("SharedFolders_RemoveConfirm"),
+                    CloseButtonText = LocalizationHelper.GetString("SessionActionPrompt_CancelLabel"),
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = target.XamlRoot,
+                };
+                using var modal = beginModal?.Invoke();
+                return await dialog.ShowAsync() == ContentDialogResult.Primary;
+            });
         return composerFactory.Create(provider, hostActions, initialMuted);
     }
 

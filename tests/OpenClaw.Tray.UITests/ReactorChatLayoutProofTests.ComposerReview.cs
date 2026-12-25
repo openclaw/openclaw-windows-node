@@ -1,5 +1,7 @@
 // Mounted regressions for the composer review: resource lifetime, ring geometry,
 // translated popup layout, and bounded transcript composition.
+extern alias TrayRuntime;
+
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -11,14 +13,205 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using OpenClawTray.Chat;
 using OpenClawTray.Helpers;
+using OpenClawTray.Presentation;
+using OpenClawTray.Services;
+using OpenClaw.TestSupport;
 using System.Runtime.InteropServices.WindowsRuntime;
 using static OpenClaw.Tray.UITests.TestSupport;
 using ShapePath = Microsoft.UI.Xaml.Shapes.Path;
+using FluentIconCatalog = TrayRuntime::OpenClawTray.Helpers.FluentIconCatalog;
 
 namespace OpenClaw.Tray.UITests;
 
 public sealed partial class ReactorChatLayoutProofTests
 {
+    [Theory]
+    [InlineData("Light")]
+    [InlineData("Dark")]
+    [InlineData("HighContrast")]
+    public async Task SharedFolderAccents_TrackReadinessAndKeepUpdatedNavigation(string theme)
+    {
+        using var directory = new OpenClaw.TestSupport.TempDirectory();
+        var settings = new SettingsManager(directory.Path)
+        {
+            EnableNodeMode = true,
+            NodeSystemRunEnabled = true,
+            SandboxCustomFolders =
+            [
+                new() { Path = @"D:\Design lab", Access = OpenClaw.Shared.SandboxFolderAccess.ReadWrite },
+                new() { Path = @"D:\Reports", Access = OpenClaw.Shared.SandboxFolderAccess.ReadOnly },
+                new() { Path = @"D:\Archive", Access = OpenClaw.Shared.SandboxFolderAccess.ReadWrite },
+                new() { Path = @"D:\Retired", Access = OpenClaw.Shared.SandboxFolderAccess.ReadWrite },
+            ],
+        };
+        var status = new SandboxStatusStore();
+        // Synthetic probe input proves native presentation, not MXC availability on this host.
+        status.Publish(new(true, false, true, [], isolationTier: "base-container", supportsProtectedPathDenies: true));
+        settings.SaveOrThrow();
+        using var environment = new EnvironmentScope("OPENCLAW_PROOF_THEME", theme);
+        var navigated = false;
+        await WithChatAsync(800, async (surface, host, session, _) =>
+        {
+            Border Card() => FindDescendants<Border>(host).First(control =>
+                AutomationProperties.GetAutomationId(control) == "ChatSharedFolder");
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
+                session.FolderAccess is { Busy: false, Folders.IsReady: true },
+                "shared folder context initialized"));
+            await ui.RunOnUIAsync(() => session.FolderAccess!.RevokeAsync(@"D:\Retired"));
+            await ui.RunOnUIAsync(() => Assert.False(session.FolderAccess!.HasError, session.FolderAccess.Notice));
+            const string png = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAeSURBVChTY4iuv/YfH2ZAF0DHVFDwaaX1f3yYDgoArv+wgQZn710AAAAASUVORK5CYII=";
+            await ui.RunOnUIAsync(() => session.ViewModel.AddAttachments(
+            [
+                new() { FileName = "notes.txt", MimeType = "text/plain", Content = "dGVzdA==" },
+                new() { Type = "image", FileName = "chart.png", MimeType = "image/png", Content = png },
+            ]));
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
+                FindDescendants<Button>(host).Any(button =>
+                    AutomationProperties.GetAutomationId(button) == "ChatFolderAccessUpdated"),
+                "saved-change shield is rendered"));
+            await ui.RunOnUIAsync(() =>
+            {
+                var button = FindControl<Button>(host, "ChatFolderAccessUpdated");
+                Assert.Equal("Sandbox updated", FindControl<TextBlock>(host, "ChatFolderAccessUpdatedLabel").Text);
+                Assert.DoesNotContain(FindDescendants<TextBlock>(button), text => text.Text.Contains("View", StringComparison.Ordinal));
+                Assert.True(button.IsTabStop && button.IsEnabled);
+                Assert.Contains(FindDescendants<TextBlock>(FindControl<ToggleButton>(host, "ChatFoldersToggle")),
+                    text => text.Text == "\uE70D");
+                var disclosure = FindControl<ToggleButton>(host, "ChatFoldersToggle");
+                var disclosureSurface = Assert.Single(FindDescendants<Border>(disclosure),
+                    border => border.Name == "TaskDisclosureSurface");
+                Assert.InRange(disclosureSurface.CornerRadius.TopLeft, 4, 10);
+                Assert.True(disclosureSurface.CornerRadius.TopLeft < disclosure.ActualHeight / 2);
+                Assert.True(VisualStateManager.GoToState(disclosure, "PointerOver", false));
+                var shield = Assert.Single(FindDescendants<Button>(host), candidate =>
+                    AutomationProperties.GetAutomationId(candidate) == "ChatComposerSandbox");
+                Assert.InRange(shield.ActualWidth, 32, 40);
+                Assert.Contains(@"D:\Retired", AutomationProperties.GetName(button));
+                Assert.DoesNotContain(FindDescendants<TextBlock>(button),
+                    text => text.Text == FluentIconCatalog.Sandbox || text.Text == FluentIconCatalog.SandboxOn);
+                var shieldPosition = shield.TransformToVisual(host).TransformPoint(default);
+                var feedbackPosition = button.TransformToVisual(host).TransformPoint(default);
+                Assert.InRange(feedbackPosition.Y - shieldPosition.Y, -4, 4);
+                Assert.InRange(feedbackPosition.X - shieldPosition.X - shield.ActualWidth, 0, 12);
+                Assert.True(FindDescendants<Button>(Card()).Single()
+                    .Focus(FocusState.Keyboard));
+            });
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
+                theme == "HighContrast"
+                    ? Card().BorderBrush is SolidColorBrush card
+                        && FindControl<Button>(host, "ChatComposerSandbox").BorderBrush is SolidColorBrush shield
+                        && card.Color.A != 0 && card.Color == shield.Color
+                    : Card().BorderBrush is LinearGradientBrush,
+                "verified keyboard-focused card border"));
+            await ui.RunOnUIAsync(() =>
+            {
+                var button = FindControl<Button>(host, "ChatComposerSandbox");
+                if (theme == "HighContrast")
+                {
+                    var solid = Assert.IsType<SolidColorBrush>(button.BorderBrush);
+                    Assert.NotEqual((byte)0, solid.Color.A);
+                    Assert.Equal(solid.Color,
+                        Assert.IsType<SolidColorBrush>(Card().BorderBrush).Color);
+                }
+                else
+                {
+                    var gradient = Assert.IsType<LinearGradientBrush>(button.BorderBrush);
+                    Assert.True(gradient.GradientStops.Select(stop => stop.Color).Distinct().Count() >= 3);
+                    Assert.InRange(gradient.Opacity, 0.5, 0.8);
+                }
+                Assert.Equal(3, settings.SandboxCustomFolders!.Count);
+                Assert.Equal(Draft, session.ViewModel.Draft);
+            });
+            await CaptureAsync(surface, $"shared-folder-verified-synthetic-{theme.ToLowerInvariant()}");
+            var saved = File.ReadAllBytes(Path.Combine(directory.Path, "settings.json"));
+            void ToggleFolders()
+            {
+                var peer = new Microsoft.UI.Xaml.Automation.Peers.ToggleButtonAutomationPeer(
+                    FindControl<ToggleButton>(host, "ChatFoldersToggle"));
+                ((Microsoft.UI.Xaml.Automation.Provider.IToggleProvider)peer
+                    .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Toggle)).Toggle();
+            }
+            await ui.RunOnUIAsync(ToggleFolders);
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
+                !session.FolderAccess!.FoldersExpanded
+                && !FindDescendants<FrameworkElement>(host).Any(element =>
+                    AutomationProperties.GetAutomationId(element) is "ChatSharedFolder" or "ChatFoldersOverflow")
+                && FindControl<ToggleButton>(host, "ChatFoldersToggle").IsChecked == false,
+                "collapsed folders hide their cards and overflow"));
+            await ui.RunOnUIAsync(() =>
+            {
+                Assert.Single(FindDescendants<FrameworkElement>(host), element =>
+                    AutomationProperties.GetAutomationId(element) == "ChatAttachmentImage");
+                Assert.Single(FindDescendants<FrameworkElement>(host), element =>
+                    AutomationProperties.GetAutomationId(element) == "ChatAttachmentChip");
+                Assert.Equal(saved, File.ReadAllBytes(Path.Combine(directory.Path, "settings.json")));
+                Assert.Contains(FindDescendants<TextBlock>(FindControl<ToggleButton>(host, "ChatFoldersToggle")),
+                    text => text.Text == "\uE70E");
+                Assert.True(VisualStateManager.GoToState(
+                    FindControl<ToggleButton>(host, "ChatFoldersToggle"), "PointerOver", false));
+                Assert.Equal(2, session.ViewModel.PendingAttachments.Count);
+                Assert.Equal(Draft, session.ViewModel.Draft);
+                Assert.Equal(@"D:\Retired", session.FolderAccess!.UpdatedPath);
+            });
+            await CaptureAsync(surface, $"shared-folder-collapsed-synthetic-{theme.ToLowerInvariant()}");
+            await ui.RunOnUIAsync(ToggleFolders);
+            await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
+                session.FolderAccess!.FoldersExpanded &&
+                FindDescendants<FrameworkElement>(host).Count(element =>
+                    AutomationProperties.GetAutomationId(element) == "ChatSharedFolder") == 2,
+                "folder cards restore without changing attachments or policy"));
+            var version = status.Current.Version;
+            foreach (var unavailable in new[] { SandboxStatus.Disabled, SandboxStatus.Checking,
+                SandboxStatus.Unavailable, SandboxStatus.Compatibility })
+            {
+                await ui.RunOnUIAsync(() => session.ViewModel.ApplySandboxStatus(new(++version, unavailable)));
+                await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
+                    session.ViewModel.SandboxStatus == unavailable
+                    && FindControl<Button>(host, "ChatComposerSandbox").BorderBrush is SolidColorBrush
+                    && Card().BorderBrush is SolidColorBrush,
+                    $"neutral borders for {unavailable}"));
+            }
+            await CaptureAsync(surface, $"shared-folder-unavailable-synthetic-{theme.ToLowerInvariant()}");
+            await ui.RunOnUIAsync(() =>
+            {
+                var button = FindControl<Button>(host, "ChatFolderAccessUpdated");
+                var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button);
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer
+                    .GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+                Assert.True(navigated);
+                Assert.Equal(@"D:\Retired", session.FolderAccess!.Folders.RequestedRevealPath);
+                Assert.Null(session.FolderAccess.UpdatedPath);
+                Assert.Equal(3, settings.SandboxCustomFolders!.Count);
+            });
+        }, sandboxSettings: settings, sandboxStatus: status, onSandboxSettings: () => navigated = true,
+            foldersFactory: (store, probe) => new(store, new SharedFolderProofCommands(), probe,
+                () => new OpenClaw.Shared.Mxc.MxcRequestContext
+                {
+                    WindowsDirectory = @"C:\Windows", SystemDirectory = @"C:\Windows\System32",
+                    UserFolders = [], ProtectedPaths = [],
+                }),
+            confirmFolderRemoval: _ => Task.FromResult(true));
+    }
+
+    private sealed class SharedFolderProofCommands : IAppCommands
+    {
+        public void NotifySettingsSaved() { }
+        public void Navigate(string pageTag) => throw new NotSupportedException();
+        public Task<bool> TryNavigateAsync(string pageTag, string? chatSessionKey = null) => throw new NotSupportedException();
+        public void OpenDashboard(string? path = null) => throw new NotSupportedException();
+        public Task<bool> TryOpenDashboardAsync(string? path = null) => throw new NotSupportedException();
+        public void Reconnect() => throw new NotSupportedException();
+        public void Disconnect() => throw new NotSupportedException();
+        public void ShowVoiceOverlay() => throw new NotSupportedException();
+        public void CheckForUpdates() => throw new NotSupportedException();
+        public void ShowOnboarding() => throw new NotSupportedException();
+        public void ShowLocalAiSetup() => throw new NotSupportedException();
+        public void ShowGatewayWizard() => throw new NotSupportedException();
+        public void ShowConnectionStatus() => throw new NotSupportedException();
+        public Task<bool> ApplyAutoStart(SettingsWriteOrigin origin, bool autoStart) => throw new NotSupportedException();
+        public Task<bool> ResendOpenTelemetryProbeAsync() => throw new NotSupportedException();
+    }
+
     [Fact]
     public async Task ComposerDraft_DispatchClearsNativeTextAndSessionSwitchRestoresOnlyItsOwnDraft()
     {
