@@ -6628,6 +6628,8 @@
   <data name="Onboarding_AiSetup_Rejected" xml:space="preserve"><value>提供者無法啟用此模型。請重新整理以重新選擇。</value></data>
   <data name="Onboarding_AiSetup_Unsupported" xml:space="preserve"><value>此 Gateway 不支援此 AI 設定流程。請使用傳統設定。</value></data>
   <data name="Onboarding_AiSetup_Uncertain" xml:space="preserve"><value>設定結果尚未確認。請在 Gateway 重新連線後重新整理，或取消目前的工作階段。不會啟動另一次啟用。</value></data>
+  <data name="Onboarding_AiSetup_UnconfirmedSavedSetupChanged" xml:space="preserve"><value>設定結果尚未確認。已儲存的 AI 設定在這次嘗試期間已變更。不會啟動另一次啟用。</value></data>
+  <data name="Onboarding_AiSetup_UnconfirmedModelAlreadyConfigured" xml:space="preserve"><value>設定結果尚未確認。這次嘗試之前已設定模型，因此已儲存的 AI 設定無法確認結果。不會啟動另一次啟用。</value></data>
   <data name="Onboarding_AiSetup_AdminRequired" xml:space="preserve"><value>AI 設定需要具有管理員權限的已連線操作員。請完成配對後重新整理。</value></data>
   <data name="Onboarding_AiSetup_Failed" xml:space="preserve"><value>AI 設定無法繼續。請檢查 Gateway 連線後重新整理。</value></data>
   <data name="Onboarding_AiSetup_VerificationFailed" xml:space="preserve"><value>所選模型未通過驗證。設定尚未完成。</value></data>
