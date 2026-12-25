@@ -3229,9 +3229,13 @@ public class OpenClawGatewayClientTests
         public int ChatFrames => Volatile.Read(ref _chatFrames);
         // When set, the write is held until the request token fires and is then reported as not started.
         public Func<CancellationToken, Task>? HoldBeforeWrite { get; set; }
+        // When set, the next frame starts its write, which no longer observes the request token, and the frame
+        // reaches the wire when this task completes; a fault of this task faults the write.
+        public Task? HoldAdmittedWrite { get; set; }
+        public TaskCompletionSource AdmittedWriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        protected override async Task<GenerationBoundSendOutcome> SendRawWithOutcomeAsync(
-            string message, long generation, CancellationToken cancellationToken)
+        protected override async Task<GenerationBoundSendOutcome> SendGenerationBoundFrameAsync(
+            string message, long generation, TaskCompletionSource? writeStarted, CancellationToken cancellationToken)
         {
             if (HoldBeforeWrite is { } hold)
             {
@@ -3243,7 +3247,13 @@ public class OpenClawGatewayClientTests
                 if (frame.RootElement.TryGetProperty("method", out var method) && method.GetString() == "openclaw.chat")
                     Interlocked.Increment(ref _chatFrames);
             }
-            return await base.SendRawWithOutcomeAsync(message, generation, cancellationToken);
+            if (HoldAdmittedWrite is not { } admitted)
+                return await base.SendGenerationBoundFrameAsync(message, generation, writeStarted, cancellationToken);
+            HoldAdmittedWrite = null;
+            writeStarted?.TrySetResult();
+            AdmittedWriteStarted.TrySetResult();
+            await admitted;
+            return await base.SendGenerationBoundFrameAsync(message, generation, null, CancellationToken.None);
         }
     }
 
@@ -3363,6 +3373,61 @@ public class OpenClawGatewayClientTests
         Assert.Equal("UNAVAILABLE", code);
         Assert.Equal(GatewayRequestErrors.SystemAgentInferenceUnavailable, detail);
         Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Fact]
+    public async Task BoundedRequest_BoundWriteWait_DeadlineDuringAdmittedWrite_ReportsUnknownOutcome_AndTheFrameStillFinishes()
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        var clock = new ManualTimeProvider();
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HoldAdmittedWrite = write.Task;
+
+        var send = client.SendBoundedRequestOnConnectionAsync(
+            "openclaw.chat", new { sessionId = "s" }, client.SessionMutationConnectionEpoch!.Value,
+            TimeSpan.FromSeconds(30), clock, CancellationToken.None, boundWriteWait: true);
+        await client.AdmittedWriteStarted.Task.WaitAsync(StepTimeout);
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        var unknown = await Assert.ThrowsAsync<GatewayRequestOutcomeUnknownException>(() => send.WaitAsync(StepTimeout));
+        Assert.Equal(GatewayRequestOutcomeUnknownReason.DeadlineExpired, unknown.Reason);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        // The write the caller left finishes on the shared socket, once.
+        write.SetResult();
+        Assert.Equal("openclaw.chat", ReadRequestMethod(await server.ReceiveTextAsync().WaitAsync(StepTimeout)));
+        Assert.Equal(1, client.ChatFrames);
+    }
+
+    [Theory]
+    [InlineData(SessionViewerPresence.Method)]
+    [InlineData(SessionViewerFocus.Method)]
+    [InlineData(NewChatShown.Method)]
+    public async Task ChatOpenSignals_StopWaitingForAnAdmittedWrite_WhenTheCallerCancels(string method)
+    {
+        var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+        using var _ = server; using var __ = identity; using var ___ = client;
+        helper.SetAdvertisedMethods([SessionViewerPresence.Method, SessionViewerFocus.Method, NewChatShown.Method]);
+        using var caller = new CancellationTokenSource();
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HoldAdmittedWrite = write.Task;
+        var epoch = client.SessionMutationConnectionEpoch!.Value;
+        var chats = SessionViewerDeclaration.Create([new("agent:main:main", "main")]);
+
+        var send = method switch
+        {
+            SessionViewerPresence.Method => client.DeclareSessionViewersAsync(chats, epoch, caller.Token),
+            SessionViewerFocus.Method => client.ReportSessionViewersFocusedAsync(chats, epoch, caller.Token),
+            _ => client.ReportNewChatShownAsync(NewChatTarget.Create("main")!, epoch, caller.Token),
+        };
+        await client.AdmittedWriteStarted.Task.WaitAsync(StepTimeout);
+        caller.Cancel();
+
+        var unknown = await Assert.ThrowsAsync<GatewayRequestOutcomeUnknownException>(() => send.WaitAsync(StepTimeout));
+        Assert.Equal(GatewayRequestOutcomeUnknownReason.Cancelled, unknown.Reason);
+        Assert.Equal(0, helper.GetPendingRequestCount());
+        write.SetResult();
+        Assert.Equal(method, ReadRequestMethod(await server.ReceiveTextAsync().WaitAsync(StepTimeout)));
     }
 
     [Fact]
@@ -3671,6 +3736,12 @@ public class OpenClawGatewayClientTests
         using var document = JsonDocument.Parse(request);
         return document.RootElement.GetProperty("id").GetString()
             ?? throw new InvalidOperationException("Gateway request did not include an id.");
+    }
+
+    private static string? ReadRequestMethod(string request)
+    {
+        using var document = JsonDocument.Parse(request);
+        return document.RootElement.GetProperty("method").GetString();
     }
 
     [Fact]
