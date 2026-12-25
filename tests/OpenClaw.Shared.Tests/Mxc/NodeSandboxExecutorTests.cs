@@ -5,6 +5,7 @@ using Microsoft.Win32.SafeHandles;
 using OpenClaw.Shared.Mxc;
 using OpenClaw.Shared.FileTransfer;
 using OpenClaw.Shared.Telemetry;
+using OpenClaw.TestSupport;
 using Xunit;
 
 namespace OpenClaw.Shared.Tests.Mxc;
@@ -44,6 +45,156 @@ public sealed class NodeSandboxExecutorTests : IDisposable
         new(policy, () => SettingsDirectory, availability ?? (() => Supported), spawn: spawn,
             probe: probe ?? (_ => MxcAvailabilityTests.BaseProbe()), scratchRoot: Runs,
             contextProvider: () => _context, fileWorker: _worker, logger: logger);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposedExecutorRejectsCommandsAndFilesBeforePlatformLookup(bool fileOperation)
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_TRAY_LOCALAPPDATA_DIR", null);
+        var before = Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories).Order().ToArray();
+        var calls = 0;
+        using var executor = new NodeSandboxExecutor(new(new SettingsData()), () => SettingsDirectory,
+            () => throw new InvalidOperationException("No native probe may run."),
+            spawn: _ => throw new InvalidOperationException("No spawn may run."))
+        {
+            PlatformScratchRootProvider = () => { calls++; throw new IOException("No package lookup may run."); },
+        };
+        executor.Dispose();
+        if (fileOperation)
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => executor.RunFileAsync(Noop()));
+        else
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => new MxcCommandRunner(executor).RunAsync(Command));
+        Assert.Equal(0, calls);
+        Assert.Equal(before, Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories).Order());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task PlatformRootFailureIsDeferredAndDeniesCommandsAndFilesBeforeNativeEffects(bool fileOperation, bool invalidPath)
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_TRAY_LOCALAPPDATA_DIR", null);
+        var before = Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories).Order().ToArray();
+        var calls = 0;
+        var availabilityCalls = 0;
+        using var executor = new NodeSandboxExecutor(new(new SettingsData()), () => SettingsDirectory,
+            () => { availabilityCalls++; throw new InvalidOperationException("No native probe may run."); },
+            spawn: _ => throw new InvalidOperationException("No spawn may run."),
+            probe: _ => throw new InvalidOperationException("No native admission may run."), fileWorker: _worker)
+        {
+            PlatformScratchRootProvider = () => { calls++; return invalidPath ? "relative" : throw new IOException("Package lookup failed."); },
+        };
+        Assert.Equal(0, calls);
+        var runner = new MxcCommandRunner(executor);
+        // More than the executor's sixteen cleanup reservations must not leak capacity.
+        const int attempts = 17;
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            if (fileOperation)
+            {
+                var error = await Assert.ThrowsAsync<NodeSandboxExecutionException>(() => executor.RunFileAsync(
+                    new FixedFileWorkload<bool>((_, _) => throw new InvalidOperationException("No file IO may run."), 0)));
+                Assert.Equal(NodeToolErrorCategory.SandboxDenied, error.Category);
+                Assert.Equal(NodeToolExecutionMode.Sandbox, error.ExecutionMode);
+            }
+            else
+            {
+                var result = await runner.RunAsync(Command);
+                Assert.Equal(NodeToolErrorCategory.SandboxDenied, result.ErrorCategory);
+                Assert.Equal(NodeToolExecutionMode.Sandbox, result.ExecutionMode);
+            }
+        }
+        Assert.Equal(attempts, calls);
+        Assert.Equal(0, availabilityCalls);
+        Assert.Null(_worker.LastLease);
+        Assert.Equal(before, Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories).Order());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    [InlineData("\t")]
+    public async Task NullPlatformRootWithBlankOverrideReachesOrdinaryDefaultAdmission(string? overrideRoot)
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_TRAY_LOCALAPPDATA_DIR", overrideRoot);
+        var calls = 0;
+        var availabilityCalls = 0;
+        using var executor = new NodeSandboxExecutor(new(new SettingsData()), () => SettingsDirectory,
+            () => { availabilityCalls++; throw new NotSupportedException("Stop before any default-root mutation."); })
+        {
+            PlatformScratchRootProvider = () => { calls++; return null; },
+        };
+        var result = await new MxcCommandRunner(executor).RunAsync(Command);
+        Assert.Contains("Stop before any default-root mutation", result.Stderr);
+        Assert.Equal(1, calls);
+        Assert.Equal(1, availabilityCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExplicitScratchOrLocalAppDataOverrideSkipsPlatformLookup(bool constructorOverride)
+    {
+        var local = Path.Combine(_root, "override");
+        using var environment = new EnvironmentScope("OPENCLAW_TRAY_LOCALAPPDATA_DIR", local);
+        var expected = constructorOverride ? Runs : Path.Combine(local, "OpenClawMxc", "Runs");
+        string? launchedScratch = null;
+        using var executor = new NodeSandboxExecutor(new(new SettingsData()), () => SettingsDirectory,
+            () => Supported, spawn: request =>
+            {
+                launchedScratch = request.WorkingDirectory;
+                return Task.FromResult<IMxcProcess>(new MxcCommandRunnerTests.FakeProcess());
+            }, probe: _ => MxcAvailabilityTests.BaseProbe(), scratchRoot: constructorOverride ? Runs : null,
+            contextProvider: () => _context)
+        {
+            PlatformScratchRootProvider = () => throw new InvalidOperationException("An explicit override must win."),
+        };
+        environment.Set("OPENCLAW_TRAY_LOCALAPPDATA_DIR", null);
+        var result = await new MxcCommandRunner(executor).RunAsync(Command);
+        Assert.Equal(0, result.ExitCode);
+        Assert.StartsWith(expected + Path.DirectorySeparatorChar, launchedScratch!);
+        Assert.Empty(Directory.GetFileSystemEntries(expected));
+    }
+
+    [Fact]
+    public async Task OnePlatformRootPerOperationBindsScratchWorkerCacheUploadsAndCleanup()
+    {
+        using var environment = new EnvironmentScope("OPENCLAW_TRAY_LOCALAPPDATA_DIR", null);
+        var roots = new[] { Path.Combine(_root, "package-one", "Runs"), Path.Combine(_root, "package-two", "Runs") };
+        var calls = 0;
+        string? launchedScratch = null;
+        using var executor = new NodeSandboxExecutor(new(new SettingsData()), () => SettingsDirectory,
+            () => Supported, spawn: request =>
+            {
+                launchedScratch = request.WorkingDirectory;
+                return Task.FromResult<IMxcProcess>(new MxcCommandRunnerTests.FakeProcess());
+            }, probe: _ => MxcAvailabilityTests.BaseProbe(), contextProvider: () => _context, fileWorker: _worker)
+        {
+            PlatformScratchRootProvider = () => roots[calls++],
+        };
+        Assert.Equal(0, calls);
+        foreach (var root in roots)
+        {
+            var cache = Path.Combine(Path.GetDirectoryName(root)!, "FileWorkerCache");
+            Assert.True(await executor.RunFileAsync(new FixedFileWorkload<bool>((io, _) =>
+            {
+                Assert.StartsWith(root + Path.DirectorySeparatorChar, launchedScratch!);
+                Assert.Equal(cache, _worker.LastCacheRoot);
+                Assert.Contains(root, io.Resources!.DataAccess.ExecutorPrivatePaths);
+                Assert.Contains(cache, io.Resources.DataAccess.ExecutorPrivatePaths);
+                Assert.Equal(Path.GetDirectoryName(root), Path.GetDirectoryName(io.FileInvocation!.UploadRoot));
+                Assert.StartsWith("Uploads-", Path.GetFileName(io.FileInvocation.UploadRoot));
+                return Task.FromResult(true);
+            }, 0) { Invocation = new(FileOperation.Upload), ReserveUpload = _ => null }));
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+            Assert.True(_worker.LastLease!.Disposed);
+        }
+        Assert.Equal(roots.Length, calls);
+        Assert.False(Directory.Exists(Runs));
+    }
 
     [Fact]
     public async Task ManagedWriteIsAdmittedBeforeLaunchWithoutGrantingLegacyPathOrParent()
@@ -860,13 +1011,17 @@ public sealed class NodeSandboxExecutorTests : IDisposable
         internal string Root { get; }
         internal string Image => Path.Combine(Root, "OpenClaw.FileWorker.exe");
         internal WorkerLease? LastLease { get; private set; }
+        internal string? LastCacheRoot { get; private set; }
         internal WorkerResolver(string root)
         {
             Root = Directory.CreateDirectory(root).FullName;
             File.WriteAllBytes(Image, [0]);
         }
-        public FixedFileWorkerLease Resolve(string? ownedPayloadDirectory = null, CancellationToken ct = default) =>
-            LastLease = new(Root, Image);
+        public FixedFileWorkerLease Resolve(string? ownedPayloadDirectory = null, CancellationToken ct = default)
+        {
+            LastCacheRoot = ownedPayloadDirectory;
+            return LastLease = new(Root, Image);
+        }
     }
 
     private sealed class PreparingResolver : IFixedFileWorkerResolver

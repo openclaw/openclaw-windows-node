@@ -26,7 +26,8 @@ public sealed class NodeSandboxExecutor : IDisposable
     private readonly Func<MxcAvailability> _availability;
     private readonly Func<MxcRequestContext> _context;
     private readonly IFixedFileWorkerResolver? _fileWorker;
-    private readonly string _scratchRoot;
+    private readonly string? _scratchRoot;
+    private readonly string? _localAppDataOverride;
     private readonly IOpenClawLogger _logger;
     private readonly MxcOperationCleanup _cleanup;
     private readonly object _ownedTasksGate = new();
@@ -38,6 +39,13 @@ public sealed class NodeSandboxExecutor : IDisposable
     // Clock for the per-command execution deadline. Tests substitute a manual clock so the deadline
     // expires only after the observable state it races against, not after scheduler-dependent wall time.
     internal TimeProvider DeadlineTimeProvider { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    /// Trusted platform selection, called once per operation before native effects.
+    /// Explicit scratch/LocalAppData overrides win; null selects the unpackaged default.
+    /// Resolution errors deny work without selecting another execution mode.
+    /// </summary>
+    public Func<string?>? PlatformScratchRootProvider { get; init; }
 
     public NodeSandboxExecutor(
         NodeSandboxPolicyStore policies,
@@ -58,9 +66,8 @@ public sealed class NodeSandboxExecutor : IDisposable
             request, new SpawnOptions { Telemetry = new TelemetryConfig { Enabled = false } },
             CancellationToken.None).ConfigureAwait(false));
         _probe = probe ?? (request => MxcContainer.Probe(request));
-        _scratchRoot = scratchRoot ?? GetDefaultScratchRoot(
-            Environment.GetEnvironmentVariable("OPENCLAW_TRAY_LOCALAPPDATA_DIR"),
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        _scratchRoot = scratchRoot;
+        _localAppDataOverride = Environment.GetEnvironmentVariable("OPENCLAW_TRAY_LOCALAPPDATA_DIR");
         _logger = logger ?? NullLogger.Instance;
         _cleanup = new(_logger);
         _fileWorker = fileWorker;
@@ -70,6 +77,26 @@ public sealed class NodeSandboxExecutor : IDisposable
         Path.Combine(string.IsNullOrWhiteSpace(overrideRoot) ? localAppData : overrideRoot, "OpenClawMxc", "Runs");
     internal static string GetPayloadCacheRoot(string scratchRoot) =>
         Path.Combine(Path.GetDirectoryName(scratchRoot)!, "FileWorkerCache");
+
+    private string ResolveScratchRoot()
+    {
+        try
+        {
+            var root = _scratchRoot ?? (!string.IsNullOrWhiteSpace(_localAppDataOverride)
+                ? GetDefaultScratchRoot(_localAppDataOverride, "")
+                : PlatformScratchRootProvider?.Invoke() ?? GetDefaultScratchRoot(null,
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
+            if (!Path.IsPathFullyQualified(root)) throw new ArgumentException();
+            _ = Path.GetFullPath(root);
+            return root;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            throw new NotSupportedException("The MXC scratch directory could not be resolved to a valid absolute path. " +
+                "Check Companion package identity, local app data access and OPENCLAW_TRAY_LOCALAPPDATA_DIR, then retry.", ex);
+        }
+    }
 
     public string CapturePolicy() => _policies.Capture().Fingerprint;
     public void Dispose() => _cleanup.Dispose();
@@ -106,17 +133,7 @@ public sealed class NodeSandboxExecutor : IDisposable
     internal async Task<T> RunAsync<T>(Workload<T> workload, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        const string scratchError = "The MXC scratch directory must use a valid absolute path. " +
-            "Remove or correct OPENCLAW_TRAY_LOCALAPPDATA_DIR and restart OpenClaw.";
-        try
-        {
-            if (!Path.IsPathFullyQualified(_scratchRoot)) throw new ArgumentException();
-            _ = Path.GetFullPath(_scratchRoot);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            throw Failure(scratchError, NodeToolErrorCategory.SandboxDenied, NodeToolExecutionMode.Sandbox);
-        }
+        _cleanup.ThrowIfDisposed();
         var policy = _policies.Capture();
         if (workload.ExpectedPolicy is not null && workload.ExpectedPolicy != policy.Fingerprint)
             throw Failure("Permissions changed while the command was awaiting approval. Retry for a fresh approval.",
@@ -125,9 +142,6 @@ public sealed class NodeSandboxExecutor : IDisposable
         if (!OwnedOperations.Wait(0))
             throw Failure("Command execution is busy: eight commands running or finishing cleanup. Wait for capacity, then retry.",
                 NodeToolErrorCategory.NodeBusy, null);
-        try { _cleanup.Reserve(); }
-        catch { OwnedOperations.Release(); throw; }
-
         var stop = new CancellationTokenSource();
         var timeout = workload.ExecutionTimeout(policy.Settings.SandboxTimeoutMs);
         var mode = (int)NodeToolExecutionMode.Sandbox;
@@ -157,7 +171,6 @@ public sealed class NodeSandboxExecutor : IDisposable
         catch
         {
             stop.Dispose();
-            _cleanup.ReleaseUncreated();
             OwnedOperations.Release();
             CompleteOwnedOperation(completion);
             throw;
@@ -187,10 +200,15 @@ public sealed class NodeSandboxExecutor : IDisposable
         ManagedUploadRootLease? uploadRootLease = null;
         var processSettled = true;
         var uploadReserved = false;
+        var cleanupReserved = false;
         var mode = NodeToolExecutionMode.Sandbox;
         try
         {
             stop.ThrowIfCancellationRequested();
+            var scratchRoot = ResolveScratchRoot();
+            admissionStop.ThrowIfCancellationRequested();
+            _cleanup.Reserve();
+            cleanupReserved = true;
             var availability = _availability();
             if (availability.IsWindowsUnsupported)
             {
@@ -201,17 +219,17 @@ public sealed class NodeSandboxExecutor : IDisposable
                 throw Failure(string.Join(" ", availability.SystemRunSandboxUnsupportedReasons),
                     NodeToolErrorCategory.SandboxUnavailable, mode);
 
-            operation = MxcOwnedOperation.Create(_scratchRoot);
+            operation = MxcOwnedOperation.Create(scratchRoot);
             operation.CreateScratch();
             var scratch = operation.Scratch;
-            var payloadCacheRoot = GetPayloadCacheRoot(_scratchRoot);
+            var payloadCacheRoot = GetPayloadCacheRoot(scratchRoot);
             image = workload.ResolveImage(
                 mode == NodeToolExecutionMode.Sandbox ? payloadCacheRoot : null, stop);
             var command = workload.Command(image);
             NodeSandboxResources? resources = null;
             ContainerRequest? request = null;
             ProcessStartInfo? host = null;
-            var managedRoot = ManagedUploadPolicy.ResolvePath(_scratchRoot, _settingsDirectory());
+            var managedRoot = ManagedUploadPolicy.ResolvePath(scratchRoot, _settingsDirectory());
             var fileInvocation = workload.FileInvocation;
             var uploadMutation = fileInvocation?.Operation == FileOperation.Upload ||
                 fileInvocation is { Operation: FileOperation.ReapUploads, RecoveryRoot: { } recovery } &&
@@ -225,7 +243,7 @@ public sealed class NodeSandboxExecutor : IDisposable
                 if (uploadMutation)
                 {
                     var context = _context();
-                    context = context with { ExecutorPrivatePaths = [.. context.ExecutorPrivatePaths, _scratchRoot, payloadCacheRoot] };
+                    context = context with { ExecutorPrivatePaths = [.. context.ExecutorPrivatePaths, scratchRoot, payloadCacheRoot] };
                     var metadataPolicy = MxcRequestBuilder.ComposeResources(policy.Settings, _settingsDirectory(), scratch,
                         context, MxcFolderAdmission.ReadMetadata, ReadPhysicalMetadata);
                     _ = ManagedUploadPolicy.Apply(metadataPolicy, managedRoot, owned: false, mutate: true);
@@ -238,7 +256,7 @@ public sealed class NodeSandboxExecutor : IDisposable
                 var physicalScratch = MxcPhysicalPaths.ResolveDirectory(scratch, ReadPhysicalMetadata, requireExisting: true);
                 var settings = policy.Settings;
                 var context = _context();
-                context = context with { ExecutorPrivatePaths = [.. context.ExecutorPrivatePaths, _scratchRoot, payloadCacheRoot] };
+                context = context with { ExecutorPrivatePaths = [.. context.ExecutorPrivatePaths, scratchRoot, payloadCacheRoot] };
                 resources = MxcRequestBuilder.ComposeResources(settings, _settingsDirectory(), physicalScratch,
                     context, MxcFolderAdmission.ReadMetadata, ReadPhysicalMetadata, image?.PayloadDirectory);
                 ManagedUploadPolicy.ValidateBoundary(resources.DataAccess, managedRoot);
@@ -320,6 +338,7 @@ public sealed class NodeSandboxExecutor : IDisposable
             return await launch.ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
+        catch (ObjectDisposedException) when (!cleanupReserved) { throw; }
         catch (StaleNodeSandboxPolicyException)
         {
             throw Failure("Permissions changed before launch. Retry with the current Sandbox policy.",
@@ -351,8 +370,8 @@ public sealed class NodeSandboxExecutor : IDisposable
                     image?.Dispose();
                 }
                 else operation.RetainPayload(new ExecutionLeases(image, uploadRootLease));
-                if (operation is null) _cleanup.ReleaseUncreated();
-                else await _cleanup.CompleteAsync(operation, processSettled).ConfigureAwait(false);
+                if (operation is not null) await _cleanup.CompleteAsync(operation, processSettled).ConfigureAwait(false);
+                else if (cleanupReserved) _cleanup.ReleaseUncreated();
             }
             finally
             {
