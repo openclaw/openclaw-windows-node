@@ -92,11 +92,12 @@ public sealed class GatewayFileAccessPolicySyncTests
             GatewayId = "gw-a",
         };
         public bool? EnforcesSandbox = true;
+        public bool WriteDeferred;
         public Action? OnDelay;
         public readonly GatewayFileAccessPolicySync Sync;
 
         public Fixture() => Sync = new(() => Client, () => Snapshot, () => EnforcesSandbox, new NullLogger(),
-            _ => { OnDelay?.Invoke(); return Task.CompletedTask; });
+            _ => { OnDelay?.Invoke(); return Task.CompletedTask; }, () => WriteDeferred);
     }
 
     private static JsonElement NodeEntry(GatewayProxy proxy) =>
@@ -225,6 +226,28 @@ public sealed class GatewayFileAccessPolicySyncTests
 
         Assert.Empty(fixture.Proxy.Calls);
         Assert.Equal(GatewayFileAccessSyncStatus.NeedsConfigAccess, fixture.Sync.Status);
+    }
+
+    [Fact]
+    public async Task Sync_DeferredWriteLeavesTheVerifiedConfigUnchangedThenWritesOnceAfterwards()
+    {
+        // Setup completion's readiness proof is bound to the config revision, so a patch would invalidate it.
+        var fixture = new Fixture();
+        fixture.Proxy.OnConfigGet = () => fixture.WriteDeferred = true;
+
+        await fixture.Sync.RequestSync();
+        await fixture.Sync.RequestSync();
+
+        Assert.Equal(["config.get", "config.get"], fixture.Proxy.Calls);
+        Assert.Equal(GatewayFileAccessSyncStatus.Deferred, fixture.Sync.Status);
+
+        fixture.Proxy.OnConfigGet = null;
+        fixture.WriteDeferred = false;
+        await fixture.Sync.RequestSync();
+        await fixture.Sync.RequestSync();
+
+        Assert.Equal(GatewayFileAccessSyncStatus.Synced, fixture.Sync.Status);
+        Assert.Single(fixture.Proxy.Calls, call => call.StartsWith("config.patch", StringComparison.Ordinal));
     }
 
     [Fact]
