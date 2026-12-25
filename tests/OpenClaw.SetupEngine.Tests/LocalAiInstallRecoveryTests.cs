@@ -2,8 +2,12 @@ using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Text;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using OpenClaw.Connection.LocalAi;
 using OpenClaw.Shared.Inference;
 using OpenClaw.Shared.Inference.Catalog;
@@ -103,6 +107,651 @@ public sealed class LocalAiInstallRecoveryTests
                 CancellationToken.None));
 
         Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_LockedPartialReleasesCacheDirectory()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        string destinationDirectory = Path.GetDirectoryName(partialPath)!;
+        Directory.CreateDirectory(destinationDirectory);
+        await File.WriteAllBytesAsync(partialPath, modelBytes[..4]);
+        using (new FileStream(partialPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            using var client = new HttpClient(new DelegateHandler(_ =>
+                throw new InvalidOperationException("A locked partial must fail before the download.")));
+
+            await Assert.ThrowsAsync<IOException>(() =>
+                CreateModelInstaller(client, temp.Path).InstallAsync(
+                    temp.Path,
+                    component,
+                    model,
+                    progress: null,
+                    CancellationToken.None));
+        }
+
+        const FileOptions backupSemantics = (FileOptions)0x02000000; // FILE_FLAG_BACKUP_SEMANTICS
+        using var destination = File.OpenHandle(
+            destinationDirectory,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.None,
+            backupSemantics);
+        using var cacheRoot = File.OpenHandle(
+            CacheRoot(temp.Path),
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.None,
+            backupSemantics);
+        Assert.False(destination.IsInvalid);
+        Assert.False(cacheRoot.IsInvalid);
+    }
+
+    [Fact]
+    public async Task ModelInstall_FullResponseWithoutLengthPreservesPartial()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(new byte[] { 1, 2 });
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+
+        await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
+            CreateModelInstaller(client, temp.Path).InstallAsync(
+                temp.Path,
+                component,
+                model,
+                progress: null,
+                CancellationToken.None));
+
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_InterruptedStageIsReclaimedForTheSameArtifact()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        string stagePath = Path.Combine(
+            Path.GetDirectoryName(partialPath)!,
+            HuggingFaceModelInstaller.IncomingStageName(model.Weights));
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        await File.WriteAllBytesAsync(stagePath, new byte[] { 9, 9, 9, 9, 9 });
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(new byte[] { 1, 2 });
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+
+        await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
+            CreateModelInstaller(client, temp.Path).InstallAsync(
+                temp.Path,
+                component,
+                model,
+                progress: null,
+                CancellationToken.None));
+
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+        Assert.False(File.Exists(stagePath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_RangeResumeRemovesInterruptedStage()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        string stagePath = Path.Combine(
+            Path.GetDirectoryName(partialPath)!,
+            HuggingFaceModelInstaller.IncomingStageName(model.Weights));
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        await File.WriteAllBytesAsync(stagePath, new byte[1024]);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(modelBytes[4..]);
+            content.Headers.ContentRange = new ContentRangeHeaderValue(4, modelBytes.Length - 1, modelBytes.Length);
+            return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+        }));
+
+        HuggingFaceModelInstallResult result = await CreateModelInstaller(client, temp.Path)
+            .InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None);
+
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(modelPath));
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(result.LegacyModelPath!));
+        Assert.False(File.Exists(stagePath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_RangeResumeSucceedsWhenLeftoverStageCannotBeRemoved()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, modelBytes[..4]);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(modelBytes[4..]);
+            content.Headers.ContentRange = new ContentRangeHeaderValue(4, modelBytes.Length - 1, modelBytes.Length);
+            return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyFailAbandonedCleanup = () =>
+            throw new IOException("The leftover incoming file is open without sharing.");
+
+        HuggingFaceModelInstallResult result = await installer.InstallAsync(
+            temp.Path,
+            component,
+            model,
+            progress: null,
+            CancellationToken.None);
+
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(modelPath));
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(result.LegacyModelPath!));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ModelInstall_FreshPublicationRejectionDeletesTheNewFile(bool inspectionFailed)
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, _) = ResolveModelPaths(temp.Path, component, model);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(modelBytes) }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        Exception rejection = inspectionFailed
+            ? new IOException("The published directory could not be inspected.")
+            : new InvalidDataException("The published directory changed.");
+        installer.TestOnlyBeforePublicationCheck = () => throw rejection;
+
+        Exception? failure = await Record.ExceptionAsync(() => installer.InstallAsync(
+            temp.Path,
+            component,
+            model,
+            progress: null,
+            CancellationToken.None));
+
+        Assert.Same(rejection, failure);
+        Assert.False(File.Exists(modelPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_RejectedStageClaimKeepsPartial()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(modelBytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyStageClaimFailure = () =>
+            new InvalidDataException("The incoming model file is a reparse point.");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => installer.InstallAsync(
+            temp.Path,
+            component,
+            model,
+            progress: null,
+            CancellationToken.None));
+
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_FullResponseWithoutLengthAcceptsMatchingBody()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, "old"u8.ToArray());
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(modelBytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+
+        HuggingFaceModelInstallResult result = await CreateModelInstaller(client, temp.Path)
+            .InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None);
+
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(modelPath));
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(result.LegacyModelPath!));
+        Assert.False(File.Exists(partialPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_RealHttpsLengthlessResponsePreservesPartialAndStagesInCache()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        string work = Path.Combine(temp.Path, "work");
+        Directory.CreateDirectory(work);
+        string previousDirectory = Environment.CurrentDirectory;
+        Environment.CurrentDirectory = work;
+        try
+        {
+            await using var endpoint = await LengthlessHttpsEndpoint.StartAsync(new byte[] { 1, 2 });
+            using HttpClient client = endpoint.CreateClient();
+
+            await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
+                CreateModelInstaller(client, temp.Path).InstallAsync(
+                    temp.Path,
+                    component,
+                    model,
+                    progress: null,
+                    CancellationToken.None));
+
+            Assert.Contains("Range: bytes=4-", endpoint.RequestText, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Content-Length:", endpoint.ResponseHead, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+            Assert.Empty(Directory.GetFileSystemEntries(work));
+            Assert.DoesNotContain(
+                Directory.GetFiles(Path.GetDirectoryName(partialPath)!),
+                path => Path.GetFileName(path).StartsWith("openclaw-incoming-", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Environment.CurrentDirectory = previousDirectory;
+        }
+    }
+
+    [Fact]
+    public async Task ModelInstall_RealHttpsLengthlessMatchingBodyInstallsFromCache()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, modelBytes[..4]);
+        string work = Path.Combine(temp.Path, "work");
+        Directory.CreateDirectory(work);
+        string previousDirectory = Environment.CurrentDirectory;
+        Environment.CurrentDirectory = work;
+        try
+        {
+            await using var endpoint = await LengthlessHttpsEndpoint.StartAsync(modelBytes);
+            using HttpClient client = endpoint.CreateClient();
+
+            HuggingFaceModelInstallResult result = await CreateModelInstaller(client, temp.Path)
+                .InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None);
+
+            Assert.Contains("Range: bytes=4-", endpoint.RequestText, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Content-Length:", endpoint.ResponseHead, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(modelBytes, await File.ReadAllBytesAsync(modelPath));
+            Assert.Equal(modelBytes, await File.ReadAllBytesAsync(result.LegacyModelPath!));
+            Assert.False(File.Exists(partialPath));
+            Assert.Empty(Directory.GetFileSystemEntries(work));
+        }
+        finally
+        {
+            Environment.CurrentDirectory = previousDirectory;
+        }
+    }
+
+    [Fact]
+    public async Task ModelInstall_FailedPublicationKeepsPartialAndRemovesStage()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(modelBytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyBeforePublicationCheck = () =>
+            throw new InvalidDataException("The Hugging Face cache migration destination directory changed during promotion.");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => installer.InstallAsync(
+            temp.Path,
+            component,
+            model,
+            progress: null,
+            CancellationToken.None));
+
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+        Assert.False(File.Exists(modelPath));
+        await using FileStream reopened = new(partialPath, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Equal(kept.Length, reopened.Length);
+        Assert.DoesNotContain(
+            Directory.GetFiles(Path.GetDirectoryName(partialPath)!),
+            path => Path.GetFileName(path).StartsWith("openclaw-incoming-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ModelInstall_FullCacheStopsOnceAndKeepsPartial()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        int requests = 0;
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            requests++;
+            var content = new ByteArrayContent(modelBytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyStageClaimFailure = () => new IOException(
+            "The Hugging Face cache migration temporary file could not be claimed safely. " +
+            "There is not enough space on the disk. (Win32 error 112).");
+
+        HuggingFaceModelInstallException error = await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
+            installer.InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None));
+
+        Assert.Equal(1, requests);
+        Assert.True(error.IsCacheFull);
+        Assert.Contains("Free disk space", error.Message, StringComparison.Ordinal);
+        Assert.Contains("retry the download", error.Message, StringComparison.Ordinal);
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_FullCacheDuringStageWriteStopsOnceAndRemovesStage()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (_, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        int requests = 0;
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            requests++;
+            var content = new ByteArrayContent(modelBytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyFailBufferedStageWrite = stream =>
+        {
+            stream.Write(new byte[8192]);
+            throw new IOException("There is not enough space on the disk. (Win32 error 112).");
+        };
+
+        HuggingFaceModelInstallException error = await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
+            installer.InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None));
+
+        Assert.Equal(1, requests);
+        Assert.Contains("retry the download", error.Message, StringComparison.Ordinal);
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+        Assert.DoesNotContain(
+            Directory.GetFiles(Path.GetDirectoryName(partialPath)!),
+            path => Path.GetFileName(path).StartsWith("openclaw-incoming-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ModelInstall_StageAccessDeniedKeepsSavedPartial()
+    {
+        using var temp = new TempDirectory();
+        byte[] bytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(bytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        string directory = Path.GetDirectoryName(partialPath)!;
+        Directory.CreateDirectory(directory);
+        await File.WriteAllBytesAsync(partialPath, bytes[..4]);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        var installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyFailBufferedStageWrite = stream =>
+        {
+            Assert.Single(Directory.GetFiles(directory, "openclaw-incoming-*"));
+            stream.Write(bytes);
+            throw new UnauthorizedAccessException();
+        };
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            installer.InstallAsync(temp.Path, component, model, null, CancellationToken.None));
+
+        Assert.False(File.Exists(modelPath));
+        Assert.Empty(Directory.GetFiles(directory, "openclaw-incoming-*"));
+        Assert.Equal(bytes[..4], await File.ReadAllBytesAsync(partialPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_FullCacheOnRetryKeepsPrefixFromFirstRequest()
+    {
+        using var temp = new TempDirectory();
+        byte[] bytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(bytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        int requests = 0;
+        using var client = new HttpClient(new DelegateHandler(request =>
+        {
+            if (++requests == 1)
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new ThrowAfterPrefixStream(bytes, 4)),
+                };
+
+            Assert.Equal("bytes=4-", request.Headers.Range?.ToString());
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        var installer = new HuggingFaceModelInstaller(client, (_, _) => Task.CompletedTask, () => CacheRoot(temp.Path));
+        installer.TestOnlyFailBufferedStageWrite = _ =>
+            throw new IOException("Disk full.", unchecked((int)0x80070070));
+
+        var error = await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() =>
+            installer.InstallAsync(temp.Path, component, model, null, CancellationToken.None));
+
+        Assert.Contains("Free disk space", error.Message, StringComparison.Ordinal);
+        Assert.True(error.IsCacheFull);
+        Assert.Equal(2, requests);
+        Assert.False(File.Exists(modelPath));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(partialPath)!, "openclaw-incoming-*"));
+        Assert.Equal(bytes[..4], await File.ReadAllBytesAsync(partialPath));
+    }
+
+    [Fact]
+    public async Task ModelInstall_CancelDuringLengthlessReadKeepsPartialAndRemovesStage()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        byte[] kept = modelBytes[..4];
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, kept);
+        using var cancel = new CancellationTokenSource();
+        int requests = 0;
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            requests++;
+            var content = new StreamContent(new CancelAfterChunkStream(modelBytes, cancel));
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CreateModelInstaller(client, temp.Path).InstallAsync(
+                temp.Path,
+                component,
+                model,
+                progress: null,
+                cancel.Token));
+
+        Assert.Equal(1, requests);
+        Assert.Equal(kept, await File.ReadAllBytesAsync(partialPath));
+        Assert.False(File.Exists(modelPath));
+        Assert.DoesNotContain(
+            Directory.GetFiles(Path.GetDirectoryName(partialPath)!),
+            path => Path.GetFileName(path).StartsWith("openclaw-incoming-", StringComparison.Ordinal));
+    }
+
+    private sealed class CancelAfterChunkStream : Stream
+    {
+        private readonly byte[] _payload;
+        private readonly CancellationTokenSource _cancel;
+        private bool _sentChunk;
+
+        public CancelAfterChunkStream(byte[] payload, CancellationTokenSource cancel)
+        {
+            _payload = payload;
+            _cancel = cancel;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            ReadCore(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer) => ReadCore(buffer);
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(ReadCore(buffer.Span));
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private int ReadCore(Span<byte> buffer)
+        {
+            if (_sentChunk)
+            {
+                _cancel.Cancel();
+                throw new OperationCanceledException(_cancel.Token);
+            }
+
+            int count = Math.Min(buffer.Length, _payload.Length);
+            _payload.AsSpan(0, count).CopyTo(buffer);
+            _sentChunk = true;
+            return count;
+        }
+    }
+
+    [Fact]
+    public async Task ModelInstall_FailedAdditionalAssetPublicationKeepsDraftPartial()
+    {
+        using var temp = new TempDirectory();
+        byte[] draftBytes = "verified-dflash-draft"u8.ToArray();
+        byte[] kept = draftBytes[..4];
+        var draftSource = new HuggingFaceRevisionSource("owner/draft-repo", new string('c', 40));
+        var draftWeights = new PinnedArtifact(
+            "test-model-dflash-draft",
+            ArtifactRole.ModelWeights,
+            draftSource,
+            "draft.gguf",
+            draftBytes.Length,
+            new Sha256Digest(Sha256(draftBytes)));
+        string cacheRoot = CacheRoot(temp.Path);
+        Assert.True(HuggingFaceHubCache.TryGetSnapshotPaths(
+            cacheRoot,
+            draftSource.RepositoryId,
+            draftSource.RevisionSha,
+            draftWeights.RelativePath,
+            out string draftModelPath,
+            out string draftPartialPath,
+            out string error), error);
+        Directory.CreateDirectory(Path.GetDirectoryName(draftPartialPath)!);
+        await File.WriteAllBytesAsync(draftPartialPath, kept);
+        using var client = new HttpClient(new DelegateHandler(_ =>
+        {
+            var content = new ByteArrayContent(draftBytes);
+            content.Headers.ContentLength = null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }));
+        HuggingFaceModelInstaller installer = CreateModelInstaller(client, temp.Path);
+        installer.TestOnlyBeforePublicationCheck = () =>
+            throw new InvalidDataException(
+                "The Hugging Face cache migration destination directory changed during promotion.");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => installer.InstallAdditionalAssetAsync(
+            temp.Path,
+            draftWeights,
+            progress: null,
+            CancellationToken.None));
+
+        Assert.Equal(kept, await File.ReadAllBytesAsync(draftPartialPath));
+        Assert.False(File.Exists(draftModelPath));
+        Assert.DoesNotContain(
+            Directory.GetFiles(Path.GetDirectoryName(draftPartialPath)!),
+            path => Path.GetFileName(path).StartsWith("openclaw-incoming-", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -2687,6 +3336,151 @@ public sealed class LocalAiInstallRecoveryTests
                 Sha256 = artifact.Sha256.Value,
             }).ToImmutableArray(),
         };
+    }
+
+    private sealed class LengthlessHttpsEndpoint : IAsyncDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly X509Certificate2 _certificate;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _accept;
+        private readonly byte[] _body;
+
+        private LengthlessHttpsEndpoint(TcpListener listener, X509Certificate2 certificate, byte[] body)
+        {
+            _listener = listener;
+            _certificate = certificate;
+            _body = body;
+            _accept = AcceptAsync();
+        }
+
+        public string RequestText { get; private set; } = "";
+
+        public string ResponseHead { get; private set; } = "";
+
+        public static async Task<LengthlessHttpsEndpoint> StartAsync(byte[] body)
+        {
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=huggingface.co",
+                rsa,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddDnsName("huggingface.co");
+            request.CertificateExtensions.Add(names.Build());
+            using X509Certificate2 ephemeral = request.CreateSelfSigned(
+                DateTimeOffset.UtcNow.AddDays(-1),
+                DateTimeOffset.UtcNow.AddDays(2));
+            X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12(
+                ephemeral.Export(X509ContentType.Pfx),
+                password: null,
+                X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet);
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var endpoint = new LengthlessHttpsEndpoint(listener, certificate, body);
+            await Task.Yield();
+            return endpoint;
+        }
+
+        public HttpClient CreateClient()
+        {
+            int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            string thumbprint = _certificate.Thumbprint;
+            var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseProxy = false,
+                ConnectCallback = async (context, cancellationToken) =>
+                {
+                    var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                    await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, port), cancellationToken)
+                        .ConfigureAwait(false);
+                    return new NetworkStream(socket, ownsSocket: true);
+                },
+            };
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                certificate is X509Certificate2 presented &&
+                string.Equals(presented.Thumbprint, thumbprint, StringComparison.OrdinalIgnoreCase);
+            return new HttpClient(handler)
+            {
+                DefaultRequestVersion = HttpVersion.Version11,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            };
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+            try
+            {
+                await _accept.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
+            finally
+            {
+                using RSA? key = _certificate.GetRSAPrivateKey();
+                if (key is RSACng cng)
+                    cng.Key.Delete();
+                _certificate.Dispose();
+                _stop.Dispose();
+            }
+        }
+
+        private async Task AcceptAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+
+                using (client)
+                await using (var ssl = new SslStream(client.GetStream(), leaveInnerStreamOpen: false))
+                {
+                    await ssl.AuthenticateAsServerAsync(_certificate).ConfigureAwait(false);
+                    using var reader = new StreamReader(ssl, leaveOpen: true);
+                    var head = new StringBuilder();
+                    while (true)
+                    {
+                        string? line = await reader.ReadLineAsync(_stop.Token).ConfigureAwait(false);
+                        if (line is null || line.Length == 0)
+                            break;
+                        head.AppendLine(line);
+                    }
+
+                    RequestText = head.ToString();
+                    string chunk = Convert.ToHexString(new byte[] { (byte)_body.Length }).TrimStart('0');
+                    if (chunk.Length == 0)
+                        chunk = "0";
+                    string response =
+                        "HTTP/1.1 200 OK\r\n" +
+                        "Transfer-Encoding: chunked\r\n" +
+                        "Connection: close\r\n" +
+                        "\r\n" +
+                        chunk + "\r\n";
+                    ResponseHead = response[..response.IndexOf("\r\n\r\n", StringComparison.Ordinal)];
+                    byte[] prefix = Encoding.ASCII.GetBytes(response);
+                    await ssl.WriteAsync(prefix).ConfigureAwait(false);
+                    await ssl.WriteAsync(_body).ConfigureAwait(false);
+                    await ssl.WriteAsync(Encoding.ASCII.GetBytes("\r\n0\r\n\r\n")).ConfigureAwait(false);
+                    await ssl.FlushAsync().ConfigureAwait(false);
+                }
+            }
+        }
     }
 
     private static LocalModelInfo CreateModel(byte[] bytes, string relativePath = "model.gguf")

@@ -6430,6 +6430,7 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   <data name="LocalAiPage_SwitchPhase_RollingBack" xml:space="preserve"><value>Restauration du modèle précédent</value></data>
   <data name="LocalAiPage_SwitchBytesFormat" xml:space="preserve"><value>{0:F1} Go sur {1:F1} Go</value></data>
   <data name="LocalAiPage_SwitchCanceled" xml:space="preserve"><value>Changement de modèle annulé.</value></data>
+  <data name="LocalAiPage_SwitchCacheFull" xml:space="preserve"><value>Le cache des modèles est plein. La progression du téléchargement a été enregistrée. Libérez de l’espace disque et réessayez.</value></data>
   <data name="LocalAiPage_SwitchInProgressElsewhere" xml:space="preserve"><value>Un changement de modèle est encore en cours. Vous pourrez changer de modèle une fois qu'il sera terminé.</value></data>
   <data name="DefaultModelPage_Title.Text" xml:space="preserve"><value>Modèles</value></data>
   <data name="DefaultModelPage_Intro.Text" xml:space="preserve"><value>La passerelle utilise ce modèle pour les nouvelles conversations. Chaque discussion peut toujours choisir son propre modèle.</value></data>

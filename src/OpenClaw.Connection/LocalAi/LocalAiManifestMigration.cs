@@ -1105,6 +1105,7 @@ internal static class LocalAiManifestMigration
     internal sealed class CacheMigrationFile : IAsyncDisposable, IDisposable
     {
         private readonly SafeCacheDirectory _directory;
+        private readonly SafeFileHandle _handle;
         private bool _deleteOnDispose = true;
         private bool _disposed;
 
@@ -1114,6 +1115,7 @@ internal static class LocalAiManifestMigration
             SafeCacheDirectory directory)
         {
             _directory = directory;
+            _handle = handle;
             Stream = new FileStream(handle, access, CopyBufferSize, isAsync: false);
         }
 
@@ -1131,6 +1133,52 @@ internal static class LocalAiManifestMigration
 
             SetDeleteDisposition(Stream.SafeFileHandle);
             _deleteOnDispose = false;
+        }
+
+        /// <summary>
+        /// Marks the file for deletion on the handle captured at creation.
+        /// Reading <see cref="FileStream.SafeFileHandle"/> would flush buffered
+        /// bytes first, and that flush throws when the cache is full.
+        /// </summary>
+        public void DiscardWithoutFlush()
+        {
+            if (_disposed)
+                return;
+
+            Exception? markError = null;
+            try
+            {
+                if (_deleteOnDispose && !_handle.IsClosed)
+                    SetDeleteDisposition(_handle);
+            }
+            catch (Exception ex)
+            {
+                markError = ex;
+            }
+            finally
+            {
+                _deleteOnDispose = false;
+                _disposed = true;
+            }
+
+            try
+            {
+                if (!_handle.IsClosed)
+                    _handle.Dispose();
+            }
+            catch (Exception close) when (markError is not null)
+            {
+                throw new IOException(
+                    "The incoming model file could not be marked for deletion, and its handle could not be closed.",
+                    new AggregateException(markError, close));
+            }
+
+            if (markError is not null)
+            {
+                throw new IOException(
+                    "The incoming model file could not be marked for deletion.",
+                    markError);
+            }
         }
 
         public void Dispose()

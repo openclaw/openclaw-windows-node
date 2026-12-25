@@ -212,11 +212,13 @@ public sealed partial class ProgressPage : Page, IAsyncDisposable
                     _installationProgress?.Cancel();
                     RenderInstallationOverview();
                 }
-                var errorMsg = result.Outcome == PipelineOutcome.Cancelled
-                    ? "Setup was cancelled."
-                    : result.FailedStepId != null
-                        ? $"Step '{result.FailedStepId}' failed: {result.Message}"
-                        : result.Message;
+                var errorMsg = result switch
+                {
+                    { Outcome: PipelineOutcome.Cancelled } => "Setup was cancelled.",
+                    { ModelCacheFull: true } => SetupLocalization.GetString("LocalAiPage_SwitchCacheFull"),
+                    { FailedStepId: not null } => $"Step '{result.FailedStepId}' failed: {result.Message}",
+                    _ => result.Message,
+                };
                 _window?.NavigateToComplete(
                     false,
                     sw.Elapsed,

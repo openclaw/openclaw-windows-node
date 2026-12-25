@@ -6431,6 +6431,7 @@ Open Kanalen in het webdashboard.</value>
   <data name="LocalAiPage_SwitchPhase_RollingBack" xml:space="preserve"><value>Vorig model herstellen</value></data>
   <data name="LocalAiPage_SwitchBytesFormat" xml:space="preserve"><value>{0:F1} GB van {1:F1} GB</value></data>
   <data name="LocalAiPage_SwitchCanceled" xml:space="preserve"><value>Modelwijziging geannuleerd.</value></data>
+  <data name="LocalAiPage_SwitchCacheFull" xml:space="preserve"><value>De modelcache is vol. De voortgang van de download is opgeslagen. Maak schijfruimte vrij en probeer het opnieuw.</value></data>
   <data name="LocalAiPage_SwitchInProgressElsewhere" xml:space="preserve"><value>Een modelwijziging wordt nog afgerond. U kunt het model opnieuw wijzigen zodra deze klaar is.</value></data>
   <data name="DefaultModelPage_Title.Text" xml:space="preserve"><value>Modellen</value></data>
   <data name="DefaultModelPage_Intro.Text" xml:space="preserve"><value>De gateway gebruikt dit model voor nieuwe gesprekken. Elke chat kan nog steeds een eigen model kiezen.</value></data>
