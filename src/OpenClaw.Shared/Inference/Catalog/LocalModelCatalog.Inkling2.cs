@@ -164,9 +164,8 @@ public static partial class LocalModelCatalog
         // through none, minimal, low, medium, high, xhigh and max and rejects anything
         // else. The Qwen3.8 vocabulary (none, low, medium, high) is a subset of that.
         ReasoningProfile: LocalModelReasoningProfile.Qwen38,
-        // Free space per destination for a fresh install: the weights and projector rounded
-        // up to whole GiB. Setup keeps the cached download and a copy next to the runtime, so
-        // the floor doubles when they share a volume; installed receipts are exempt.
+        // Cache floor for a fresh install: weights and projector rounded up to whole GiB.
+        // LocalManagedInferenceProfile accounts for the runtime and compatibility copy.
         MinimumFreeDiskBytes: minimumFreeDiskBytes);
 
     /// <summary>True for either Inkling 2 Mini quantization.</summary>

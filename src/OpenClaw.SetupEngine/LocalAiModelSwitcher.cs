@@ -159,7 +159,7 @@ public sealed class LocalAiModelSwitcher : ILocalAiModelSwitcher
         LocalInferenceEligibilityResult eligibility = LocalInferenceEligibility.Evaluate(hardware, modelId);
         if (!eligibility.CanOffer || eligibility.Plan is null ||
             eligibility.SelectedGpu is not { StableId: { Length: > 0 } })
-            throw new LocalAiModelSwitchException(Describe(eligibility));
+            throw Refusal(eligibility);
         return Task.FromResult(ToTarget(eligibility, requiresForce: false));
     }
 
@@ -175,7 +175,7 @@ public sealed class LocalAiModelSwitcher : ILocalAiModelSwitcher
         if (eligibility.FailureCode == LocalInferenceEligibilityFailureCode.InsufficientGpuMemory &&
             eligibility.Plan is not null && eligibility.SelectedGpu is { StableId: { Length: > 0 } })
             return ToTarget(eligibility, requiresForce: true);
-        throw new LocalAiModelSwitchException(Describe(eligibility));
+        throw Refusal(eligibility);
     }
 
     /// <summary>Switches to a prepared target and restores the prior installation if the switch fails.</summary>
@@ -398,6 +398,11 @@ public sealed class LocalAiModelSwitcher : ILocalAiModelSwitcher
             eligibility.RequiredTotalMemoryBytes,
             eligibility.DetectedTotalMemoryBytes,
             requiresForce);
+
+    private static LocalAiModelSwitchException Refusal(LocalInferenceEligibilityResult eligibility) =>
+        eligibility.DiskShortage is { } shortage
+            ? new(PreflightLocalAiHardwareStep.DescribeDiskShortage(shortage)) { DiskShortage = shortage }
+            : new(Describe(eligibility));
 
     private static string Describe(LocalInferenceEligibilityResult eligibility) => eligibility.FailureCode switch
     {

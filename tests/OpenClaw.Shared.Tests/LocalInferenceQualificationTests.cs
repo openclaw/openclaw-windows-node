@@ -1,5 +1,7 @@
 using OpenClaw.Shared.Inference;
 using OpenClaw.Shared.Inference.Catalog;
+using OpenClaw.Shared.IO;
+using OpenClaw.TestSupport;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -481,6 +483,8 @@ public class LocalInferenceQualificationTests
         };
         Assert.Equal(required, result.RequiredDiskBytes);
         Assert.Equal(available, result.AvailableDiskBytes);
+        if (shortfall == LocalAiDiskShortfall.BothVolumes)
+            Assert.Equal(new LocalAiDiskShortage(runtimeFloor, 34 * GiB), reason.DiskShortage);
     }
 
     // An unreadable disk is not a shortfall. Keeping Qwen4 reports the missing fact instead.
@@ -811,26 +815,169 @@ public class LocalInferenceQualificationTests
         Assert.True(result.Plan?.Model.SupportsVision);
     }
 
-    // A fresh install keeps the cached download and copies the single-file weights next to the
-    // runtime, so each destination needs the floor and a shared volume twice it. An installed
-    // receipt needs no free space.
     [Theory]
-    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 12)]
-    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 18)]
-    public void Evaluate_Inkling2MiniFreshInstallNeedsItsDiskFloorOnEachDestination(string modelId, long floorGiB)
+    [InlineData(RuntimeArchitecture.X64, LocalModelCatalog.Inkling2MiniIq3XxsModelId, 13, 12, 24)]
+    [InlineData(RuntimeArchitecture.Arm64, LocalModelCatalog.Inkling2MiniIq3XxsModelId, 12, 12, 24)]
+    [InlineData(RuntimeArchitecture.X64, LocalModelCatalog.Inkling2MiniQ4KXlModelId, 18, 18, 36)]
+    public void Evaluate_Inkling2MiniFreshInstallNeedsItsDiskFloorOnEachDestination(
+        RuntimeArchitecture architecture, string modelId, long runtimeGiB, long cacheGiB, long sharedGiB)
     {
         HostHardwareInfo hardware =
-            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32));
-        LocalInferenceEligibilityFailureCode FreshInstall(long freeBytes, bool sharesVolume) =>
+            Hardware(architecture, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32));
+        LocalInferenceEligibilityResult FreshInstall(long runtime, long cache, bool shared = false) =>
             LocalInferenceEligibility.Evaluate(
-                hardware with { LocalAiDiskSpace = new(freeBytes, freeBytes, sharesVolume) }, modelId).FailureCode;
+                hardware with { LocalAiDiskSpace = new(runtime, cache, shared) }, modelId);
 
-        Assert.Equal(LocalInferenceEligibilityFailureCode.None, FreshInstall(floorGiB * GiB, sharesVolume: false));
-        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, FreshInstall(floorGiB * GiB - 1, sharesVolume: false));
-        Assert.Equal(LocalInferenceEligibilityFailureCode.None, FreshInstall(2 * floorGiB * GiB, sharesVolume: true));
-        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, FreshInstall(2 * floorGiB * GiB - 1, sharesVolume: true));
+        var admitted = FreshInstall(runtimeGiB * GiB, cacheGiB * GiB);
+        Assert.True(admitted.CanInstall);
+        // A runtime update must still fit at the advertised floor. RequiredFiles is a lower
+        // bound: setup also extracts the archive's optional tools and stages the VC++ DLLs.
+        var plan = admitted.Plan!;
+        long runtimePayload = plan.Runtime.TotalDownloadSizeBytes +
+            plan.Runtime.RequiredFiles.Sum(file => file.SizeBytes) + plan.Model.Weights.SizeBytes;
+        Assert.True(runtimePayload <= runtimeGiB * GiB);
+
+        var shortRuntime = FreshInstall(runtimeGiB * GiB - 1, cacheGiB * GiB);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, shortRuntime.FailureCode);
+        Assert.Equal(runtimeGiB * GiB, shortRuntime.RequiredDiskBytes);
+        var shortCache = FreshInstall(runtimeGiB * GiB, cacheGiB * GiB - 1);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, shortCache.FailureCode);
+        Assert.Equal(LocalAiDiskShortfall.ModelCacheVolume, shortCache.DiskShortfall);
+        Assert.Equal(cacheGiB * GiB, shortCache.RequiredDiskBytes);
+        Assert.Equal(cacheGiB * GiB - 1, shortCache.AvailableDiskBytes);
+        long shared = sharedGiB * GiB;
+        Assert.True(FreshInstall(shared, shared, shared: true).CanInstall);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace,
+            FreshInstall(shared - 1, shared - 1, shared: true).FailureCode);
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, LocalInferenceEligibility.EvaluateInstalled(
             hardware with { LocalAiDiskSpace = new(GiB, GiB, true) }, modelId).Status);
+    }
+
+    [Fact]
+    public void DiskProbe_UsesTheNearestExistingDirectoriesAndCombinesMountAliases()
+    {
+        using var temp = new TempDirectory();
+        string mount = Directory.CreateDirectory(temp.Combine("mounted")).FullName;
+        string alias = Directory.CreateDirectory(temp.Combine("alias")).FullName;
+        string runtime = Path.Combine(mount, "missing", "runtime");
+        string cache = temp.Combine("missing", "hub");
+        const string mounted = @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\models";
+        const string parent = @"\\?\Volume{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}\data";
+        string Resolve(string directory) => directory == mount || directory == alias ? mounted : parent;
+        static long Free(string path) => path == mounted ? 13 * GiB : 100 * GiB;
+
+        var split = LocalAiDiskSpaceProbe.ReadDestinations(runtime, cache, Resolve, Free);
+        Assert.Equal(new LocalAiDiskSpaceInfo(13 * GiB, 100 * GiB, false), split);
+        var reversed = LocalAiDiskSpaceProbe.ReadDestinations(cache, runtime, Resolve, Free);
+        Assert.Equal(new LocalAiDiskSpaceInfo(100 * GiB, 13 * GiB, false), reversed);
+        var shared = LocalAiDiskSpaceProbe.ReadDestinations(runtime, Path.Combine(alias, "hub"), Resolve, Free);
+        Assert.Equal(new LocalAiDiskSpaceInfo(13 * GiB, 13 * GiB, true), shared);
+        Assert.False(Directory.Exists(runtime));
+        Assert.False(Directory.Exists(cache));
+    }
+
+    [Fact]
+    public void DiskProbe_VolumeGuidAndDrivePathShareOneBudgetWithoutCreatingDirectories()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        string volumePath = WindowsExistingPathResolver.ResolveVolumePath(temp.Path);
+        Assert.StartsWith(@"\\?\Volume{", volumePath, StringComparison.OrdinalIgnoreCase);
+        var disk = LocalAiDiskSpaceProbe.ReadDestinations(
+            temp.Combine("missing", "runtime"), Path.Combine(volumePath, "cache", "hub"));
+
+        Assert.True(disk.SharesVolume);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
+    }
+
+    [Theory]
+    [InlineData(3, @"\\?\UNC\storage\models\hub")] // ERROR_PATH_NOT_FOUND on SMB
+    [InlineData(50, @"\\?\Z:\models\hub")] // ERROR_NOT_SUPPORTED
+    public void DiskProbe_CacheWithoutVolumeGuidUsesTheFinalDirectory(int error, string finalPath)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        string runtime = Directory.CreateDirectory(temp.Combine("runtime")).FullName;
+        const string local = @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\runtime";
+        Microsoft.Win32.SafeHandles.SafeFileHandle? original = null;
+        string Resolve(string directory) => directory == runtime ? local :
+            WindowsExistingPathResolver.ResolveVolumePath(directory, (handle, buffer, _, flags) =>
+            {
+                if (flags == 0)
+                {
+                    Assert.Same(original, handle);
+                    return (uint)buffer.Append(finalPath).Length;
+                }
+                original = handle;
+                Marshal.SetLastPInvokeError(error);
+                return 0;
+            });
+        long Free(string path) => path switch
+        {
+            local => 100 * GiB,
+            _ when path == finalPath => 24 * GiB,
+            _ => throw new IOException("Expected the resolved directory, not a drive root."),
+        };
+        var disk = LocalAiDiskSpaceProbe.ReadDestinations(runtime, temp.Combine("missing", "cache"), Resolve, Free);
+        Assert.Equal(new LocalAiDiskSpaceInfo(100 * GiB, 24 * GiB, true), disk);
+        Assert.True(disk.Fits(12 * GiB, 12 * GiB));
+    }
+
+    [Theory]
+    [InlineData(@"\\?\UNC\storage\models\hub", @"\\?\UNC\STORAGE\models\runtime")]
+    [InlineData(@"\\?\UNC\storage\models\hub", @"\\?\UNC\alias\share\runtime")]
+    [InlineData(@"\\?\UNC\localhost\share\hub", @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\runtime")]
+    [InlineData(@"\\?\Z:\hub", @"\\?\Y:\runtime")]
+    public void DiskProbe_AmbiguousAliasesCannotSpendTheSameSpaceTwice(string cachePath, string runtimePath)
+    {
+        using var temp = new TempDirectory();
+        string cache = Directory.CreateDirectory(temp.Combine("cache")).FullName;
+        var disk = LocalAiDiskSpaceProbe.ReadDestinations(temp.Path, cache,
+            path => path == cache ? cachePath : runtimePath, _ => 13 * GiB);
+        Assert.True(disk.SharesVolume);
+        Assert.False(disk.Fits(12 * GiB, 12 * GiB));
+        var hardware = Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA RTX", "GPU-16", 16, 16)) with
+        {
+            LocalAiDiskSpace = disk,
+        };
+        var result = LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Inkling2MiniIq3XxsModelId);
+        Assert.Equal(new LocalAiDiskShortage(SharedBytes: 24 * GiB),
+            LocalInferenceEligibilityDiagnostics.GetUnavailableReason(result).DiskShortage);
+    }
+
+    [Fact]
+    public void DiskProbe_DoesNotRetryDeniedVolumeQueriesAsDrivePaths()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        Assert.Throws<IOException>(() => WindowsExistingPathResolver.ResolveVolumePath(temp.Path, (_, buffer, _, flags) =>
+        {
+            if (flags == 0)
+                return (uint)buffer.Append(@"\\?\Z:\hub").Length;
+            Marshal.SetLastPInvokeError(5); // ERROR_ACCESS_DENIED
+            return 0;
+        }));
+    }
+
+    [Fact]
+    public void Evaluate_SplitVolumesCannotUseSpareCacheSpaceForTheX64InklingRuntime()
+    {
+        var hardware = Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA RTX", "GPU-16", 16, 16)) with
+        {
+            LocalAiDiskSpace = new(12 * GiB, 100 * GiB, false),
+        };
+        const string modelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId;
+
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace,
+            LocalInferenceEligibility.Evaluate(hardware, modelId).FailureCode);
+        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, LocalInferenceEligibility.Evaluate(hardware).Plan?.Model.Id);
+        Assert.True(LocalInferenceEligibility.EvaluateInstalled(hardware, modelId).CanInstall);
     }
 
     // Pickers list every qualifying model but only one Inkling 2 Mini quantization: UD-IQ3_XXS
