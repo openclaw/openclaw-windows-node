@@ -221,7 +221,22 @@ public sealed class GatewayRegistry
     }
 
     /// <summary>Applies an operation-owned state atomically; concurrent memory or disk authority is preserved.</summary>
-    public GatewayRegistrySnapshot ReplaceSnapshotAndSave(GatewayRegistrySnapshot expectedMemory, GatewayRegistrySnapshot replacement)
+    public GatewayRegistrySnapshot ReplaceSnapshotAndSave(GatewayRegistrySnapshot expectedMemory, GatewayRegistrySnapshot replacement) =>
+        ReplaceSnapshotAndSave(expectedMemory, replacement, expectedDisk: expectedMemory);
+
+    internal GatewayRegistrySnapshot SaveActiveCandidate(GatewayRegistrySnapshot previous, GatewayRecord candidate)
+    {
+        var records = previous.Records.ToList();
+        var index = records.FindIndex(r => r.Id == candidate.Id);
+        if (index < 0) records.Add(candidate);
+        else records[index] = candidate;
+
+        // Like Save(), publish pending edits only if the last loaded disk state is unchanged.
+        return ReplaceSnapshotAndSave(previous, new(records, candidate.Id), expectedDisk: null);
+    }
+
+    private GatewayRegistrySnapshot ReplaceSnapshotAndSave(
+        GatewayRegistrySnapshot expectedMemory, GatewayRegistrySnapshot replacement, GatewayRegistrySnapshot? expectedDisk)
     {
         GatewayRegistrySnapshot snapshot;
         lock (_lock)
@@ -232,7 +247,7 @@ public sealed class GatewayRegistry
             var previousActive = _activeId;
             _records = replacement.Records.ToList();
             _activeId = replacement.ActiveId;
-            try { SaveLocked(expectedMemory); }
+            try { SaveLocked(expectedDisk); }
             catch { _records = previousRecords; _activeId = previousActive; throw; }
             snapshot = new(_records.ToArray(), _activeId);
         }
