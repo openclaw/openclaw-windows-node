@@ -51,7 +51,7 @@ internal sealed class DesktopCompanionChatHost : IDisposable
             Padding = new(0),
             Visibility = Visibility.Collapsed,
         };
-        _connection.Click += (_, _) => _app?.ShowHub("connection");
+        _connection.Click += (_, _) => _app?.ShowConnectionRecovery();
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         actions.Children.Add(retry);
         actions.Children.Add(_connection);
