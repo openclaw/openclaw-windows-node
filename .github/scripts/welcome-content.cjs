@@ -5,6 +5,7 @@ const crypto = require("node:crypto");
 const LOCALES = ["en", "fr", "nl", "pt-BR", "zh-CN", "zh-TW"];
 const DIRECTORY = "ui/src/i18n/";
 const digest = (text) => crypto.createHash("sha256").update(text).digest("hex");
+const sourceHash = (text) => digest(text.trim().split(/\s+/).join(" "));
 
 function check(ok, message) {
   if (!ok) throw new Error(message);
@@ -69,6 +70,35 @@ function catalogObject(source, property, indent, prefix, references = new Map(),
   return values;
 }
 
+// Upstream control-ui-i18n-catalog-values.ts accepts either cache objects or
+// a language header followed by [segment, source, translation, updated, ...aliases].
+function translationMemory(raw, locale) {
+  const entries = new Map();
+  let compact = false;
+  const invalid = `Unsupported ${locale} translation memory`;
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    const row = JSON.parse(line);
+    if (Array.isArray(row)) {
+      const [segment_id, text, translated, updated, ...segment_ids] = row;
+      check(compact && row.every((field) => typeof field === "string")
+        && segment_id && !entries.has(segment_id) && translated?.trim() && updated, invalid);
+      entries.set(segment_id, { segment_id, text, translated, segment_ids });
+    } else if (row && typeof row.cache_key === "string") {
+      check(!compact && row.cache_key && typeof row.segment_id === "string" && row.segment_id
+        && typeof row.text_hash === "string" && row.text_hash && typeof row.translated === "string"
+        && (row.segment_ids === undefined || (Array.isArray(row.segment_ids)
+          && row.segment_ids.every((key) => typeof key === "string"))), invalid);
+      if (row.translated.trim()) entries.set(row.cache_key, row);
+    } else {
+      check(row && (compact || !entries.size) && typeof row.source_path === "string"
+        && row.src_lang === "en" && row.tgt_lang === locale && !("segment_id" in row) && !("cache_key" in row), invalid);
+      compact = true;
+    }
+  }
+  return entries;
+}
+
 async function readWelcomeContent(github, commit) {
   check(/^[a-f0-9]{40}$/.test(commit), "Welcome source requires an immutable commit");
   const files = ["locales/en.ts", "locales/en-command-palette.ts", "locales/en-new-session-setup.ts",
@@ -109,26 +139,31 @@ async function readWelcomeContent(github, commit) {
   check(english.size <= 128 && english.has("chat.welcome.recentSessions")
     && [...english.values()].every((text) => typeof text === "string" && text.trim()),
   "Welcome source is missing or empty; review the copy owner");
-  // Match the upstream translation-memory contract: latest cache_key wins,
-  // segment aliases share translations, stale source hashes fall back to English.
-  const sourceHashes = new Map([...english].map(([key, text]) => [key, digest(text.trim().split(/\s+/).join(" "))]));
+  const sourceHashes = new Map([...english].map(([key, text]) => [key, sourceHash(text)]));
   const values = {};
+  const legacyValues = {};
+  const sorted = [...english].sort(([a], [b]) => a.localeCompare(b));
   for (const locale of LOCALES) {
-    const translated = new Map(english);
-    const memory = new Map();
-    for (const line of (source[".i18n/" + locale + ".tm.jsonl"] ?? "").split("\n")) {
-      if (!line.trim()) continue;
-      const entry = JSON.parse(line);
-      if (entry.cache_key && typeof entry.translated === "string" && entry.translated.trim()) memory.set(entry.cache_key, entry);
-    }
-    for (const entry of memory.values()) {
+    const entries = translationMemory(source[".i18n/" + locale + ".tm.jsonl"] ?? "", locale);
+    const matches = new Map();
+    const legacy = new Map();
+    for (const entry of entries.values()) {
+      let hash = entry.text_hash;
       for (const key of [entry.segment_id, ...(entry.segment_ids ?? [])]) {
-        if (sourceHashes.has(key) && entry.text_hash === sourceHashes.get(key)) translated.set(key, entry.translated);
+        if (!sourceHashes.has(key)) continue;
+        hash ??= sourceHash(entry.text);
+        if (hash !== sourceHashes.get(key)) continue;
+        // The old reader ignored compact rows and let later aliases replace direct matches.
+        if (entry.cache_key) legacy.set(key, entry.translated);
+        if (key === entry.segment_id || matches.get(key)?.segment_id !== key) matches.set(key, entry);
       }
     }
-    for (const [key, text] of [...translated].sort(([a], [b]) => a.localeCompare(b))) values[locale + ":" + key] = digest(text);
+    for (const [key, text] of sorted) {
+      values[locale + ":" + key] = digest(matches.get(key)?.translated ?? text);
+      legacyValues[locale + ":" + key] = digest(legacy.get(key) ?? text);
+    }
   }
-  return { commit, fingerprint: digest(JSON.stringify(values)), values };
+  return { commit, fingerprint: digest(JSON.stringify(values)), legacyFingerprint: digest(JSON.stringify(legacyValues)), values };
 }
 
 module.exports = { readWelcomeContent };
