@@ -44,8 +44,11 @@ internal static class UpdateReleasePolicy
     internal const string SecurityMarker =
         "<!-- openclaw-update: security-critical -->";
 
-    private static readonly System.Text.RegularExpressions.Regex MarkerShapePattern = new(
-        @"<!--\s*openclaw-update\s*:.*?-->",
+    // Counts marker openings rather than complete comments, so a marker comment that is
+    // split across lines or never closed still counts and fails classification closed
+    // instead of vanishing. Each exact marker contains exactly one opening.
+    private static readonly System.Text.RegularExpressions.Regex MarkerOpeningPattern = new(
+        @"<!--\s*openclaw-update\s*:",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase |
         System.Text.RegularExpressions.RegexOptions.Compiled);
 
@@ -70,7 +73,7 @@ internal static class UpdateReleasePolicy
         // classification closed rather than silently disappear from the counts above. A
         // valid ordinary marker combined with such a malformed marker would otherwise be
         // misread as an unambiguous "ordinary" release.
-        var totalMarkerLikeCount = MarkerShapePattern.Matches(release.Body).Count;
+        var totalMarkerLikeCount = MarkerOpeningPattern.Matches(release.Body).Count;
         if (totalMarkerLikeCount != ordinaryMarkerCount + securityMarkerCount)
         {
             return ReleaseSecurityClassification.Unverified;
@@ -115,6 +118,31 @@ internal static class CompanionUpdateSuppressionPolicy
             StringComparison.OrdinalIgnoreCase);
 }
 
+/// <summary>
+/// Status for a check that finds the update prompt or install already running.
+/// The running prompt owns the known update, so its Available state stays
+/// visible (including after Remind Later) instead of being replaced by a
+/// busy failure. Only a state with no known update reports the busy failure.
+/// </summary>
+internal static class UpdateBusyStatusPolicy
+{
+    internal const string BusyDetail = "an update is already being downloaded or installed";
+
+    public static UpdateCommandCenterInfo ForBusyCheck(
+        UpdateCommandCenterInfo? current,
+        string currentVersion,
+        DateTime checkedAt) =>
+        current is { Status: UpdateCommandCenterInfo.AvailableStatus }
+            ? current
+            : new UpdateCommandCenterInfo
+            {
+                Status = "Failed",
+                CurrentVersion = currentVersion,
+                CheckedAt = checkedAt,
+                Detail = BusyDetail
+            };
+}
+
 internal static class GatewayUpdateStatusLookup
 {
     public static bool CanQuery(
@@ -145,39 +173,118 @@ internal static class GatewayUpdateStatusLookup
 
 internal static class UpdateCheckPipeline
 {
+    internal static bool IsAlphaChannelEnabled => string.Equals(
+        Environment.GetEnvironmentVariable("OPENCLAW_UPDATE_CHANNEL")?.Trim(),
+        "alpha",
+        StringComparison.OrdinalIgnoreCase);
+
     public static async Task<UpdateCheckOutcome> CheckAsync(
         IUpdateCheckBoundary boundary,
         string currentVersion)
     {
         ArgumentNullException.ThrowIfNull(boundary);
 
-        if (await boundary.CheckForUpdatesAsync())
+        var allowAlpha = IsAlphaChannelEnabled;
+        var backendFound = await boundary.CheckForUpdatesAsync();
+        if (backendFound && !allowAlpha)
         {
             return new UpdateCheckOutcome(
                 UpdateFound: true,
                 SelectedRelease: boundary.GetSelectedRelease());
         }
 
+        var selected = SelectNewest(boundary, currentVersion, allowAlpha, _ => true);
+        if (selected is null)
+            return new UpdateCheckOutcome(UpdateFound: false);
+
+        if (backendFound && string.Equals(
+                selected.TagName,
+                boundary.GetSelectedRelease()?.TagName,
+                StringComparison.Ordinal))
+        {
+            // Updatum agrees on the winner, but on the alpha channel its releases-ahead list
+            // still holds every newer release, and the prompt's notes are formatted from that
+            // list oldest first. Narrow it to the offered release so What's New matches.
+            selected.Activate();
+            return new UpdateCheckOutcome(UpdateFound: true, SelectedRelease: selected);
+        }
+
+        // Updatum orders System.Version values, which drop alpha/correction suffixes.
+        // Activate our exact winner so its metadata, download and install agree.
+        selected.Activate();
+        return new UpdateCheckOutcome(
+            UpdateFound: true,
+            SelectedRelease: selected,
+            ActivatedFallbackTag: selected.TagName);
+    }
+
+    /// <summary>
+    /// Applies extended-stable deferral to a completed check. Returns the outcome
+    /// to offer, or null when the update is deferred. When an ordinary winner is
+    /// deferred, the newest eligible release that is not explicitly ordinary
+    /// (security-critical, or with a missing or ambiguous marker) is activated and
+    /// offered instead, so a newer ordinary release cannot hide an update that the
+    /// release policy keeps visible.
+    /// </summary>
+    public static UpdateCheckOutcome? ApplyGatewayPolicy(
+        IUpdateCheckBoundary boundary,
+        string currentVersion,
+        UpdateCheckOutcome outcome,
+        GatewayUpdateStatus? gatewayStatus)
+    {
+        ArgumentNullException.ThrowIfNull(boundary);
+        ArgumentNullException.ThrowIfNull(outcome);
+
+        if (!CompanionUpdateSuppressionPolicy.ShouldSuppress(gatewayStatus, outcome))
+            return outcome;
+
+        // Only an explicit ordinary marker permits deferral; missing, duplicated or
+        // conflicting markers keep the update visible (docs/RELEASING.md).
+        var visible = SelectNewest(
+            boundary,
+            currentVersion,
+            IsAlphaChannelEnabled,
+            release => UpdateReleasePolicy.Classify(release) !=
+                ReleaseSecurityClassification.Ordinary);
+        if (visible is null)
+            return null;
+
+        visible.Activate();
+        return new UpdateCheckOutcome(
+            UpdateFound: true,
+            SelectedRelease: visible,
+            ActivatedFallbackTag: visible.TagName);
+    }
+
+    private static UpdateReleaseCandidate? SelectNewest(
+        IUpdateCheckBoundary boundary,
+        string currentVersion,
+        bool allowAlpha,
+        Func<UpdateReleaseCandidate, bool> include)
+    {
+        if (!OpenClawReleaseVersion.TryParse(currentVersion, out var current))
+            return null;
+
+        UpdateReleaseCandidate? selected = null;
+        var selectedVersion = current;
         foreach (var release in boundary.GetReleaseCandidates())
         {
             if (release.Draft ||
-                release.Prerelease ||
+                (!allowAlpha && release.Prerelease) ||
                 !release.Published ||
-                !OpenClawReleaseVersion.IsNewerStableRelease(
-                    release.TagName,
-                    currentVersion) ||
+                !OpenClawReleaseVersion.TryParse(release.TagName, out var version) ||
+                (!allowAlpha && version.Alpha is not null) ||
+                version.CompareTo(selectedVersion) <= 0 ||
+                !include(release) ||
                 !release.HasCompatibleAsset())
             {
                 continue;
             }
 
-            release.Activate();
-            return new UpdateCheckOutcome(
-                UpdateFound: true,
-                SelectedRelease: release,
-                ActivatedFallbackTag: release.TagName);
+            selected = release;
+            selectedVersion = version;
         }
 
-        return new UpdateCheckOutcome(UpdateFound: false);
+        return selected;
     }
 }
