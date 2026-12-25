@@ -3,9 +3,11 @@ using OpenClaw.Shared;
 using OpenClawTray;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace OpenClawTray.Services;
@@ -18,7 +20,13 @@ namespace OpenClawTray.Services;
 /// </summary>
 internal sealed class WslGatewayKeepAliveService(
     Func<SettingsManager?> getSettings,
-    Func<GatewayRegistry?> getRegistry)
+    Func<GatewayRegistry?> getRegistry,
+    ISessionEndingSignal sessionEnding,
+    Func<CancellationToken, Task<IReadOnlyList<WslDistroInfo>>>? listDistros = null,
+    Func<IEnumerable<(int Id, Action Stop)>>? enumerateWsl = null,
+    Func<int, string?>? lookup = null,
+    Func<int, DateTime, bool>? matchesMarker = null,
+    Func<ProcessStartInfo, Process?>? start = null)
 {
     private readonly Func<SettingsManager?> _getSettings = getSettings;
     private readonly Func<GatewayRegistry?> _getRegistry = getRegistry;
@@ -28,7 +36,7 @@ internal sealed class WslGatewayKeepAliveService(
     /// so the WSL2 VM stays up even after the tray exits.
     /// Best-effort, fire-and-forget.
     /// </summary>
-    public async Task TryEnsureAsync()
+    public async Task TryEnsureAsync(CancellationToken cancellationToken = default)
     {
         // This must precede BOTH the start path and stale cleanup. A loopback fixture
         // is not a local WSL gateway, and an invalid context must fail before any IO.
@@ -38,8 +46,19 @@ internal sealed class WslGatewayKeepAliveService(
             return;
         }
 
+        // A veto rearms the signal for the next attempt, not one already in flight.
+        var ending = sessionEnding.WhenSessionEnding;
+        void CheckCancellation()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (ending.IsCompletedSuccessfully)
+                throw new OperationCanceledException();
+        }
+
         try
         {
+            CheckCancellation();
+
             var settings = _getSettings();
             if (settings is null) return;
 
@@ -54,7 +73,7 @@ internal sealed class WslGatewayKeepAliveService(
 
             if (!WslKeepAlivePolicy.ShouldStart(activeRecord, settings.GetEffectiveGatewayUrl()))
             {
-                await StopStaleLocalGatewayKeepAliveAsync();
+                await StopStaleLocalGatewayKeepAliveAsync(CheckCancellation);
                 return;
             }
 
@@ -63,7 +82,9 @@ internal sealed class WslGatewayKeepAliveService(
 
             // Verify distro exists before spawning keepalive
             var runner = new WslExeCommandRunner(new AppLogger(), defaultTimeout: TimeSpan.FromSeconds(4));
-            var distros = await runner.ListDistrosAsync();
+            CheckCancellation();
+            var distros = await (listDistros ?? runner.ListDistrosAsync)(cancellationToken);
+            CheckCancellation();
             if (!distros.Any(d => string.Equals(d.Name, distroName, StringComparison.OrdinalIgnoreCase)))
             {
                 Logger.Warn($"[WslKeepAlive] Distro '{distroName}' not found; skipping keepalive.");
@@ -76,13 +97,13 @@ internal sealed class WslGatewayKeepAliveService(
             // process on each repair. Skip the spawn when a keepalive for this distro already exists.
             var localDataDir = SetupExistingGatewayClassifier.ResolveLocalDataPath();
             var markerPath = Path.Combine(localDataDir, "wsl-keepalive", $"{distroName}.json");
-            if (IsKeepAliveRunningForDistro(distroName, markerPath))
+            if (IsKeepAliveRunningForDistro(distroName, markerPath, CheckCancellation))
             {
                 Logger.Info($"[WslKeepAlive] Keepalive already running for {distroName}; skipping spawn.");
                 return;
             }
 
-            var psi = new System.Diagnostics.ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
                 FileName = ResolveWslExePath(),
                 UseShellExecute = false,
@@ -94,7 +115,8 @@ internal sealed class WslGatewayKeepAliveService(
             psi.ArgumentList.Add("sleep");
             psi.ArgumentList.Add("infinity");
 
-            var proc = System.Diagnostics.Process.Start(psi);
+            CheckCancellation();
+            using var proc = (start ?? Process.Start)(psi);
             if (proc is not null)
             {
                 Logger.Info($"[WslKeepAlive] Started keepalive for {distroName} (PID {proc.Id}).");
@@ -105,13 +127,19 @@ internal sealed class WslGatewayKeepAliveService(
                     proc.StartTime.ToUniversalTime());
             }
         }
+        catch (OperationCanceledException) when (ending.IsCompletedSuccessfully || cancellationToken.IsCancellationRequested)
+        {
+            Logger.Info(ending.IsCompletedSuccessfully
+                ? "[WslKeepAlive] Windows session ending; skipping keepalive."
+                : "[WslKeepAlive] Repair cancelled; skipping keepalive.");
+        }
         catch (Exception ex)
         {
             Logger.Warn($"[WslKeepAlive] Startup keepalive failed (non-fatal): {ex.Message}");
         }
     }
 
-    private async Task StopStaleLocalGatewayKeepAliveAsync()
+    private async Task StopStaleLocalGatewayKeepAliveAsync(Action checkCancellation)
     {
         try
         {
@@ -126,11 +154,12 @@ internal sealed class WslGatewayKeepAliveService(
                 markerDistroNames,
                 setupStateDistroName))
             {
-                StopKeepAliveProcessesForDistro(distroName);
-                DeleteKeepAliveMarker(markerDir, distroName);
+                checkCancellation();
+                StopKeepAliveProcessesForDistro(distroName, checkCancellation);
+                DeleteKeepAliveMarker(markerDir, distroName, checkCancellation);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.Warn($"[WslKeepAlive] Stale keepalive cleanup failed (non-fatal): {ex.Message}");
         }
@@ -164,40 +193,22 @@ internal sealed class WslGatewayKeepAliveService(
             : null;
     }
 
-    private static bool IsKeepAliveRunningForDistro(string distroName, string markerPath)
+    private static IEnumerable<(int Id, Action Stop)> EnumerateWslProcesses()
     {
-        if (TryGetMarkedKeepAlive(markerPath, distroName))
-            return true;
-
-        var procs = System.Diagnostics.Process.GetProcessesByName("wsl")
-            .Concat(System.Diagnostics.Process.GetProcessesByName("wsl.exe"))
+        var procs = Process.GetProcessesByName("wsl")
+            .Concat(Process.GetProcessesByName("wsl.exe"))
             .ToArray();
 
         try
         {
             foreach (var proc in procs)
             {
-                try
+                yield return (proc.Id, () =>
                 {
-                    var commandLine = GetProcessCommandLine(proc.Id);
-
-                    // Unreadable unrelated WSL processes are not proof that our keepalive exists.
-                    // Owned keepalives have a PID marker, checked above.
-                    if (commandLine is null)
-                        continue;
-                    if (WslKeepAlivePolicy.IsKeepaliveCommandLine(commandLine, distroName))
-                        return true; // positively found
-                }
-                // slopwatch-ignore: SW003 Inspection is best-effort; a process may exit mid-enumeration and that cannot improve caller state.
-                catch
-                {
-                    // Process exited or is protected; continue looking for a positive match.
-                }
+                    proc.Kill(entireProcessTree: true);
+                    proc.WaitForExit(5000);
+                });
             }
-
-            // Every live wsl process was readable and none was a keepalive for this distro — safe to
-            // spawn. A genuinely idled-out VM has no wsl processes at all and also lands here.
-            return false;
         }
         finally
         {
@@ -209,7 +220,21 @@ internal sealed class WslGatewayKeepAliveService(
         }
     }
 
-    private static bool TryGetMarkedKeepAlive(string markerPath, string distroName)
+    private bool IsKeepAliveRunningForDistro(string distroName, string markerPath, Action checkCancellation)
+    {
+        if (TryGetMarkedKeepAlive(markerPath, distroName, checkCancellation))
+            return true;
+
+        foreach (var proc in (enumerateWsl ?? EnumerateWslProcesses)())
+        {
+            // Unreadable unrelated WSL processes are not proof of a keepalive.
+            if (WslKeepAlivePolicy.IsKeepaliveCommandLine(GetProcessCommandLine(proc.Id, checkCancellation), distroName))
+                return true;
+        }
+        return false;
+    }
+
+    private bool TryGetMarkedKeepAlive(string markerPath, string distroName, Action checkCancellation)
     {
         if (!File.Exists(markerPath))
             return false;
@@ -227,24 +252,26 @@ internal sealed class WslGatewayKeepAliveService(
                 return false;
             }
 
-            using var process = System.Diagnostics.Process.GetProcessById(pid);
-            if (process.HasExited ||
-                !WslKeepAlivePolicy.IsMarkedKeepaliveProcessIdentity(
-                    process.ProcessName,
-                    process.StartTime.ToUniversalTime(),
-                    markerStartTimeUtc))
+            if (!(matchesMarker ?? MatchesMarker)(pid, markerStartTimeUtc))
                 return false;
 
             // The marker was written only after this service/setup spawned the process. A transient
             // CIM failure therefore remains safe to treat as running for this exact owned PID.
-            var commandLine = GetProcessCommandLine(pid);
+            var commandLine = GetProcessCommandLine(pid, checkCancellation);
             return commandLine is null ||
                 WslKeepAlivePolicy.IsKeepaliveCommandLine(commandLine, distroName);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return false;
         }
+    }
+
+    private static bool MatchesMarker(int pid, DateTime markerStartTimeUtc)
+    {
+        using var process = Process.GetProcessById(pid);
+        return !process.HasExited && WslKeepAlivePolicy.IsMarkedKeepaliveProcessIdentity(
+            process.ProcessName, process.StartTime.ToUniversalTime(), markerStartTimeUtc);
     }
 
     private static void WriteKeepAliveMarker(
@@ -280,35 +307,28 @@ internal sealed class WslGatewayKeepAliveService(
         }
     }
 
-    private static void StopKeepAliveProcessesForDistro(string distroName)
+    private void StopKeepAliveProcessesForDistro(string distroName, Action checkCancellation)
     {
-        var procs = System.Diagnostics.Process.GetProcessesByName("wsl")
-            .Concat(System.Diagnostics.Process.GetProcessesByName("wsl.exe"));
-
-        foreach (var proc in procs)
+        foreach (var proc in (enumerateWsl ?? EnumerateWslProcesses)())
         {
             try
             {
-                if (WslKeepAlivePolicy.IsKeepaliveCommandLine(GetProcessCommandLine(proc.Id), distroName))
+                if (WslKeepAlivePolicy.IsKeepaliveCommandLine(GetProcessCommandLine(proc.Id, checkCancellation), distroName))
                 {
-                    proc.Kill(entireProcessTree: true);
-                    proc.WaitForExit(5000);
+                    checkCancellation();
+                    proc.Stop();
                     Logger.Info($"[WslKeepAlive] Stopped stale keepalive for {distroName} (PID {proc.Id}).");
                 }
             }
             // slopwatch-ignore: SW003 Cleanup is best-effort; failure cannot improve caller state and the original outcome is preserved.
-            catch
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Process may have exited while being inspected.
-            }
-            finally
-            {
-                proc.Dispose();
             }
         }
     }
 
-    private static void DeleteKeepAliveMarker(string markerDir, string distroName)
+    private static void DeleteKeepAliveMarker(string markerDir, string distroName, Action checkCancellation)
     {
         if (!Directory.Exists(markerDir))
             return;
@@ -320,20 +340,27 @@ internal sealed class WslGatewayKeepAliveService(
                 if (WslKeepAlivePolicy.TryGetMarkerDistroName(File.ReadAllText(markerPath), out var markerDistro)
                     && string.Equals(markerDistro, distroName, StringComparison.OrdinalIgnoreCase))
                 {
+                    checkCancellation();
                     File.Delete(markerPath);
                     Logger.Info($"[WslKeepAlive] Deleted stale keepalive marker for {distroName}.");
                 }
             }
             // slopwatch-ignore: SW003 Cleanup is best-effort; failure cannot improve caller state and the original outcome is preserved.
-            catch
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Best-effort cleanup; stale/corrupt markers are not fatal.
             }
         }
     }
 
-    private static string? GetProcessCommandLine(int pid)
-        => WindowsTcpListenerSnapshot.GetProcessCommandLine(pid);
+    private string? GetProcessCommandLine(int pid, Action checkCancellation)
+    {
+        // Each lookup starts PowerShell. Cancellation is not a missing command line.
+        checkCancellation();
+        var commandLine = lookup is null ? WindowsTcpListenerSnapshot.GetProcessCommandLine(pid) : lookup(pid);
+        checkCancellation();
+        return commandLine;
+    }
 
     private static string ResolveWslExePath()
     {

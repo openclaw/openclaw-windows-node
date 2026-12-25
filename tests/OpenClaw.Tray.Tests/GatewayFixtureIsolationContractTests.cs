@@ -47,16 +47,16 @@ public sealed class GatewayFixtureIsolationContractTests
     public void WslKeepalive_GuardsBothStartAndStaleCleanupBeforeSettingsOrHostAccess()
     {
         var body = BodyAfter(ReadTraySource("Services", "WslGatewayKeepAliveService.cs"),
-            "public async Task TryEnsureAsync()");
+            "public async Task TryEnsureAsync(CancellationToken cancellationToken = default)");
 
         Assert.StartsWith("if (GatewayFixtureIsolation.IsEnabled)", body);
         var guardedPrefix = body[..body.IndexOf("try", StringComparison.Ordinal)];
         Assert.Contains("return;", guardedPrefix);
         Assert.DoesNotContain("_getSettings()", guardedPrefix);
         Assert.DoesNotContain("_getRegistry()", guardedPrefix);
-        Assert.DoesNotContain("StopStaleLocalGatewayKeepAliveAsync()", guardedPrefix);
+        Assert.DoesNotContain("StopStaleLocalGatewayKeepAliveAsync(", guardedPrefix);
         Assert.DoesNotContain("Process.", guardedPrefix);
-        Assert.Contains("await StopStaleLocalGatewayKeepAliveAsync();", body);
+        Assert.Contains("await StopStaleLocalGatewayKeepAliveAsync(CheckCancellation);", body);
     }
 
     [Theory]
