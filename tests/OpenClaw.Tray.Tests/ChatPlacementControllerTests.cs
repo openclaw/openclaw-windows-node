@@ -2035,7 +2035,7 @@ public sealed class ChatPlacementControllerTests
     [Fact]
     public void PlacementRecoveryResources_CoverEveryTypedErrorInEveryLocale()
     {
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw", "ru-ru" })
         {
             var path = Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "src",
                 "OpenClaw.Tray.WinUI", "Strings", locale, "Resources.resw");

@@ -193,7 +193,7 @@ test("translation-only changes post one actionable native-copy notice; copied hu
   const body = h.state.writes[1].body;
   assert.ok(body.includes("https://github.com/openclaw/openclaw/compare/" + before + "..." + after));
   assert.match(body, /Strings\/\*\/Resources\.resw/);
-  assert.match(body, /all six languages/);
+  assert.match(body, /all seven languages/);
   assert.match(body, /does not start an agent or change the app/);
   assert.equal((await h.send()).action, "unchanged");
   assert.equal(h.state.writes.length, 2);

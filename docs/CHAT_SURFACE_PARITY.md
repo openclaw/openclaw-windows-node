@@ -22,7 +22,7 @@ blanket completion claim. Implementation and current native proof are separate.
 | Direct child-agent activity and explicit parent wait | Implemented; current proof pending | Session snapshot, timeline progress |
 | Dashboard-only completed-work rollups and preserved final answer | Implemented; current proof pending | Tool activity presentation |
 | Older history and new-message awareness | Partial; explicit Jump to latest landed in native proof; other scroll behavior remains unproven; in-conversation search is intentionally absent | History owners, timeline, scroll controller |
-| Expansion, reading position, focus/selection, accessibility and six locales | Partial; broader native scroll and selection proof remains pending | Native renderers and scroll controller |
+| Expansion, reading position, focus/selection, accessibility and seven locales | Partial; broader native scroll and selection proof remains pending | Native renderers and scroll controller |
 
 The isolated native test
 `ReactorChatLayoutProofTests.ConversationFeedback_VisibleMotionThinkingToolReviewsAndSearchRetainComposer`
@@ -197,7 +197,7 @@ Sources: [question wire schema](https://github.com/openclaw/openclaw/blob/1fe2aa
 | [x] | Session selection, saved transcript/history, reconnect fences | Existing provider facade, conversation/history owners and Workspace selection |
 | [x] | Read aloud and voice input | Existing composer host actions and voice services |
 | [x] | Compaction boundary, usage and checkpoint entry points | Existing compaction/usage presentation and checkpoint navigation |
-| [x] | Native themes, high-contrast resources, automation names | Existing semantic resources retained; new question and progress copy in all six locales |
+| [x] | Native themes, high-contrast resources, automation names | Existing semantic resources retained; new question and progress copy in all seven locales |
 | [ ] | Cursor pagination/full transcript search and large-history equivalence | Native has history loading and virtualized timeline, but root does not expose the web's full pagination/search workflow |
 | [ ] | Queue reorder/edit/steer, durable outbox custody | Native queue exists; not equivalent to the web outbox and steer lifecycle |
 | [ ] | Rich audio/video/PDF/HTML previews and media galleries | Native typed media/attachments exist, but not every web preview/player/lightbox |

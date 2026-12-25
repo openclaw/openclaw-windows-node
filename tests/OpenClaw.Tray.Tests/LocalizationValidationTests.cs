@@ -652,14 +652,14 @@ public class LocalizationValidationTests
         ["Automations_Field_RunDate"] = ["fr-fr"],
         ["Automations_Field_WebhookUrl"] = ["zh-cn", "zh-tw"],
         ["Automations_Kind_Every"] = ["nl-nl"],
-        ["Automations_Notice_JobMessage"] = ["nl-nl", "pt-br"],
+        ["Automations_Notice_JobMessage"] = ["nl-nl", "pt-br", "ru-ru"],
         ["Automations_Payload_Script"] = ["fr-fr", "nl-nl", "pt-br"],
         ["Automations_Relative_Days"] = ["nl-nl", "pt-br"],
         ["Automations_Relative_Hours"] = ["fr-fr", "pt-br"],
         ["Automations_Relative_Minutes"] = ["fr-fr", "nl-nl", "pt-br"],
-        ["Automations_Review_SummaryEnd"] = ["fr-fr", "nl-nl", "pt-br"],
-        ["Automations_Review_SummaryJoin"] = ["fr-fr", "nl-nl", "pt-br"],
-        ["Automations_Schedule_WithTimezone"] = ["fr-fr", "nl-nl", "pt-br", "zh-tw"],
+        ["Automations_Review_SummaryEnd"] = ["fr-fr", "nl-nl", "pt-br", "ru-ru"],
+        ["Automations_Review_SummaryJoin"] = ["fr-fr", "nl-nl", "pt-br", "ru-ru"],
+        ["Automations_Schedule_WithTimezone"] = ["fr-fr", "nl-nl", "pt-br", "zh-tw", "ru-ru"],
         ["Automations_Session_Named"] = ["fr-fr"],
         ["Automations_State_Active"] = ["fr-fr"],
         ["Automations_Unit_Minutes"] = ["fr-fr"],
@@ -730,6 +730,7 @@ public class LocalizationValidationTests
     [InlineData("pt-br", "requer uma GPU NVIDIA compatível e seu driver", "não são compatíveis com esta instalação", "Se este computador também tiver uma GPU NVIDIA")]
     [InlineData("zh-cn", "需要兼容的 NVIDIA GPU 及其驱动程序", "不支持 Intel Arc 和其他非 NVIDIA GPU", "如果此计算机还配有 NVIDIA GPU")]
     [InlineData("zh-tw", "需要相容的 NVIDIA GPU 及其驅動程式", "不支援 Intel Arc 和其他非 NVIDIA GPU", "如果這部電腦也配備 NVIDIA GPU")]
+    [InlineData("ru-ru", "требуются совместимые GPU NVIDIA и драйвер", "этой настройкой не поддерживаются", "Если на этом компьютере также есть GPU NVIDIA")]
     public void LocalAi_NoNvidiaGuidance_ExplainsManagedSupportAndConditionalDriverAdvice(
         string locale, string requirement, string unsupported, string conditionalDriverAdvice)
     {
@@ -859,7 +860,7 @@ public class LocalizationValidationTests
     public void AllSupportedLocaleDirectories_Exist()
     {
         var stringsDir = GetStringsDirectory();
-        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br"];
+        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ru-ru"];
 
         foreach (var locale in expected)
         {
@@ -1011,6 +1012,7 @@ public class LocalizationValidationTests
     [InlineData("pt-br", "Verificando a conexão com o Gateway...", "Tentativa de conexão cancelada.")]
     [InlineData("zh-cn", "正在检查 Gateway 连接...", "连接尝试已取消。")]
     [InlineData("zh-tw", "正在檢查 Gateway 連線...", "連線嘗試已取消。")]
+    [InlineData("ru-ru", "Проверка подключения к Gateway...", "Попытка подключения отменена.")]
     public void NativeConnectionEditor_StatusCopyDoesNotDescribePackageInstallation(
         string locale, string checking, string cancelled)
     {
@@ -1254,11 +1256,12 @@ public class LocalizationValidationTests
     }
 
     // Issue #2186: workspace navigation, account menu and application settings copy
-    // reported in English on zh-CN Windows.
+    // reported in English on zh-CN Windows. Russian is held to the same bar.
     [Theory]
     [InlineData("zh-cn")]
     [InlineData("zh-tw")]
-    public void WorkspaceNavigationAndSettingsCopy_IsTranslatedForChinese(string locale)
+    [InlineData("ru-ru")]
+    public void WorkspaceNavigationAndSettingsCopy_IsTranslated(string locale)
     {
         string[] keys =
         [
@@ -1354,7 +1357,7 @@ public class LocalizationValidationTests
                     // Dutch uses the English loanword for the web's subagent count.
                     "Chat_Activity_SubagentOne" or "Chat_Activity_SubagentMany" => ["nl-nl"],
                     // Key-cap label printed on those locales' keyboards; French keyboards print "Échap".
-                    "SettingsShell_BackToAppKeyHint" => ["nl-nl", "pt-br", "zh-cn", "zh-tw"],
+                    "SettingsShell_BackToAppKeyHint" => ["nl-nl", "pt-br", "zh-cn", "zh-tw", "ru-ru"],
                     _ => [],
                 };
                 if (AutomationsIdenticalLocales.TryGetValue(key, out var automationsLocales))
