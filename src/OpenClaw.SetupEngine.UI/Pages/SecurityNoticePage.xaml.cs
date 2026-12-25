@@ -14,6 +14,18 @@ public sealed partial class SecurityNoticePage : Page
     public SecurityNoticePage()
     {
         InitializeComponent();
+        // Setup is hosted in a separate assembly. Resolve the host's resources
+        // explicitly when WinUI would otherwise keep the XAML fallback text.
+        WelcomeTitle.Text = SetupLocalization.GetString("Onboarding_V2_WelcomeTitle.Text");
+        PcFeature.Header = SetupLocalization.GetString("Onboarding_V2_WelcomePc.Header");
+        PcFeature.Description = SetupLocalization.GetString("Onboarding_V2_WelcomePc.Description");
+        GatewayFeature.Header = SetupLocalization.GetString("Onboarding_V2_WelcomeGateway.Header");
+        GatewayFeature.Description = SetupLocalization.GetString("Onboarding_V2_WelcomeGateway.Description");
+        ChatFeature.Header = SetupLocalization.GetString("Onboarding_V2_WelcomeChat.Header");
+        ChatFeature.Description = SetupLocalization.GetString("Onboarding_V2_WelcomeChat.Description");
+        SafetyText.Text = SetupLocalization.GetString("Onboarding_Welcome_Safety.Text");
+        SafetyLink.Content = SetupLocalization.GetString("Onboarding_Copy_SafetyLink.Content");
+        ContinueButton.Content = SetupLocalization.GetString("Onboarding_V2_Continue.Content");
         WelcomeDescription.Text = SetupLocalization.GetString("Onboarding_Flow_WelcomeDescription.Text");
         ChatFeature.HeaderIcon = FluentIconCatalog.Build(FluentIconCatalog.Chat, 18);
         PcFeature.HeaderIcon = FluentIconCatalog.Build(FluentIconCatalog.System, 18);

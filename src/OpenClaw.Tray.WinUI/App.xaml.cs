@@ -373,16 +373,26 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         StartupInputConfigurator.Configure();
         System.Diagnostics.Trace.Listeners.Add(new TraceLogForwarder(Logger.Warn, Logger.Error));
 
-        // Language override for localization testing (e.g., OPENCLAW_LANGUAGE=zh-CN)
+        // Language override for localization testing (e.g., OPENCLAW_LANGUAGE=zh-CN).
+        // SECURITY: Whitelist known locale codes to prevent locale injection.
+        string[] allowedLocales = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ko-kr"];
         var langOverride = Environment.GetEnvironmentVariable("OPENCLAW_LANGUAGE");
-        if (!string.IsNullOrEmpty(langOverride))
+        var langOverrideIsValid = !string.IsNullOrEmpty(langOverride)
+            && allowedLocales.Contains(langOverride.ToLowerInvariant());
+        if (!string.IsNullOrEmpty(langOverride) && !langOverrideIsValid)
+            Logger.Warn($"[App] Ignoring invalid OPENCLAW_LANGUAGE value: {langOverride}");
+
+        // Development override only. Resource lookups behind LocalizationHelper.GetString follow
+        // the variable in every build; XAML text and the setup pages follow the app language
+        // instead, which this changes in unpackaged runs only: with package identity that
+        // property is the per-app preference Windows persists for the whole package, shared by
+        // every launch of it, so LocalizationHelper leaves it to the user there and the Windows
+        // display language previews another locale instead.
+        var overrideLanguage = langOverrideIsValid ? langOverride : null;
+        if (overrideLanguage is not null)
         {
-            // SECURITY: Whitelist known locale codes to prevent locale injection
-            string[] allowedLocales = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br"];
-            if (allowedLocales.Contains(langOverride.ToLowerInvariant()))
-                LocalizationHelper.SetLanguageOverride(langOverride);
-            else
-                Logger.Warn($"[App] Ignoring invalid OPENCLAW_LANGUAGE value: {langOverride}");
+            LocalizationHelper.SetLanguageOverride(overrideLanguage);
+            LocalizationHelper.SetApplicationLanguageOverride(overrideLanguage);
         }
 
         // Wire the GatewayHostAccess localization indirection to LocalizationHelper.

@@ -7,10 +7,10 @@ namespace OpenClaw.Tray.UITests;
 public sealed class LocalizationHelperTests(UIThreadFixture ui)
 {
     [Theory]
-    [InlineData("Chat_Activity_CommandOne", "{0} command", "{0} commande")]
-    [InlineData("SettingsSaveButton.Content", "Save", "Sauvegarder")]
+    [InlineData("Chat_Activity_CommandOne", "{0} command", "{0} commande", "명령 {0}개")]
+    [InlineData("SettingsSaveButton.Content", "Save", "Sauvegarder", "저장")]
     public async Task CachedString_RefreshesOnLanguageOverride(
-        string key, string english, string french)
+        string key, string english, string french, string korean)
     {
         await ui.RunOnUIAsync(() =>
         {
@@ -18,7 +18,7 @@ public sealed class LocalizationHelperTests(UIThreadFixture ui)
             try
             {
                 foreach (var (language, expected) in new[]
-                         { ("en-us", english), ("fr-fr", french), ("en-us", english) })
+                         { ("en-us", english), ("fr-fr", french), ("ko-kr", korean), ("en-us", english) })
                 {
                     LocalizationHelper.SetLanguageOverride(language);
                     var first = LocalizationHelper.GetString(key);

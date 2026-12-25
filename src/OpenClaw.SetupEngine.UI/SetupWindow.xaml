@@ -38,7 +38,7 @@
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <controls:OnboardingMascot Mood="Idle" Width="24" Height="24" IsAnimationEnabled="False"
                                            IsInteractive="False" />
-                <TextBlock x:Uid="Onboarding_V2_WindowTitle" Text="OpenClaw setup" Style="{StaticResource CaptionTextBlockStyle}"
+                <TextBlock x:Name="SetupTitleText" x:Uid="Onboarding_V2_WindowTitle" Text="OpenClaw setup" Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
