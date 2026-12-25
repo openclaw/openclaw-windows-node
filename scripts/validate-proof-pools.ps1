@@ -311,6 +311,17 @@ function Test-SafeRepositoryProjectBuildCommand {
     return $true
 }
 
+function Test-MentionsRawTestTool {
+    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$CommandText)
+
+    return (
+        $CommandText -match "(?i)\bdotnet(?:\.exe)?\b" -or
+        $CommandText -match "(?i)\bmsbuild(?:\.exe)?\b" -or
+        $CommandText -match "(?i)\bvstest\.console(?:\.(?:exe|dll))?\b" -or
+        $CommandText -match "(?i)\bvstest\.(?:exe|dll)\b" -or
+        $CommandText -match "(?i)[/-](?:t|target):[^\r\n;&|]*\bVSTest\b")
+}
+
 function Resolve-LocalSchemaReference {
     param(
         [Parameter(Mandatory = $true)][string]$Reference,
@@ -737,9 +748,8 @@ foreach ($pool in $inventory.pools) {
     }
 
     foreach ($command in $pool.authoritativeCommands) {
-        $normalizedCommand = ([string]$command.command).
-            Replace([string][char]39, "").
-            Replace([string][char]34, "")
+        $commandText = [string]$command.command
+        $normalizedCommand = $commandText -replace '[''"]', ''
         $proofTestPattern = "^(?:\`$env:OPENCLAW_RUN_E2E = '1'; (?:\`$env:OPENCLAW_RUN_OLLAMA_E2E = '1'; )?)?\.\\scripts\\run-proof-tests\.ps1 -Project '(?<project>[^']+)' -Filter '[^']+' -ResultName '[a-z0-9]+(?:-[a-z0-9]+)*'(?: -RuntimeIdentifier (?:win-x64|win-arm64))?$"
         $commandPathProperty = Get-JsonProperty -Value $command -Name "path"
         $commandPath = if ($null -eq $commandPathProperty) {
@@ -750,12 +760,12 @@ foreach ($pool in $inventory.pools) {
         $invokesProofRunner =
             $commandPath -ieq "scripts\run-proof-tests.ps1" -or
             $normalizedCommand -match "(?i)\brun-proof-tests\.ps1\b"
-        $mentionsRawTestTool =
-            $normalizedCommand -match "(?i)\bdotnet(?:\.exe)?\b" -or
-            $normalizedCommand -match "(?i)\bmsbuild(?:\.exe)?\b" -or
-            $normalizedCommand -match "(?i)\bvstest\.console(?:\.(?:exe|dll))?\b" -or
-            $normalizedCommand -match "(?i)\bvstest\.(?:exe|dll)\b" -or
-            $normalizedCommand -match "(?i)[/-](?:t|target):[^\r\n;&|]*\bVSTest\b"
+        $mentionsRawTestTool = Test-MentionsRawTestTool $normalizedCommand
+        if (-not $mentionsRawTestTool -and $commandText.Contains('+')) {
+            # Join 'do' + 'tnet' before stripping quotes, but keep literal plus signs in paths.
+            $joinedCommand = $commandText -replace '[''"]\s*\+\s*[''"]', ''
+            $mentionsRawTestTool = Test-MentionsRawTestTool ($joinedCommand -replace '[''"]', '')
+        }
         if ($command.kind -eq "proof-test" -or $invokesProofRunner) {
             if ($command.kind -ne "proof-test") {
                 throw "Proof runner command '$($pool.id)/$($command.id)' must use kind 'proof-test'."
