@@ -267,9 +267,10 @@ internal sealed class ChatHistoryState
     {
         var known = priorMetadata.Values.Where(value => !string.IsNullOrEmpty(value.GatewayMessageId))
             .Select(value => value.GatewayMessageId!).ToHashSet(StringComparer.Ordinal);
-        var entries = ImmutableList.CreateBuilder<ChatTimelineItem>();
+        var page = new List<(ChatTimelineItem? Entry, ChatTranscriptPosition? Position)>();
         var metadata = new Dictionary<string, ChatEntryMetadata>(priorMetadata);
         var reunitedTools = new HashSet<string>(StringComparer.Ordinal);
+        var updatedTools = new Dictionary<string, ChatTimelineItem>(StringComparer.Ordinal);
         var nextId = prior.NextId;
         foreach (var entry in plan.Timeline.Entries)
         {
@@ -287,8 +288,21 @@ internal sealed class ChatHistoryState
                         IdentityStrength: entry.ToolIdentityStrength, RunId: runId,
                         HandoffInput: entry.HandoffInput, InputDetails: entry.ToolInputDetails,
                         ParentCallId: entry.ToolParentCallId, ActivityFacts: entry.ToolActivityFacts));
-                entries.Add(KeepToolResultFacts(enriched.Entries.Single(), entry));
-                reunitedTools.Add(current.Id);
+                var reunited = KeepToolResultFacts(enriched.Entries.Single(), entry);
+                // A card belongs at its invocation: the earlier of its saved and fetched same-source positions.
+                var savedAt = TranscriptPosition(current, priorMetadata.GetValueOrDefault(current.Id));
+                var fetchedAt = TranscriptPosition(entry, detail);
+                if (savedAt is not null && fetchedAt is not null && savedAt.Source == fetchedAt.Source &&
+                    savedAt.RawSeq <= fetchedAt.RawSeq)
+                {
+                    updatedTools[current.Id] = reunited;
+                    page.Add((null, fetchedAt));
+                }
+                else
+                {
+                    page.Add((reunited, fetchedAt));
+                    reunitedTools.Add(current.Id);
+                }
                 if (detail is not null &&
                     (detail.HandoffStartTimestampMs is not null || detail.HandoffStartFromProducer))
                 {
@@ -304,13 +318,65 @@ internal sealed class ChatHistoryState
                 !HasConflictingMessageIdentity(existingDetail, detail)))
                 continue;
             var id = $"e{nextId++}";
-            entries.Add(entry with { Id = id });
+            page.Add((entry with { Id = id }, TranscriptPosition(entry, detail)));
             if (detail is not null)
                 metadata[id] = detail;
         }
-        entries.AddRange(prior.Entries.Where(entry => !reunitedTools.Contains(entry.Id)));
+        var loaded = prior.Entries.Where(entry => !reunitedTools.Contains(entry.Id))
+            .Select(entry => (Entry: updatedTools.GetValueOrDefault(entry.Id, entry),
+                Position: TranscriptPosition(entry, priorMetadata.GetValueOrDefault(entry.Id)))).ToList();
         // A page is historical only. Preserve every active-run identity and live receipt.
-        return (prior with { Entries = entries.ToImmutable(), NextId = nextId }, metadata);
+        return (prior with { Entries = InsertOlderPageRows(loaded, page), NextId = nextId }, metadata);
+    }
+
+    // An older page normally precedes every loaded row, but rows retained across a same-session reset
+    // can be earlier in the transcript. Each fetched row follows loaded rows from the same source with a
+    // lower rawSeq; rows without a position stay with their page neighbours, or at the top as before.
+    // A page row without an entry marks where a card that stayed in place was fetched; it only anchors.
+    private static ImmutableList<ChatTimelineItem> InsertOlderPageRows(
+        List<(ChatTimelineItem Entry, ChatTranscriptPosition? Position)> loaded,
+        List<(ChatTimelineItem? Entry, ChatTranscriptPosition? Position)> page)
+    {
+        var merged = ImmutableList.CreateBuilder<ChatTimelineItem>();
+        var leading = new List<ChatTimelineItem>();
+        var emitted = 0;
+        var scanned = 0;
+        string? scannedSource = null;
+        var anchored = false;
+        foreach (var (entry, position) in page)
+        {
+            if (position is not null)
+            {
+                // Rows an earlier scan skipped for this source have no position from it, so resume there.
+                if (position.Source != scannedSource)
+                    (scanned, scannedSource) = (emitted, position.Source);
+                var insertAt = emitted;
+                for (scanned = Math.Max(scanned, emitted); scanned < loaded.Count; scanned++)
+                {
+                    if (loaded[scanned].Position is not { } other || other.Source != position.Source)
+                        continue;
+                    if (other.RawSeq > position.RawSeq)
+                        break;
+                    insertAt = scanned + 1;
+                }
+                while (emitted < insertAt)
+                    merged.Add(loaded[emitted++].Entry);
+                merged.AddRange(leading);
+                leading.Clear();
+                anchored = true;
+            }
+            else if (!anchored)
+            {
+                leading.Add(entry!);
+                continue;
+            }
+            if (entry is not null)
+                merged.Add(entry);
+        }
+        merged.AddRange(leading);
+        while (emitted < loaded.Count)
+            merged.Add(loaded[emitted++].Entry);
+        return merged.ToImmutable();
     }
 
     internal static (

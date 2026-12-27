@@ -1353,6 +1353,111 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
+    // A truncated post-reset page leaves earlier-day rows above it; with short earlier-day `seq` values,
+    // main already kept them above. The older page holds the kept tail, reset row and early new rows.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DailyResetInSameSession_LoadEarlierPlacesNewDayBelowRetainedEarlierDay(bool longEarlierInterval)
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string sessionId = "daily-session";
+        const string source = "fixture-daily-transcript";
+        const string olderCursor = "before-latest-question";
+        const long yesterday = 1795800000000L;
+        const long today = yesterday + 86_400_000L;
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(), token);
+        server.OverrideSessionListRead(_ => new { sessions = new[] { new { key, sessionId, status = "done", hasActiveRun = false } } });
+        object Meta(string id, int rawSeq, int seq, string? kind = null) => kind is null
+            ? new { id, seq, transcriptPosition = new { source, rawSeq } }
+            : new { kind, id, seq, transcriptPosition = new { source, rawSeq } };
+        object Text(string id, int rawSeq, int seq, string role, string text, long timestamp) =>
+            new { role, content = text, timestamp, __openclaw = Meta(id, rawSeq, seq) };
+        var earlierSeq = longEarlierInterval ? 41 : 1;
+        object yesterdayPage = new
+        {
+            sessionKey = key, sessionId, olderCursor = longEarlierInterval ? "yesterday-older" : null,
+            messages = new[]
+            {
+                Text("y-90", 90, earlierSeq, "user", "Yesterday question", yesterday),
+                Text("y-91", 91, earlierSeq + 1, "assistant", "Yesterday answer", yesterday + 1_000),
+                Text("y-95", 95, earlierSeq + 2, "user", "Kept question", yesterday + 5_000),
+                Text("y-96", 96, earlierSeq + 3, "assistant", "Kept answer", yesterday + 6_000),
+            },
+        };
+        // Gateway projection after the reset: kept tail with its original IDs, the reset row, then new rows.
+        var todayProjection = new object[]
+        {
+            Text("y-95", 95, 1, "user", "Kept question", yesterday + 5_000),
+            Text("y-96", 96, 2, "assistant", "Kept answer", yesterday + 6_000),
+            new
+            {
+                role = "system", content = new[] { new { type = "text", text = "Reset" } }, timestamp = today,
+                __openclaw = Meta("reset-100", 100, 3, kind: "reset"),
+            },
+            Text("t-101", 101, 4, "user", "What changed overnight?", today + 1_000),
+            Text("t-102", 102, 5, "assistant", "Two files changed.", today + 2_000),
+            Text("t-103", 103, 6, "user", "Check the archive", today + 3_000),
+            new
+            {
+                role = "assistant", timestamp = today + 4_000, __openclaw = Meta("t-104", 104, 7),
+                content = new[] { new { type = "toolCall", id = "archive-check", name = "exec", arguments = new { command = "dir archive" } } },
+            },
+            new
+            {
+                role = "toolResult", toolCallId = "archive-check", toolName = "exec", content = "3 files",
+                timestamp = today + 5_000, __openclaw = Meta("t-105", 105, 8),
+            },
+            Text("t-106", 106, 9, "assistant", "The archive has three files.", today + 6_000),
+            Text("t-110", 110, 10, "user", "Latest question", today + 10_000),
+            Text("t-111", 111, 11, "assistant", "Latest answer", today + 11_000),
+        };
+        var latest = yesterdayPage;
+        string? requestedCursor = null;
+        server.OverrideChatRead("chat.history", request =>
+        {
+            if (!request.TryGetProperty("cursor", out var cursor))
+                return Volatile.Read(ref latest);
+            Volatile.Write(ref requestedCursor, cursor.GetString());
+            return new { sessionKey = key, sessionId, messages = todayProjection[..^2] };
+        });
+
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        using var bridge = new GatewayClientChatBridge(client);
+        await using var provider = new OpenClawChatDataProvider(bridge, null, temp.Combine("tools.json"),
+            temp.Combine("attachments.json"), temp.Combine("last-chat.json"));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionsUpdated += (_, _) => { if (provider.GetSessionId(key) == sessionId) ready.TrySetResult(); };
+        await client.ConnectAsync();
+        await ready.Task.WaitAsync(HistoryMergeTimeout);
+        await provider.LoadAsync();
+        async Task<string[]> Rows() => (await provider.LoadAsync()).Timelines[key].Entries
+            .Select(row => row.Kind == ChatTimelineItemKind.ToolCall ? $"tool {row.ToolCallId}" : row.Text).ToArray();
+        await provider.LoadHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+        string[] earlierDay = ["Yesterday question", "Yesterday answer", "Kept question", "Kept answer"];
+        Assert.Equal(earlierDay, await Rows());
+
+        // The truncated latest page after the reset starts at transcript position 110.
+        Volatile.Write(ref latest, new { sessionKey = key, sessionId, olderCursor, messages = todayProjection[^2..] });
+        await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        var reloaded = await Rows();
+        Assert.Equal([.. earlierDay, "Latest question", "Latest answer"], reloaded);
+        Assert.Contains(key, (await provider.LoadAsync()).OlderHistoryThreads!);
+
+        await provider.LoadOlderHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(olderCursor, Volatile.Read(ref requestedCursor));
+        var paged = await Rows();
+        Assert.Equal(
+            [.. earlierDay, "Reset", "What changed overnight?", "Two files changed.", "Check the archive",
+                "tool archive-check", "The archive has three files.", "Latest question", "Latest answer"],
+            paged);
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
     [Fact]
     public async Task PhysicalSessionAcknowledgment_RetainsUnresolvedOptimisticSend()
     {
