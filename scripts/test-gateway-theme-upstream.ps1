@@ -172,9 +172,39 @@ export function builtinThemeBrandingOverrides(theme: ThemeId | "custom") {
 '@
     & $generator @options -VerifyCatalog
     $validOverrides = $overrides
+    $validBuiltins = $builtins
+    $validProtocol = $protocol
+    $validIds = $ids
+
+    # Formatting outside a literal is insignificant, including in the mapper and override helper.
+    $protocol = "export {BUILTIN_THEMES} from './theme-builtins.js';"
+    $builtins = $validBuiltins.Replace('import { builtinThemeBrandingOverrides }', 'import {builtinThemeBrandingOverrides}').
+        Replace('BUILTIN_THEMES: readonly ThemeDescriptor[]', 'BUILTIN_THEMES : readonly ThemeDescriptor [ ]').
+        Replace('theme, builtinThemeBrandingOverrides(theme.id),', "theme,`n    builtinThemeBrandingOverrides( theme.id ),").
+        Replace('["light", "dark"],', '["light","dark",]')
+    $builtins = $builtins -creplace '^(import [^\r\n]+)\r?\n(import type [^\r\n]+)', "`$2`n`$1"
+    $overrides = $validOverrides.Replace('source?.mascot ?? "claw"', 'source?.mascot??"claw"').
+        Replace('theme: ThemeId | "custom"', 'theme : ThemeId|"custom"').Replace('brandIcon: "mark"', 'brandIcon : "mark"')
+    $ids = "export const BUILTIN_THEME_IDS=['claw','fixture',] as const;"
+    & $generator @options -VerifyCatalog
+    $protocol = $validProtocol
+    $ids = $validIds
+    $overrides = $validOverrides
+
+    $builtins = $validBuiltins.Replace('name: "Claw"', 'name: ''A "Claw" [v2] \u0026 it\''s''').
+        Replace('description: "Default"', 'description: "Claw\''s {x}, ];  // \"quoted\" \\ path: [ok]!"')
+    $literalTable = $generated.Replace('new("claw", "Claw",', 'new("claw", "A \"Claw\" [v2] & it''s",').
+        Replace('"Default",', '"Claw''s {x}, ];  // \"quoted\" \\ path: [ok]!",')
+    Set-Content -LiteralPath $table -Value $literalTable
+    & $generator @options -VerifyCatalog
+    Set-Content -LiteralPath $table -Value $generated
+    $builtins = $validBuiltins
+
     $overrides = $validOverrides.Replace('workingIndicator: "dots"', 'workingIndicator: "brand"')
     Assert-Throws { & $generator @options -VerifyCatalog } 'inventory or branding differs'
     $overrides = $validOverrides.Replace('source?.mascot ?? "claw"', 'source?.mascot ?? "none"')
+    Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported resolveThemeBranding'
+    $overrides = $validOverrides.Replace(' : "dots"),', ' : "dots"), ...otherBranding,')
     Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported resolveThemeBranding'
     $overrides = $validOverrides.Replace('theme === "fixture"', 'theme === "missing" || theme === "fixture"')
     Assert-Throws { & $generator @options -VerifyCatalog } 'unknown builtinThemeBrandingOverrides id'
@@ -182,18 +212,22 @@ export function builtinThemeBrandingOverrides(theme: ThemeId | "custom") {
         $validOverrides.Replace('theme === "fixture"', 'isSpecial(theme)'),
         $validOverrides.Replace('return undefined;', 'return getOtherBranding();'),
         $validOverrides.Replace('brandIcon: "mark",', ''),
-        $validOverrides.Replace('workingIndicator: "dots"', 'workingIndicator: indicator')
+        $validOverrides.Replace('workingIndicator: "dots"', 'workingIndicator: indicator'),
+        $validOverrides.Replace('lobsterdex: false,', 'lobsterdex: false, ...otherBranding,'),
+        $validOverrides.Replace('    return {', "    return /* comment */`n    {")
     )) {
         Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported builtinThemeBrandingOverrides'
     }
     $overrides = $validOverrides.Replace('workingIndicator: "dots"', 'workingIndicator: "spinner"')
     Assert-Throws { & $generator @options -VerifyCatalog } 'unknown working indicator'
     $overrides = $validOverrides
-    $validBuiltins = $builtins
     foreach ($builtins in @(
         $validBuiltins.Replace('builtinThemeBrandingOverrides(theme.id),', ''),
         $validBuiltins.Replace('description: "Default"', 'description: getDescription()'),
-        $validBuiltins.Replace('name: "Claw"', 'name: "A \"Claw\""'),
+        $validBuiltins.Replace('name: "Claw"', 'name: "Claw\q"'),
+        $validBuiltins.Replace('name: "Claw"', 'name: "Claw\u000a"'),
+        $validBuiltins.Replace('name: "Claw"', 'name: "Claw" + suffix'),
+        $validBuiltins.Replace('name: "Claw"', 'name: "Claw", mascot: "none"'),
         $validBuiltins.Replace('] satisfies Array', '...extraThemes] satisfies Array')
     )) {
         Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported BUILTIN_THEMES'
