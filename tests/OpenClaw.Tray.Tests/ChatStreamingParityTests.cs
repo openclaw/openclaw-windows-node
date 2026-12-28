@@ -671,6 +671,136 @@ public sealed class ChatStreamingParityTests
 
     private static readonly DateTimeOffset Start = DateTimeOffset.FromUnixTimeSeconds(100);
 
+    private static ChatEntryMetadata Positioned(string id, string? source, long rawSeq) =>
+        new(Start, null, GatewayMessageId: id)
+        {
+            Presentation = source is null ? null : new ChatMessagePresentation(TranscriptPosition: new(source, rawSeq)),
+        };
+
+    // Only a loaded row from the fetched row's transcript source proves it is earlier than that row.
+    [Theory]
+    [InlineData("daily", "daily", new[] { "Yesterday", "Unseen", "Latest" })]
+    [InlineData("rewritten", "daily", new[] { "Unseen", "Yesterday", "Latest" })]
+    [InlineData(null, "daily", new[] { "Unseen", "Yesterday", "Latest" })]
+    [InlineData("daily", null, new[] { "Unseen", "Yesterday", "Latest" })]
+    public void OlderPageFollowsRetainedRowsOnlyWithSameSourcePosition(
+        string? retainedSource, string? fetchedSource, string[] expected)
+    {
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with { Entries = [new("h1", ChatTimelineItemKind.Assistant, "Unseen")] },
+            new Dictionary<string, ChatEntryMetadata> { ["h1"] = Positioned("t-104", fetchedSource, 104) }, 0);
+
+        var (merged, _) = ChatHistoryState.PrependOlderPage(plan,
+            ChatTimelineState.Initial() with
+            {
+                Entries = [new("e1", ChatTimelineItemKind.User, "Yesterday"), new("e2", ChatTimelineItemKind.User, "Latest")],
+                NextId = 3,
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["e1"] = Positioned("y-90", retainedSource, 90),
+                ["e2"] = Positioned("t-110", "daily", 110),
+            });
+
+        Assert.Equal(expected, merged.Entries.Select(entry => entry.Text));
+    }
+
+    [Fact]
+    public void OlderPageReunitesLiveToolAndKeepsUnpositionedNeighbourAtPagePosition()
+    {
+        var liveTool = new ChatTimelineItem("live-tool", ChatTimelineItemKind.ToolCall, "Exec dir archive",
+            ToolName: "exec", ToolCallId: "archive-check", ToolRunId: "run", ToolResult: ChatToolCallStatus.Success);
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with
+            {
+                Entries = [liveTool with { Id = "h1" }, new("h2", ChatTimelineItemKind.Assistant, "Unseen reply")],
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["h1"] = Positioned("t-104", "daily", 104),
+                ["h2"] = new(Start, null, GatewayMessageId: "t-106"),
+            }, 0);
+
+        var (merged, _) = ChatHistoryState.PrependOlderPage(plan,
+            ChatTimelineState.Initial() with
+            {
+                Entries = [new("e1", ChatTimelineItemKind.User, "Yesterday"), liveTool,
+                    new("e2", ChatTimelineItemKind.User, "Latest")],
+                NextId = 3,
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["e1"] = Positioned("y-90", "daily", 90),
+                ["e2"] = Positioned("t-110", "daily", 110),
+            });
+
+        Assert.Equal(["e1", "live-tool", "e3", "e2"], merged.Entries.Select(entry => entry.Id));
+        Assert.Equal("Unseen reply", merged.Entries[2].Text);
+    }
+
+    [Fact]
+    public void OlderPageResultLeavesSavedToolCardAtItsInvocationAndAnchorsFollowingRow()
+    {
+        var saved = new ChatTimelineItem("saved-tool", ChatTimelineItemKind.ToolCall, "Exec dir archive",
+            ToolName: "exec", ToolCallId: "archive-check", ToolRunId: "run");
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with
+            {
+                Entries = [saved with { Id = "h1", ToolResult = ChatToolCallStatus.Success },
+                    new("h2", ChatTimelineItemKind.Assistant, "Archive checked")],
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["h1"] = Positioned("t-104", "daily", 104),
+                ["h2"] = new(Start, null, GatewayMessageId: "t-105"),
+            }, 0);
+
+        var (merged, _) = ChatHistoryState.PrependOlderPage(plan,
+            ChatTimelineState.Initial() with
+            {
+                Entries = [new("e1", ChatTimelineItemKind.User, "Yesterday"), saved,
+                    new("e2", ChatTimelineItemKind.Assistant, "Follow-up"), new("e3", ChatTimelineItemKind.User, "Latest")],
+                NextId = 4,
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["e1"] = Positioned("y-85", "daily", 85),
+                ["saved-tool"] = Positioned("y-90", "daily", 90),
+                ["e2"] = Positioned("y-95", "daily", 95),
+                ["e3"] = Positioned("t-110", "daily", 110),
+            });
+
+        Assert.Equal(["e1", "saved-tool", "e2", "e4", "e3"], merged.Entries.Select(entry => entry.Id));
+    }
+
+    [Fact]
+    public void OlderPageMovesResultPlaceholderUpToFetchedInvocation()
+    {
+        var placeholder = new ChatTimelineItem("placeholder", ChatTimelineItemKind.ToolCall, "exec",
+            ToolName: "exec", ToolCallId: "archive-check", ToolRunId: "run", ToolResult: ChatToolCallStatus.Success);
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with
+            {
+                Entries = [placeholder with { Id = "h1", Text = "Exec dir archive" },
+                    new("h2", ChatTimelineItemKind.Assistant, "Checking the archive")],
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["h1"] = Positioned("t-90", "daily", 90),
+                ["h2"] = Positioned("t-95", "daily", 95),
+            }, 0);
+
+        var (merged, _) = ChatHistoryState.PrependOlderPage(plan,
+            ChatTimelineState.Initial() with { Entries = [placeholder, new("e1", ChatTimelineItemKind.User, "Latest")], NextId = 2 },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["placeholder"] = Positioned("t-110", "daily", 110),
+                ["e1"] = Positioned("t-111", "daily", 111),
+            });
+
+        Assert.Equal(["placeholder", "e2", "e1"], merged.Entries.Select(entry => entry.Id));
+    }
+
     [Fact]
     public void RunUsage_AcceptsCorrectionsAndLateFinalCounts_WithoutReopeningOrResettingClock()
     {
