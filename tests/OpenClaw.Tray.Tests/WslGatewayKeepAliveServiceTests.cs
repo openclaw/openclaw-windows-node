@@ -178,6 +178,37 @@ public sealed class WslGatewayKeepAliveServiceTests : IDisposable
         if (cleanup) Assert.True(File.Exists(marker));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InterruptionAfterScanBlocksOnlyTheCurrentLaunch(bool startup)
+    {
+        CompleteListing();
+        using var repair = new CancellationTokenSource();
+        _afterScan = startup ? () => _session.ObserveWindowMessage(0x0011, false) : repair.Cancel;
+
+        if (startup)
+            await _service.TryEnsureAsync();
+        else
+            await _service.TryEnsureAsync(repair.Token);
+
+        Assert.Equal([11, 22], _lookups);
+        Assert.Empty(_starts);
+
+        _afterScan = null;
+        if (startup)
+        {
+            _session.ObserveWindowMessage(0x0016, false);
+            await _service.TryEnsureAsync();
+        }
+        else
+        {
+            using var freshRepair = new CancellationTokenSource();
+            await _service.TryEnsureAsync(freshRepair.Token);
+        }
+        Assert.Equal(["-d", "Synthetic", "--", "sleep", "infinity"], Assert.Single(_starts));
+    }
+
     [Fact]
     public async Task CancellationAfterLastLookupPreservesStaleMarker()
     {
