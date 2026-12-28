@@ -3,6 +3,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using OpenClaw.SetupEngine.UI;
+using OpenClaw.Shared.Inference;
+using OpenClaw.Shared.Inference.Catalog;
 
 namespace OpenClaw.Tray.Tests;
 
@@ -740,6 +743,36 @@ public class LocalizationValidationTests
         Assert.Contains(unsupported, reason);
         Assert.Contains(conditionalDriverAdvice, reason);
         Assert.False(string.IsNullOrWhiteSpace(resources["LocalAiPage_RequirementsLink.Content"]));
+    }
+
+    [Theory]
+    [InlineData(12, 12, false, "The runtime volume needs 13 GiB free.")]
+    [InlineData(13, 11, false, "The model cache volume needs 12 GiB free.")]
+    [InlineData(12, 11, false, "The runtime volume needs 13 GiB free and the model cache volume needs 12 GiB free.")]
+    [InlineData(23, 23, true, "Local AI needs 24 GiB free for the runtime and model cache together.")]
+    [InlineData(100, 23, true, "Local AI needs 24 GiB free for the runtime and model cache together.")]
+    public void LocalAi_DiskWarningNamesOnlyShortDestinations(int runtime, int cache, bool shared, string expected)
+    {
+        const long gib = 1L << 30;
+        var hardware = new HostHardwareInfo(System.Runtime.InteropServices.Architecture.X64, 32 * gib, 24 * gib,
+            [new GpuInfo(GpuVendor.Nvidia, "NVIDIA RTX", 16 * gib, 16 * gib, CudaMajorVersion: 13, StableId: "GPU-16")],
+            false, new(runtime * gib, cache * gib, shared));
+        var result = LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Inkling2MiniIq3XxsModelId);
+        var reason = LocalInferenceEligibilityDiagnostics.GetUnavailableReason(result);
+        Assert.Equal(LocalInferenceUnavailableReasonKind.InsufficientDiskSpace, reason.Kind);
+        Assert.NotNull(reason.DiskShortage);
+
+        foreach (var directory in Directory.GetDirectories(GetStringsDirectory()))
+        {
+            string locale = Path.GetFileName(directory);
+            var resources = LoadResw(Path.Combine(directory, "Resources.resw"));
+            string text = LocalAiDiskSpaceText.Format(reason.DiskShortage,
+                (key, args) => string.Format(CultureInfo.GetCultureInfo(locale), resources[key], args));
+            if (locale == "en-us")
+                Assert.Equal(expected, text);
+            Assert.Equal(Regex.Matches(expected, @"\d+ GiB").Select(m => m.Value),
+                Regex.Matches(text, @"\d+ GiB").Select(m => m.Value));
+        }
     }
 
     [Fact]
