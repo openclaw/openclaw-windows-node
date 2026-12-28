@@ -433,6 +433,27 @@ test("legacy tooling-as-release observations cannot supply a reviewed source bas
   assert.equal(github.calls.length, 1);
 });
 
+function splitTrees() {
+  const packages = "c".repeat(40), src = "d".repeat(40), ui = "e".repeat(40);
+  const blob = (path) => ({ type: "blob", path, sha });
+  return {
+    [`${sha}?recursive=1`]: { sha, truncated: true, tree: [blob("src/gateway/partial.ts")] },
+    [sha]: { sha, truncated: false, tree: [
+      { type: "tree", path: "packages", sha: packages },
+      { type: "tree", path: "src", sha: src },
+      { type: "tree", path: "ui", sha: ui },
+      { type: "tree", path: "docs", sha: otherSha },
+    ] },
+    [`${packages}?recursive=1`]: { sha: packages, truncated: false,
+      tree: [blob("gateway-protocol/src/schema/protocol-schemas.ts")] },
+    [`${src}?recursive=1`]: { sha: src, truncated: false, tree: [
+      blob("gateway/methods/registry.ts"), blob("gateway/server-chat.ts"), blob("infra/agent-events.ts"),
+    ] },
+    [`${ui}?recursive=1`]: { sha: ui, truncated: false,
+      tree: [blob("src/app/question-prompt.ts"), blob("src/fixtures/chat.ts")] },
+  };
+}
+
 test("live-shaped tooling/source discrepancy collects partial evidence without requesting a tooling tree", async () => {
   const tooling = "2b988ee83444f08ccaf37aa5e98f370726c75f6e";
   const candidate = "bcfc88812a35243893585dbeca87ca41b48272ca";
@@ -457,7 +478,7 @@ test("live-shaped tooling/source discrepancy collects partial evidence without r
     "https://api.github.com/repos/openclaw/openclaw/commits/main": { sha },
     [`https://api.github.com/repos/openclaw/openclaw/commits/${candidate}`]: { sha: candidate },
     [`https://api.github.com/repos/openclaw/openclaw/git/trees/${sha}?recursive=1`]: {
-      truncated: false, tree: paths.map((file) => ({ path: file, sha, type: "blob" })),
+      sha, truncated: false, tree: paths.map((file) => ({ path: file, sha, type: "blob" })),
     },
     "https://registry.npmjs.org/openclaw/2026.9.9": gateway,
     "https://registry.npmjs.org/%40openclaw%2Fgateway-protocol/latest": protocol,
@@ -497,6 +518,15 @@ test("live-shaped tooling/source discrepancy collects partial evidence without r
     const withoutEvent = structuredClone(result);
     withoutEvent.publication = null;
     assert.throws(() => monitor.validateReport(withoutEvent), /Unexpected source declaration/);
+
+    const base = "https://api.github.com/repos/openclaw/openclaw/git/trees/";
+    for (const [key, tree] of Object.entries(splitTrees())) routes[base + key] = tree;
+    calls.length = 0;
+    const recovered = await monitor.collect({ outputDir, publication });
+    assert.equal(calls.filter((url) => url.startsWith(base)).length, 5);
+    assert.deepEqual(recovered.main, result.main);
+    assert.equal(recovered.fingerprint, result.fingerprint);
+    assert.equal(recovered.evidenceHash, result.evidenceHash);
   } finally {
     global.fetch = saved;
     fs.rmSync(outputDir, { recursive: true });
@@ -536,7 +566,8 @@ function boundary(t, value = report()) {
         assert.equal(args.repo, "openclaw");
         data = { status: "ahead", base_commit: { sha: value.main.commit } }; break;
       case "GET /repos/{owner}/{repo}/git/trees/{tree_sha}":
-        data = { truncated: false, tree: Object.entries(value.main.files).map(([path, entry]) => ({ path, sha: entry.sha, type: "blob" })) }; break;
+        data = { sha: value.main.commit, truncated: false,
+          tree: Object.entries(value.main.files).map(([path, entry]) => ({ path, sha: entry.sha, type: "blob" })) }; break;
       case "GET /repos/{owner}/{repo}/issues":
         data = [...state.issues, state.tracker].filter((item) => (args.state === "all" || item.state === args.state)
           && (!args.labels || item.labels.some((label) => label.name === args.labels))); break;
@@ -588,6 +619,39 @@ function boundary(t, value = report()) {
   };
 }
 const writes = (state) => state.calls.filter((call) => !call.route.startsWith("GET "));
+
+test("investigation independently rebuilds pinned subtrees and refuses incomplete or changed evidence", async (t) => {
+  const value = report(), h = boundary(t, value);
+  let trees = splitTrees();
+  h.state.override = (route, args) => {
+    if (!route.includes("/git/trees/")) return;
+    assert.equal(`${args.owner}/${args.repo}`, "openclaw/openclaw");
+    const key = args.tree_sha + (Object.hasOwn(args, "recursive") ? `?recursive=${args.recursive}` : "");
+    assert.ok(Object.hasOwn(trees, key), `Unexpected tree request: ${key}`);
+    return { data: trees[key] };
+  };
+  await monitor.verifyInvestigation({ github: h.github, report: value });
+  for (const [mutate, error] of [
+    [() => { trees[`${sha}?recursive=1`].sha = otherSha; }, /Upstream tree identity mismatch/],
+    [(root) => { root.truncated = true; }, /Incomplete upstream tree/],
+    [(root) => { root.tree.shift(); }, /Missing upstream tree: packages/],
+    [(root) => { root.tree.push(root.tree[0]); }, /Duplicate upstream tree path/],
+    [(root) => { root.tree[0].type = "blob"; }, /Missing upstream tree: packages/],
+    [(root) => { root.tree[0].sha = "main"; }, /Invalid upstream object hash/],
+    [(_, ui) => { ui.sha = otherSha; }, /identity/i],
+    [(_, ui) => { ui.truncated = true; }, /Incomplete upstream tree/],
+    [(_, ui) => { delete ui.truncated; }, /Incomplete upstream tree/],
+    [(_, ui) => { ui.tree[0].type = "unknown"; }, /Invalid upstream tree entry/],
+    [(_, ui) => { ui.tree[0].path = "../src/app/question-prompt.ts"; }, /path/i],
+    [(_, ui) => { ui.tree[0].sha = otherSha; }, /Immutable main evidence mismatch/],
+  ]) {
+    trees = splitTrees();
+    const root = trees[sha];
+    mutate(root, trees[`${root.tree[2].sha}?recursive=1`]);
+    await assert.rejects(h.publish(), error);
+  }
+  assert.deepEqual(writes(h.state), []);
+});
 
 const trackerState = (h) => JSON.parse(h.state.tracker.body.match(/<!-- upstream-gateway-state:v2:(.*) -->/)[1]);
 function editState(h, edit) {

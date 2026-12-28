@@ -1,6 +1,7 @@
 // <summary>
 // Pins Thinking Machines' Inkling 2 Mini for Local AI, following NVIDIA's RTX Spark llama.cpp
-// recipes (NVIDIA/local-ai-inference-recipes v0.77, models/thinkingmachines/inkling-2-mini): the
+// recipes (NVIDIA/local-ai-inference-recipes, models/thinkingmachines/inkling-2-mini; v0.78 for
+// UD-IQ3_XXS, v0.77 for UD-Q4_K_XL): the
 // UD-IQ3_XXS quantization for a 16 GB memory budget and UD-Q4_K_XL for a 24 GB one, both with
 // a vision projector. Tier routing lives in RtxSparkInferenceSelector (32 GB RTX Spark default),
 // RecommendationPriority (16 GB and 24 GB discrete defaults) and LocalInferenceOfferPolicy (which
@@ -77,11 +78,15 @@ public static partial class LocalModelCatalog
             "mmproj-Inkling-2-Mini-Q8_0.gguf",
             345_910_944,
             "233287272ec5ac39b4168677aba54a4c024f202410f5629fac1830e1059f8abb"),
+        // The 16 GB recipe passes -b 512 and no -ub, so the microbatch is llama-server's
+        // default of 512.
         batchTokens: 512,
-        microBatchTokens: 256,
+        microBatchTokens: 512,
         // The 16 GB recipe caps each image at 256 tokens; the 24 GB recipe leaves the
         // projector's own limit.
         imageMaxTokens: 256,
+        // --ctx-checkpoints 4.
+        maximumContextCheckpoints: 4,
         Inkling2MiniIq3XxsRecommendationPriority,
         minimumFreeDiskBytes: 12L * 1024 * 1024 * 1024);
 
@@ -103,6 +108,9 @@ public static partial class LocalModelCatalog
         batchTokens: 256,
         microBatchTokens: 256,
         imageMaxTokens: null,
+        // The 24 GB recipe passes no checkpoint flag, which would mean llama-server's default
+        // of 32 serialized checkpoints in system memory; it keeps a single checkpoint.
+        maximumContextCheckpoints: 1,
         Inkling2MiniQ4KXlRecommendationPriority,
         minimumFreeDiskBytes: 18L * 1024 * 1024 * 1024);
 
@@ -114,6 +122,7 @@ public static partial class LocalModelCatalog
         int batchTokens,
         int microBatchTokens,
         int? imageMaxTokens,
+        int maximumContextCheckpoints,
         int recommendationPriority,
         long minimumFreeDiskBytes) => new(
         id,
@@ -140,12 +149,9 @@ public static partial class LocalModelCatalog
                 MinP: 0.0,
                 RepetitionPenalty: 1.0,
                 PresencePenalty: 0.0),
-            // Both recipes run with --cache-ram 0. The 16 GB recipe keeps one context
-            // checkpoint (--ctx-checkpoints 1). The 24 GB recipe passes no checkpoint flag,
-            // which would mean llama-server's default of 32 serialized checkpoints in system
-            // memory; it gets the same single checkpoint so both quantizations stay bounded.
+            // Both recipes run with --cache-ram 0.
             promptCacheMiB: 0,
-            maximumContextCheckpoints: 1,
+            maximumContextCheckpoints: maximumContextCheckpoints,
             visionProjector: visionProjector,
             // Both recipes sample the target in the backend (--backend-sampling).
             backendSampling: true,
