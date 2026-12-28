@@ -1458,6 +1458,100 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
+    // Live order from Gateway 2026.12.22: a reply streams as chat deltas, then `session.message` persists the same
+    // text with its transcript id and position, then an empty final. Only the row's presentation learns that identity.
+    [Fact]
+    public async Task DailyResetInSameSession_ReloadKeepsOneStreamedReplyFromKeptTail()
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string sessionId = "daily-session";
+        const string source = "fixture-daily-transcript";
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(allowChatSend: true), token);
+        server.OverrideSessionListRead(_ => new { sessions = new[] { new { key, sessionId, status = "done", hasActiveRun = false } } });
+        var yesterday = DateTimeOffset.UtcNow.AddHours(-22).ToUnixTimeMilliseconds();
+        object Row(string id, string role, string text, long timestamp, int rawSeq, int seq) => role == "reset"
+            ? new
+            {
+                role = "system", content = new[] { new { type = "text", text } }, timestamp,
+                __openclaw = new { kind = "reset", id, seq, transcriptPosition = new { source, rawSeq } },
+            }
+            : new { role, content = text, timestamp, __openclaw = new { id, seq, transcriptPosition = new { source, rawSeq } } };
+        var earlier = new[]
+        {
+            Row("day1-prompt", "user", "Clean up the downloads folder", yesterday, 1, 1),
+            Row("day1-reply", "assistant", "Cleaned up downloads.", yesterday + 1_000, 3, 2),
+        };
+        object[] window = earlier;
+        server.OverrideChatRead("chat.history", _ => new { sessionKey = key, sessionId, messages = Volatile.Read(ref window) });
+
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        using var bridge = new GatewayClientChatBridge(client);
+        await using var provider = new OpenClawChatDataProvider(bridge, null, temp.Combine("tools.json"),
+            temp.Combine("attachments.json"), temp.Combine("last-chat.json"));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionsUpdated += (_, _) => { if (provider.GetSessionId(key) == sessionId) ready.TrySetResult(); };
+        await client.ConnectAsync();
+        await ready.Task.WaitAsync(HistoryMergeTimeout);
+        await provider.LoadAsync();
+        await provider.LoadHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+        async Task<string[]> Rows() => (await provider.LoadAsync()).Timelines[key].Entries.Select(row => row.Text).ToArray();
+
+        const string reply = "Two files changed today.";
+        var finalReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ChatMessageReceived += (_, message) =>
+        {
+            if (message.RunId == "fixture-chat-1" && message.IsFinal && string.IsNullOrEmpty(message.OpenClawId))
+                finalReceived.TrySetResult();
+        };
+        await provider.SendMessageAsync(key, "Evening recap");
+        await server.PublishTranscriptEventAsync("session.message", new
+        {
+            sessionKey = key, runId = "fixture-chat-1", messageId = "day1-evening-prompt", messageSeq = 3,
+            message = new
+            {
+                role = "user", timestamp = yesterday + 60_000, content = "Evening recap",
+                __openclaw = new { id = "day1-evening-prompt", seq = 3, transcriptPosition = new { source, rawSeq = 5 } },
+            },
+        });
+        await server.PublishChatRunEventAsync(key, "fixture-chat-1", "lifecycle", new { phase = "start" });
+        await server.PublishChatContentAsync(key, "fixture-chat-1", [new { type = "text", text = reply }], isFinal: false);
+        await server.PublishTranscriptEventAsync("session.message", new
+        {
+            sessionKey = key, runId = "fixture-chat-1", messageId = "day1-evening-reply", messageSeq = 4,
+            message = new
+            {
+                role = "assistant", timestamp = yesterday + 61_000, content = new[] { new { type = "text", text = reply } },
+                __openclaw = new { id = "day1-evening-reply", seq = 4, transcriptPosition = new { source, rawSeq = 7 } },
+            },
+        });
+        await server.PublishChatTerminalAsync(key, "fixture-chat-1", "final");
+        await server.PublishChatRunEventAsync(key, "fixture-chat-1", "lifecycle", new { phase = "end" });
+        await finalReceived.Task.WaitAsync(HistoryMergeTimeout);
+        string[] earlierDay = ["Clean up the downloads folder", "Cleaned up downloads.", "Evening recap", reply];
+        Assert.Equal(earlierDay, await Rows());
+
+        // The next day's first message resets the session. The page keeps the latest exchange with its
+        // original ids and positions, restarts `seq`, and is followed by a silent turn's reload.
+        var today = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Volatile.Write(ref window, new[]
+        {
+            Row("day1-evening-prompt", "user", "Evening recap", yesterday + 60_000, 5, 1),
+            Row("day1-evening-reply", "assistant", reply, yesterday + 61_000, 7, 2),
+            Row("day2-reset", "reset", "Reset", today, 9, 3),
+            Row("day2-prompt", "user", "What changed overnight?", today + 1_000, 10, 4),
+            Row("day2-reply", "assistant", "Nothing changed overnight.", today + 2_000, 12, 5),
+        });
+        await provider.LoadHistoryAsync(key, force: true, authoritative: false).WaitAsync(HistoryMergeTimeout);
+        var refreshed = await Rows();
+
+        Assert.Equal([.. earlierDay, "Reset", "What changed overnight?", "Nothing changed overnight."], refreshed);
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
     [Fact]
     public async Task PhysicalSessionAcknowledgment_RetainsUnresolvedOptimisticSend()
     {

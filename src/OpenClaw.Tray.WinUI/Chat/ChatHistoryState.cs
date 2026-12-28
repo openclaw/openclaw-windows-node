@@ -619,6 +619,19 @@ internal sealed class ChatHistoryState
             if (windowStart is { } start && TranscriptPosition(entry, metadata) is { } position &&
                 position.Source == start.Source && position.RawSeq < start.RawSeq)
             {
+                // A streamed reply learns its transcript id only on its presentation; the kept tail can repeat it.
+                if ((metadata?.Presentation?.MessageId ?? entry.Presentation?.MessageId) is { Length: > 0 } presentedId &&
+                    messageIds.TryGetValue(presentedId, out var presented) && presented.Kind == entry.Kind)
+                {
+                    remappedEntryIds[entry.Id] = presented.Id;
+                    PreserveMatchedUsage(presented, entry.Kind, metadata);
+                    PreserveTranscriptRun(presented, metadata);
+                    PreserveToolResultFacts(presented, entry);
+                    ConsumeAnyTimestamp(
+                        contentTimestamps,
+                        ContentKey(entry.Kind, entry.Text));
+                    continue;
+                }
                 if (!authoritative || hasEarlierHistory)
                     retainedOlderRows.Add(ReserveEntry(entry, metadata));
                 continue;
