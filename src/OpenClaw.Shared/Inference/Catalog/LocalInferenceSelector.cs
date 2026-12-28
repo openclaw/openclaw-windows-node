@@ -187,6 +187,12 @@ public static class LocalInferenceSelector
             runtime = LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, model.RuntimeFamily);
             if (runtime is null)
                 return LocalInferenceSelectionResult.Unsupported(LocalInferenceSelectionFailureCode.RuntimeUnavailable);
+            // Only the Spark tiers that recommend Qwen4 ever bound its two-split predecessor.
+            // The 32 GB tier now recommends Inkling and must not capture a discrete GPU's recipe.
+            if (includeRetiredInstalledModel && model.Id == LocalModelCatalog.LegacyQwen4ModelId &&
+                sparkPick?.Model.Id == LocalModelCatalog.Qwen4_35BModelId)
+                sparkPick = (model, LocalModelCatalog.GetProfiles(model)[0]);
+
             var formerSparkPick = sparkGpu is null ? null : RtxSparkInferenceSelector.SelectFormerDefault(sparkGpu);
             if (new[] { sparkPick, formerSparkPick }.FirstOrDefault(pick =>
                     string.Equals(pick?.Model.Id, model.Id, StringComparison.OrdinalIgnoreCase)) is { } recommended)

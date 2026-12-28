@@ -107,6 +107,7 @@ public static class SetupNativeCompletionVerifier
     }
 
     internal static Task<GatewayAiSetupCompletion> VerifyModelAsync(
-        GatewayAiSetupClient client, string modelRef, CancellationToken ct, TimeProvider? timeProvider = null)
-        => SetupModelVerification.VerifyAsync(client, modelRef, ct, timeProvider);
+        GatewayAiSetupClient client, string modelRef, CancellationToken ct, TimeProvider? timeProvider = null,
+        SetupNotReadyRetry? notReadyRetry = null)
+        => SetupModelVerification.VerifyAsync(client, modelRef, ct, timeProvider, notReadyRetry);
 }

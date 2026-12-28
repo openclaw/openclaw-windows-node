@@ -7496,6 +7496,8 @@
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>首選的 {0} 設定不適合此硬體。設定可使用 {1}，上下文為 {2:N0} 個權杖。安裝前請在設定中查看此設定。</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>此設定至少需要 {0} 系統記憶體。</value></data>
   <data name="LocalAi_Reason_InsufficientDiskSpace" xml:space="preserve"><value>此設定要求模型快取和執行階段所在的磁碟區都至少有 {0} 可用空間。</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_ModelCache" xml:space="preserve"><value>此設定要求模型快取所在的磁碟區至少有 {0} 可用空間。</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_Runtime" xml:space="preserve"><value>此設定要求執行階段所在的磁碟區至少有 {0} 可用空間。</value></data>
   <data name="Chat_Placement_Unknown" xml:space="preserve">
     <value>未驗證</value>
   </data>

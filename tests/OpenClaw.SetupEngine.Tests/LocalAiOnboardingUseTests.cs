@@ -70,6 +70,25 @@ public sealed class LocalAiOnboardingUseTests
     }
 
     [Fact]
+    public async Task DrainWaitsForAnEarlierRetryThatIsStillRunning()
+    {
+        var host = new NativeRetryHost();
+        var use = new LocalAiOnboardingUse(host);
+        await Assert.ThrowsAsync<IOException>(() => use.UseAsync(Selection, default));
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Retries.Enqueue(first.Task);
+        host.Retries.Enqueue(Task.CompletedTask);
+        var running = use.RetryIncompleteNativeStartAsync(default);
+        await use.RetryIncompleteNativeStartAsync(default);
+
+        var drain = use.DrainAsync();
+        Assert.False(drain.IsCompleted);
+        first.SetResult();
+        await running;
+        await drain;
+    }
+
+    [Fact]
     public async Task ReconnectMismatchRejectsBeforeLookingForCredentialsOrOpeningTransport()
     {
         using var directory = new TempDirectory();
@@ -107,7 +126,24 @@ public sealed class LocalAiOnboardingUseTests
             SetupGatewaySession.RequireCompletionGateway(directory.Path, receipt));
     }
 
-    private sealed class UseHost(Func<CancellationToken, Task<SetupLocalAiUseResult>> action) : ISetupLocalAiHost
+    private sealed class NativeRetryHost() : UseHost(_ => Task.FromException<SetupLocalAiUseResult>(
+        new IOException("Lost publication reply."))), INativeSetupLocalAiHost
+    {
+        public Queue<Task> Retries { get; } = new();
+        public bool HasNativeSelection => true;
+        public void ConfigureNative(GatewayRecord record, IGatewayAiSetupTransport transport,
+            Func<CancellationToken, Task> authorize) => throw new InvalidOperationException();
+        public void ReleaseNative(IGatewayAiSetupTransport transport) => throw new InvalidOperationException();
+        public Task ReconcileNativeAsync(IGatewayAiSetupTransport transport, string modelRef, CancellationToken ct) =>
+            throw new InvalidOperationException();
+        public Task WithdrawNativeAsync(CancellationToken ct) => throw new InvalidOperationException();
+        public Task<SetupLocalAiUseResult> UseInstalledAsync(LocalAiInstallAndUseIntent intent, CancellationToken ct,
+            IProgress<LocalAiSetupStage>? progress) => throw new InvalidOperationException();
+        public Task RetryIncompleteNativeStartAsync(CancellationToken ct, IProgress<LocalAiSetupStage>? progress) =>
+            Retries.Dequeue();
+    }
+
+    private class UseHost(Func<CancellationToken, Task<SetupLocalAiUseResult>> action) : ISetupLocalAiHost
     {
         public int Actions { get; private set; }
         public GatewayRegistrySnapshot BeginGatewaySetup() => throw new InvalidOperationException();

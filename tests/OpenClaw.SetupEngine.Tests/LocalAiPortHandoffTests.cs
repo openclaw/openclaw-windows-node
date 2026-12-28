@@ -34,23 +34,26 @@ public sealed class LocalAiPortHandoffTests
         Assert.Null(context.LocalAiPort);
     }
 
-    [Fact]
-    public async Task Preflight_RetainedSparkReceiptUsesInstalledModelCatalogDuringRepair()
+    [Theory]
+    [InlineData(LocalModelCatalog.Qwen35B_IQ4XSModelId, LocalModelCatalog.RtxSpark48GbContextTokens)]
+    [InlineData("qwen4-35b-a3b-mtp-ud-q4-k-s", 262_144)]
+    public async Task Preflight_RetainedSparkReceiptUsesInstalledModelCatalogDuringRepair(string modelId, int contextTokens)
     {
+        using var temp = new TempDirectory("local-ai-handoff-");
         SetupContext context = CreateContext(new LocalAiConfig
         {
             Enabled = true,
             Port = 0,
-            SelectedModelId = LocalModelCatalog.Qwen35B_IQ4XSModelId,
-            InstalledReceiptModelId = LocalModelCatalog.Qwen35B_IQ4XSModelId,
-        });
+            SelectedModelId = modelId,
+            InstalledReceiptModelId = modelId,
+        }, temp.Path);
         var step = new PreflightLocalAiHardwareStep(new FakeHardwareProbe(CreateSparkHardware()));
 
         StepResult result = await step.ExecuteAsync(context, CancellationToken.None);
 
         Assert.Equal(StepOutcome.Success, result.Outcome);
-        Assert.Equal(LocalModelCatalog.Qwen35B_IQ4XSModelId, context.LocalAiEligibility!.Plan!.Model.Id);
-        Assert.Equal(LocalModelCatalog.RtxSpark48GbContextTokens, context.LocalAiEligibility.Plan.Profile.ContextTokens);
+        Assert.Equal(modelId, context.LocalAiEligibility!.Plan!.Model.Id);
+        Assert.Equal(contextTokens, context.LocalAiEligibility.Plan.Profile.ContextTokens);
     }
 
     [Fact]
