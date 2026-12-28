@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -3154,13 +3155,12 @@ public class OpenClawGatewayClientTests
         try
         {
             var fault = await RaceDisconnectAsync();
-            // Leave the send stack and prove the marked fault was collected before checking the event.
-            const int collectionPassBudget = 10;
-            for (var pass = 0; pass < collectionPassBudget && fault.IsAlive; pass++)
+            // A queued observer keeps the fault alive. The long weak reference also covers finalization.
+            var elapsed = Stopwatch.StartNew();
+            while (fault.IsAlive && elapsed.Elapsed < StepTimeout)
             {
-                await Task.Yield();
+                await Task.Delay(50); // test-timing-exception: pace full collections while waiting for the fault to die
                 GC.Collect();
-                GC.WaitForPendingFinalizers();
             }
             Assert.False(fault.IsAlive);
             Assert.False(Volatile.Read(ref unobserved));
