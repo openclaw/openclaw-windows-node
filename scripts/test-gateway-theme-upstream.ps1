@@ -129,16 +129,37 @@ const BUILTIN_THEMES = [
     Assert-True ([regex]::Matches($generated, 'RadiusSm: 2,\s+RadiusMd: 4,\s+CornerScale: 0.25,').Count -eq 2) 'Both modes of a new theme retain its custom corners.'
     & $generator @options -VerifyCatalog
 
-    # The split catalog applies branding after the descriptor literals. Compare against the
-    # inline table above, not a table generated from the same split fixture.
+    # Dropping just the line break would turn the continuation into a Unicode escape.
+    $inline = $protocol
+    Set-Content -LiteralPath $table -Value $generated.Replace('Custom corners', 'Open&Claw')
+    foreach ($lineBreak in @("`n", "`r`n", "`r", "`u{2028}", "`u{2029}")) {
+        $protocol = $inline.Replace('Custom corners', ('Open\' + $lineBreak + 'u0026Claw'))
+        Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported theme line continuation'
+    }
+
+    # Independent expectations catch losing either ID from the shared override branch.
+    $expectedCatalog = @'
+        new("claw", "Claw",
+            "Default",
+            Mascot: "claw", BrandIcon: "claw", WorkingIndicator: "claw",
+        new("phosphor", "Phosphor",
+            "Green terminal",
+            Mascot: "none", BrandIcon: "mark", WorkingIndicator: "dots",
+        new("crt", "CRT",
+            "Retro console",
+            Mascot: "none", BrandIcon: "mark", WorkingIndicator: "dots",
+'@
+    Set-Content -LiteralPath $table -Value $expectedCatalog
     $protocol = 'export { BUILTIN_THEMES } from "./theme-builtins.js";'
+    $ids = 'export const BUILTIN_THEME_IDS = ["claw", "phosphor", "crt"] as const;'
     $builtins = @'
 import { builtinThemeBrandingOverrides } from "./theme-builtin-branding.js";
 import type { ThemeDescriptor } from "./theme.js";
 export const BUILTIN_THEMES: readonly ThemeDescriptor[] = /* @__PURE__ */ (
   [
     { id: "claw", name: "Claw", description: "Default" },
-    { id: "fixture", name: "Fixture", description: "Custom corners" },
+    { id: "phosphor", name: "Phosphor", description: "Green terminal" },
+    { id: "crt", name: "CRT", description: "Retro console" },
   ] satisfies Array<Omit<ThemeDescriptor, "source" | "modes">>
 ).map<ThemeDescriptor>((theme) =>
   Object.assign(theme, builtinThemeBrandingOverrides(theme.id), {
@@ -148,18 +169,30 @@ export const BUILTIN_THEMES: readonly ThemeDescriptor[] = /* @__PURE__ */ (
 );
 '@
     $overrides = @'
-export function resolveThemeBranding(source: ThemeDescriptor | undefined): ThemeBranding {
+const DEFAULT_THEME_CRITTERS: readonly ThemeCritterId[] = [];
+export function resolveThemeBranding(
+  source: Pick<ThemeDescriptor,
+    | "mascot" | "brandName" | "brandIcon" | "workingIndicator" | "lobsterdex"
+    | "communityLinks" | "workingPhrases" | "critters" | "avatarHat" | "artwork"
+  > | undefined,
+): ThemeBranding {
   const mascot = source?.mascot ?? "claw";
   return {
     mascot,
     brandName: source?.brandName ?? "OpenClaw",
     brandIcon: source?.brandIcon ?? (mascot === "claw" ? "claw" : "mark"),
     workingIndicator: source?.workingIndicator ?? (mascot === "claw" ? "claw" : "dots"),
+    lobsterdex: source?.lobsterdex ?? true,
+    communityLinks: source?.communityLinks ?? true,
+    workingPhrases: source?.workingPhrases,
+    critters: source?.critters ?? DEFAULT_THEME_CRITTERS,
+    avatarHat: source?.avatarHat,
+    ...(source?.artwork ? { artwork: source.artwork } : {}),
   };
 }
 
 export function builtinThemeBrandingOverrides(theme: ThemeId | "custom") {
-  if (theme === "fixture") {
+  if (theme === "phosphor" || theme === "crt") {
     return {
       mascot: "none",
       brandIcon: "mark",
@@ -185,7 +218,7 @@ export function builtinThemeBrandingOverrides(theme: ThemeId | "custom") {
     $builtins = $builtins -creplace '^(import [^\r\n]+)\r?\n(import type [^\r\n]+)', "`$2`n`$1"
     $overrides = $validOverrides.Replace('source?.mascot ?? "claw"', 'source?.mascot??"claw"').
         Replace('theme: ThemeId | "custom"', 'theme : ThemeId|"custom"').Replace('brandIcon: "mark"', 'brandIcon : "mark"')
-    $ids = "export const BUILTIN_THEME_IDS=['claw','fixture',] as const;"
+    $ids = "export const BUILTIN_THEME_IDS=['claw','phosphor','crt',] as const;"
     & $generator @options -VerifyCatalog
     $protocol = $validProtocol
     $ids = $validIds
@@ -193,11 +226,11 @@ export function builtinThemeBrandingOverrides(theme: ThemeId | "custom") {
 
     $builtins = $validBuiltins.Replace('name: "Claw"', 'name: ''A "Claw" [v2] \u0026 it\''s''').
         Replace('description: "Default"', 'description: "Claw\''s {x}, ];  // \"quoted\" \\ path: [ok]!"')
-    $literalTable = $generated.Replace('new("claw", "Claw",', 'new("claw", "A \"Claw\" [v2] & it''s",').
+    $literalTable = $expectedCatalog.Replace('new("claw", "Claw",', 'new("claw", "A \"Claw\" [v2] & it''s",').
         Replace('"Default",', '"Claw''s {x}, ];  // \"quoted\" \\ path: [ok]!",')
     Set-Content -LiteralPath $table -Value $literalTable
     & $generator @options -VerifyCatalog
-    Set-Content -LiteralPath $table -Value $generated
+    Set-Content -LiteralPath $table -Value $expectedCatalog
     $builtins = $validBuiltins
 
     $overrides = $validOverrides.Replace('workingIndicator: "dots"', 'workingIndicator: "brand"')
@@ -206,10 +239,10 @@ export function builtinThemeBrandingOverrides(theme: ThemeId | "custom") {
     Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported resolveThemeBranding'
     $overrides = $validOverrides.Replace(' : "dots"),', ' : "dots"), ...otherBranding,')
     Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported resolveThemeBranding'
-    $overrides = $validOverrides.Replace('theme === "fixture"', 'theme === "missing" || theme === "fixture"')
+    $overrides = $validOverrides.Replace('theme === "crt"', 'theme === "missing"')
     Assert-Throws { & $generator @options -VerifyCatalog } 'unknown builtinThemeBrandingOverrides id'
     foreach ($overrides in @(
-        $validOverrides.Replace('theme === "fixture"', 'isSpecial(theme)'),
+        $validOverrides.Replace('theme === "crt"', 'isSpecial(theme)'),
         $validOverrides.Replace('return undefined;', 'return getOtherBranding();'),
         $validOverrides.Replace('brandIcon: "mark",', ''),
         $validOverrides.Replace('workingIndicator: "dots"', 'workingIndicator: indicator'),
@@ -233,12 +266,12 @@ export function builtinThemeBrandingOverrides(theme: ThemeId | "custom") {
         Assert-Throws { & $generator @options -VerifyCatalog } 'unsupported BUILTIN_THEMES'
     }
     $builtins = $validBuiltins
-    $ids = 'const BUILTIN_THEME_IDS = ["fixture", "claw"];'
+    $ids = 'const BUILTIN_THEME_IDS = ["claw", "crt", "phosphor"];'
     Assert-Throws { & $generator @options -VerifyCatalog } 'disagree'
-    $ids = 'const BUILTIN_THEME_IDS = ["claw", "fixture"];'
+    $ids = $validIds
     foreach ($damaged in @(
-        $generated.Replace('        new("fixture", "Fixture",', '        new("other", "Other",'),
-        $generated.Replace('Mascot: "none", BrandIcon: "mark", WorkingIndicator: "dots"', 'Mascot: "claw", BrandIcon: "claw", WorkingIndicator: "claw"')
+        $expectedCatalog.Replace('        new("crt", "CRT",', '        new("other", "Other",'),
+        $expectedCatalog.Replace('Mascot: "none", BrandIcon: "mark", WorkingIndicator: "dots"', 'Mascot: "claw", BrandIcon: "claw", WorkingIndicator: "claw"')
     )) {
         Set-Content -LiteralPath $table -Value $damaged
         Assert-Throws { & $generator @options -VerifyCatalog } 'inventory or branding differs'

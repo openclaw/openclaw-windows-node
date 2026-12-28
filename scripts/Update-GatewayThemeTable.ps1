@@ -66,6 +66,8 @@ function Resolve-Branding([string]$id, [hashtable]$fields) {
 
 # Normalize layout only outside quoted strings. A newline after return changes the value in JavaScript.
 function ConvertTo-ThemeSyntax([string]$source) {
+    # Stripping the line break alone would turn the next characters into an escape.
+    if ($source -match '\\[\r\n\u2028\u2029]') { throw 'Unsupported theme line continuation.' }
     $tokens = @'
 "(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|(?:/\*[\s\S]*?\*/|//[^\r\n]*|\s)+
 '@
