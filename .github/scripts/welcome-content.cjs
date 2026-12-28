@@ -74,28 +74,33 @@ function catalogObject(source, property, indent, prefix, references = new Map(),
 // a language header followed by [segment, source, translation, updated, ...aliases].
 function translationMemory(raw, locale) {
   const entries = new Map();
-  let compact = false;
+  let sourcePath;
+  let previous;
   const invalid = `Unsupported ${locale} translation memory`;
+  const nonblank = (value) => typeof value === "string" && value.trim();
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     const row = JSON.parse(line);
     if (Array.isArray(row)) {
       const [segment_id, text, translated, updated, ...segment_ids] = row;
-      check(compact && row.every((field) => typeof field === "string")
-        && segment_id && !entries.has(segment_id) && translated?.trim() && updated, invalid);
+      check(sourcePath && nonblank(segment_id) && !entries.has(segment_id) && typeof text === "string"
+        && nonblank(translated) && nonblank(updated) && segment_ids.every(nonblank), invalid);
       entries.set(segment_id, { segment_id, text, translated, segment_ids });
     } else if (row && typeof row.cache_key === "string") {
-      check(!compact && row.cache_key && typeof row.segment_id === "string" && row.segment_id
-        && typeof row.text_hash === "string" && row.text_hash && typeof row.translated === "string"
-        && (row.segment_ids === undefined || (Array.isArray(row.segment_ids)
-          && row.segment_ids.every((key) => typeof key === "string"))), invalid);
+      check(!sourcePath && nonblank(row.cache_key) && nonblank(row.segment_id)
+        && typeof row.text_hash === "string" && /^[a-f0-9]{64}$/.test(row.text_hash)
+        && typeof row.translated === "string"
+        && (row.segment_ids === undefined || (Array.isArray(row.segment_ids) && row.segment_ids.every(nonblank))), invalid);
       if (row.translated.trim()) entries.set(row.cache_key, row);
     } else {
-      check(row && (compact || !entries.size) && typeof row.source_path === "string"
+      // Upstream starts a new group only when the source path changes within a locale.
+      check(row && (!previous || Array.isArray(previous)) && nonblank(row.source_path) && row.source_path !== sourcePath
         && row.src_lang === "en" && row.tgt_lang === locale && !("segment_id" in row) && !("cache_key" in row), invalid);
-      compact = true;
+      sourcePath = row.source_path;
     }
+    previous = row;
   }
+  check(!sourcePath || Array.isArray(previous), invalid);
   return entries;
 }
 

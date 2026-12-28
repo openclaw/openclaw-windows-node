@@ -175,7 +175,8 @@ test("nightly monitoring records one baseline, stays quiet for unchanged content
   h.state.head = after;
   h.state.sources[after]["locales/en.ts"] += "\n// Unrelated source edit\n";
   h.state.sources[after][".i18n/fr.tm.jsonl"] += JSON.stringify({ cache_key: "other",
-    segment_id: "unrelated", text_hash: "other", translated: "Autre texte" }) + "\n";
+    segment_id: "unrelated", text_hash: crypto.createHash("sha256").update("Other").digest("hex"),
+    translated: "Autre texte" }) + "\n";
   assert.equal((await h.send()).action, "unchanged");
   assert.equal(h.state.writes.length, 1);
   assert.equal(h.state.tracker.body, trackerBody);
@@ -231,6 +232,7 @@ test("hint literals, added and removed welcome keys, and translation segment ali
 });
 
 const header = { source_path: "ui/src/i18n/locales/fr.ts", src_lang: "en", tgt_lang: "fr" };
+const otherHeader = { ...header, source_path: "ui/src/i18n/locales/fr-other.ts" };
 const recentKey = "chat.welcome.recentSessions";
 const recentRow = [recentKey, "Recent chats", "Conversations récentes", "2026-09-04T08:05:26.979Z"];
 const jsonl = (...rows) => rows.map((row) => JSON.stringify(row)).join("\n");
@@ -246,6 +248,7 @@ test("compact rows match object translations, prefer fresh primary IDs and norma
   const competing = ["first", "Recent chats", "Different", recentRow[3], recentKey];
   for (const rows of [
     [recentRow, competing], [competing, recentRow], [competing, alias],
+    [competing, otherHeader, alias, header, recentRow],
     [[recentKey, "Old", "Stale", recentRow[3]], alias],
   ]) {
     h.state.sources[after][file] = jsonl(header, ...rows);
@@ -275,9 +278,26 @@ test("a verified English-fallback marker compares corrected copy without a migra
   assert.equal((await h.send()).action, "unchanged");
   assert.equal(h.state.writes.length, 0);
   h.state.sources[after][file] = jsonl(header, [recentKey, "Recent chats", "Chats récents", recentRow[3]]);
-  assert.deepEqual((await h.send()).changedKeys, ["fr:" + recentKey]);
+  const notice = await h.send();
+  assert.equal(notice.action, "notified");
+  assert.deepEqual(notice.changedKeys, ["fr:" + recentKey]);
+  assert.equal(h.state.writes.length, 1);
+  assert.deepEqual(h.state.writes[0].body.match(/^- .*$/gm), ["- `fr:chat.welcome.recentSessions`"]);
   assert.equal((await h.send()).action, "unchanged");
   assert.equal(h.state.writes.length, 1);
+});
+
+test("unavailable or malformed prior memory cannot advance a legacy marker", async () => {
+  const h = receiver();
+  h.state.comments.push(legacyMarker());
+  h.state.head = after;
+  const file = ".i18n/fr.tm.jsonl";
+  h.state.sources[after][file] = "";
+  h.state.sources[before][file] = undefined;
+  await assert.rejects(h.send(), /Welcome source is missing/);
+  h.state.sources[before][file] = jsonl(header, recentRow, header);
+  await assert.rejects(h.send(), /translation memory/i);
+  assert.equal(h.state.writes.length, 0);
 });
 
 test("only a verified marker can report a real change back to English", async () => {
@@ -299,9 +319,13 @@ test("unsupported translation memories fail before recording a baseline", async 
   const entry = JSON.parse(sources()[".i18n/fr.tm.jsonl"]);
   for (const rows of [
     [recentRow], [{}], [null], [{ ...header, tgt_lang: "nl" }, recentRow],
+    [header], [header, header, recentRow], [header, otherHeader, recentRow],
+    [header, recentRow, otherHeader], [header, recentRow, header, ["other", ...recentRow.slice(1)]],
+    [{ ...header, source_path: " " }, recentRow], [header, [...recentRow, " "]],
     [header, recentRow.slice(0, 3)], [header, [...recentRow, 1]], [header, recentRow, recentRow],
     [header, [recentKey, "Recent chats", " ", recentRow[3]]], [header, entry], [entry, header],
     [{ ...entry, segment_ids: "not an array" }], [{ ...entry, text_hash: undefined }],
+    [{ ...entry, text_hash: "truncated" }], [{ ...entry, translated: "" }, header, recentRow],
   ]) {
     const h = receiver();
     h.state.sources[before][".i18n/fr.tm.jsonl"] = jsonl(...rows);
