@@ -17,7 +17,7 @@
 
   <ItemGroup>
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
-    <PackageReference Include="Microsoft.Mxc.Sdk" Version="1.0.0" />
+    <PackageReference Include="Microsoft.Mxc.Sdk" Version="1.3.0" />
   </ItemGroup>
 
   <ItemGroup>
