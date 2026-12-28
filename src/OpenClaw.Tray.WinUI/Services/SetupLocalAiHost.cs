@@ -48,6 +48,17 @@ internal sealed class SetupLocalAiHost(
         await nativeLifecycle!.ReconcileVerifiedAsync(_nativeRecord!, transport, install, ct);
     }
 
+    /// <summary>Retries a native start that a Use left with its Gateway route unresolved.</summary>
+    public async Task RetryIncompleteNativeStartAsync(CancellationToken ct, IProgress<LocalAiSetupStage>? progress)
+    {
+        if (!HasNativeSelection || getRuntime() is not { } runtime ||
+            runtime.Snapshot is not { Ownership: LocalAiOwnership.CompanionManaged, GatewayRouteRequiresResolution: true })
+            return;
+        await _authorizeNative!(ct);
+        try { await runtime.EnsureStartedAsync(ct, progress is null ? null : new RuntimeStartProgress(progress, ct)); }
+        finally { nativeLifecycle!.EndEndpointRecovery(); }
+    }
+
     /// <summary>Withdraws the selected native Local AI route.</summary>
     public async Task WithdrawNativeAsync(CancellationToken ct)
     {
