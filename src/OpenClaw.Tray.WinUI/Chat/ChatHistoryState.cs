@@ -267,6 +267,15 @@ internal sealed class ChatHistoryState
     {
         var known = priorMetadata.Values.Where(value => !string.IsNullOrEmpty(value.GatewayMessageId))
             .Select(value => value.GatewayMessageId!).ToHashSet(StringComparer.Ordinal);
+        // A streamed reply learns its transcript id only on its presentation, and its saved time differs.
+        var presented = new HashSet<(string MessageId, ChatTranscriptPosition Position)>();
+        foreach (var loadedEntry in prior.Entries.Where(entry => entry.Kind == ChatTimelineItemKind.Assistant))
+        {
+            var loadedMetadata = priorMetadata.GetValueOrDefault(loadedEntry.Id);
+            if ((loadedMetadata?.Presentation?.MessageId ?? loadedEntry.Presentation?.MessageId) is { Length: > 0 } presentedId &&
+                TranscriptPosition(loadedEntry, loadedMetadata) is { } presentedAt)
+                presented.Add((presentedId, presentedAt));
+        }
         var page = new List<(ChatTimelineItem? Entry, ChatTranscriptPosition? Position)>();
         var metadata = new Dictionary<string, ChatEntryMetadata>(priorMetadata);
         var reunitedTools = new HashSet<string>(StringComparer.Ordinal);
@@ -311,6 +320,13 @@ internal sealed class ChatHistoryState
                 }
                 continue;
             }
+            // The loaded reply stays where it is; its fetched copy only marks where the rest of the page belongs.
+            if (entry.Kind == ChatTimelineItemKind.Assistant && detail?.GatewayMessageId is { Length: > 0 } fetchedId &&
+                TranscriptPosition(entry, detail) is { } fetchedPosition && presented.Contains((fetchedId, fetchedPosition)))
+            {
+                page.Add((null, fetchedPosition));
+                continue;
+            }
             if (detail?.Timestamp is { } timestamp && prior.Entries.Any(existing =>
                 existing.Kind == entry.Kind && existing.Text == entry.Text &&
                 priorMetadata.TryGetValue(existing.Id, out var existingDetail) &&
@@ -332,7 +348,7 @@ internal sealed class ChatHistoryState
     // An older page normally precedes every loaded row, but rows retained across a same-session reset
     // can be earlier in the transcript. Each fetched row follows loaded rows from the same source with a
     // lower rawSeq; rows without a position stay with their page neighbours, or at the top as before.
-    // A page row without an entry marks where a card that stayed in place was fetched; it only anchors.
+    // A page row without an entry marks where a card or reply that stayed in place was fetched; it only anchors.
     private static ImmutableList<ChatTimelineItem> InsertOlderPageRows(
         List<(ChatTimelineItem Entry, ChatTranscriptPosition? Position)> loaded,
         List<(ChatTimelineItem? Entry, ChatTranscriptPosition? Position)> page)

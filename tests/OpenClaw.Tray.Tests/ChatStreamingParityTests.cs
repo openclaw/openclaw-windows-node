@@ -636,6 +636,90 @@ public sealed class ChatStreamingParityTests
         Assert.Equal(olderSequence, metadata[olderId].OpenClawSeq);
     }
 
+    // A streamed reply knows its transcript id only on its presentation, and its saved time differs. Same text from
+    // another run or without an id, and another kind of part from the same message, are separate rows.
+    [Theory]
+    [InlineData(ChatTimelineItemKind.Assistant, "m-1", 1)]
+    [InlineData(ChatTimelineItemKind.Assistant, "m-2", 2)]
+    [InlineData(ChatTimelineItemKind.Assistant, null, 2)]
+    [InlineData(ChatTimelineItemKind.ToolCall, "m-1", 2)]
+    [InlineData(ChatTimelineItemKind.Assistant, "m-1", 2, "daily", 18)]
+    [InlineData(ChatTimelineItemKind.Assistant, "m-1", 2, "rewritten", 17)]
+    [InlineData(ChatTimelineItemKind.Assistant, "m-1", 2, null, 17)]
+    public void OlderPageMatchesStreamedReplyOnlyByItsPresentedId(
+        ChatTimelineItemKind olderKind, string? olderMessageId, int expectedCount,
+        string? shownSource = "daily", long shownRawSeq = 17)
+    {
+        // A shown reply's saved place must match too; with no place on either side both rows stay.
+        var streamed = new ChatTimelineItem("live-ok", ChatTimelineItemKind.Assistant, "ok",
+            Presentation: new ChatMessagePresentation(RunId: "run-1", MessageId: "m-1",
+                TranscriptPosition: shownSource is null ? null : new(shownSource, shownRawSeq)));
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with { Entries = [new("older-ok", olderKind, "ok")] },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["older-ok"] = new(Start.AddSeconds(-30), null, GatewayMessageId: olderMessageId)
+                {
+                    Presentation = new ChatMessagePresentation(TranscriptPosition: new("daily", 17)),
+                },
+            }, 0);
+
+        var (merged, _) = ChatHistoryState.PrependOlderPage(plan,
+            ChatTimelineState.Initial() with { Entries = [streamed], NextId = 1 },
+            new Dictionary<string, ChatEntryMetadata> { ["live-ok"] = new(Start, null) });
+
+        Assert.Equal(expectedCount, merged.Entries.Count);
+        Assert.Contains(merged.Entries, entry => entry.Id == "live-ok");
+    }
+
+    // The kept streamed reply stays where it is, and the page's copy still marks where the rest of the page belongs.
+    [Theory]
+    [InlineData("unpositioned neighbour", new[] { "Question", "Reply", "Unseen", "Latest" })]
+    [InlineData("unpositioned question", new[] { "Question", "Reply", "Latest" })]
+    [InlineData("two parts", new[] { "Question", "Reply", "More", "Latest" })]
+    public void OlderPageKeepsStreamedReplyInPlaceAndAnchorsItsPage(string shape, string[] expected)
+    {
+        var reply = new ChatTimelineItem("live-reply", ChatTimelineItemKind.Assistant, "Reply");
+        var more = new ChatTimelineItem("live-more", ChatTimelineItemKind.Assistant, "More");
+        ChatTimelineItem[] fetched = shape switch
+        {
+            "unpositioned neighbour" => [reply with { Id = "h1" }, new("h2", ChatTimelineItemKind.Assistant, "Unseen")],
+            "two parts" => [reply with { Id = "h1" }, more with { Id = "h3" }],
+            _ => [reply with { Id = "h1" }],
+        };
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with { Entries = [.. fetched] },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["h1"] = Positioned("m-1", "daily", 17),
+                ["h2"] = new(Start, null, GatewayMessageId: "m-2"),
+                ["h3"] = Positioned("m-1", "daily", 17),
+            }, 0);
+        ChatEntryMetadata Streamed() => new(Start.AddSeconds(30), null)
+        {
+            Presentation = new ChatMessagePresentation(MessageId: "m-1", TranscriptPosition: new("daily", 17)),
+        };
+
+        var (merged, _) = ChatHistoryState.PrependOlderPage(plan,
+            ChatTimelineState.Initial() with
+            {
+                Entries = shape == "two parts"
+                    ? [new("e1", ChatTimelineItemKind.User, "Question"), reply, more, new("e2", ChatTimelineItemKind.User, "Latest")]
+                    : [new("e1", ChatTimelineItemKind.User, "Question"), reply, new("e2", ChatTimelineItemKind.User, "Latest")],
+                NextId = 3,
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["e1"] = shape == "unpositioned question"
+                    ? new(Start, null, GatewayMessageId: "q-15") : Positioned("q-15", "daily", 15),
+                ["live-reply"] = Streamed(),
+                ["live-more"] = Streamed(),
+                ["e2"] = Positioned("t-20", "daily", 20),
+            });
+
+        Assert.Equal(expected, merged.Entries.Select(entry => entry.Text));
+    }
+
     [Theory]
     [InlineData(false, 99_000, false)]
     [InlineData(true, 123_456, true)]
