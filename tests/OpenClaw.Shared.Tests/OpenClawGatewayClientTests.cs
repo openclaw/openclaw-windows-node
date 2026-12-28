@@ -1520,6 +1520,9 @@ public class OpenClawGatewayClientTests
             _pendingRegistryOpened = false;
         }
 
+        public Action CaptureDisconnect(GatewayConnectionLostException error) =>
+            GetPendingRegistry().CaptureDrain(error);
+
         public void OnDisconnected()
         {
             var method = typeof(OpenClawGatewayClient).GetMethod(
@@ -3108,6 +3111,64 @@ public class OpenClawGatewayClientTests
             (int)WebSocketCloseStatus.NormalClosure,
             exception.CloseStatusCode);
         Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendWizardRequestAsync_DisconnectBeforeWrite_ObservesAbandonedResponse(bool faultAfterCleanup)
+    {
+        var marker = Guid.NewGuid().ToString("N");
+        var unobserved = false;
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
+        {
+            if (args.Exception.InnerException is GatewayConnectionLostException lost && lost.CloseStatusDescription == marker)
+                Volatile.Write(ref unobserved, true);
+        }
+
+        async Task<WeakReference> RaceDisconnectAsync()
+        {
+            var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+            using var _ = server; using var __ = identity; using var ___ = client;
+            var error = new GatewayConnectionLostException(1012, marker);
+            Action? drain = null;
+            client.HoldBeforeWrite = _ =>
+            {
+                Assert.Equal(1, helper.GetPendingRequestCount());
+                drain = helper.CaptureDisconnect(error);
+                if (!faultAfterCleanup)
+                    drain();
+                return Task.CompletedTask;
+            };
+            await Assert.ThrowsAsync<GatewayRequestNotSentException>(() =>
+                client.SendWizardRequestAsync("agent.identity.get").WaitAsync(StepTimeout));
+            Assert.NotNull(drain);
+            if (faultAfterCleanup)
+                drain();
+            client.HoldBeforeWrite = null;
+            Assert.Equal(0, helper.GetPendingRequestCount());
+            return new WeakReference(error, trackResurrection: true);
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            var fault = await RaceDisconnectAsync();
+            // Leave the send stack and prove the marked fault was collected before checking the event.
+            const int collectionPassBudget = 10;
+            for (var pass = 0; pass < collectionPassBudget && fault.IsAlive; pass++)
+            {
+                await Task.Yield();
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+            Assert.False(fault.IsAlive);
+            Assert.False(Volatile.Read(ref unobserved));
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
     }
 
     [Fact]

@@ -2304,7 +2304,14 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         }
         finally
         {
-            _pendingRequests.TryRemove(pending.Handle);
+            // A reply or disconnect can claim the waiter before the send or wait exits.
+            // Observe its fault even if completion follows cleanup, without delaying the caller.
+            if (!_pendingRequests.TryRemove(pending.Handle) && !pending.Task.IsCompletedSuccessfully)
+                _ = pending.Task.ContinueWith(
+                    static task => { _ = task.Exception; },
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
         }
     }
 
