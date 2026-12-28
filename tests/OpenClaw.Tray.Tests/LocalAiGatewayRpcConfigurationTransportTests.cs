@@ -59,6 +59,7 @@ public sealed class LocalAiGatewayRpcConfigurationTransportTests
         Assert.Equal("exact-base-hash", payload.GetProperty("baseHash").GetString());
         Assert.Equal(patch.GetRawText(), payload.GetProperty("raw").GetString());
         Assert.False(payload.TryGetProperty("replacePaths", out _));
+        Assert.Equal([15_000, 15_000], rpc.Timeouts);
     }
 
     [Fact]
@@ -74,6 +75,40 @@ public sealed class LocalAiGatewayRpcConfigurationTransportTests
         Assert.Equal("exact-base-hash", payload.GetProperty("baseHash").GetString());
         Assert.Equal([LocalAiGatewayProviderDefinition.ProviderModelsPath],
             payload.GetProperty("replacePaths").EnumerateArray().Select(value => value.GetString()));
+        // Withdrawal keeps the short bound so shutdown teardown cannot stall on a silent Gateway.
+        Assert.Equal(15_000, rpc.Timeouts[1]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancelledPublicationDrainsOnlyForTheWithdrawalBound(bool repliesWithinBound)
+    {
+        // Shutdown cancels a publication waiting on a silent Gateway: the longer hot-reload
+        // wait must not hold it past the bound a withdrawal has.
+        var reply = new TaskCompletionSource();
+        var rpc = new Transport { Patch = _ => reply.Task };
+        var configuration = Create(rpc);
+        configuration.CancelledPublicationDrain = TimeSpan.FromMilliseconds(repliesWithinBound ? 30_000 : 200);
+        var snapshot = await configuration.CaptureAsync(CancellationToken.None);
+        using var shutdown = new CancellationTokenSource();
+        var patch = JsonSerializer.SerializeToElement(new { models = new { providers = new { llamacpp = new { } } } });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var apply = configuration.ApplyAsync(snapshot, patch, shutdown.Token);
+        shutdown.Cancel();
+        if (repliesWithinBound)
+        {
+            reply.SetResult();
+            await apply;
+            Assert.Equal("exact-base-hash", configuration.LastConfirmedHash);
+        }
+        else
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => apply.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Null(configuration.LastConfirmedHash);
+        }
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), clock.Elapsed.ToString());
+        Assert.Equal(60_000, rpc.Timeouts[1]);
     }
 
     [Theory]
@@ -256,11 +291,12 @@ public sealed class LocalAiGatewayRpcConfigurationTransportTests
         public JsonElement Response { get; init; } = JsonSerializer.SerializeToElement(
             new { hash = "exact-base-hash", config = new { }, valid = true });
         public List<(string Method, object Parameters)> Calls { get; } = [];
+        public List<int> Timeouts { get; } = [];
         public Func<CancellationToken, Task>? Patch { get; init; }
 
         public async Task<JsonElement> RequestAsync(string method, object parameters, int timeoutMs, CancellationToken ct)
         {
-            Assert.Equal(15_000, timeoutMs);
+            Timeouts.Add(timeoutMs);
             Calls.Add((method, parameters));
             if (method == "config.patch" && Patch is not null) await Patch(ct);
             return Response;
