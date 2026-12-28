@@ -126,6 +126,87 @@ public sealed class UpdatumUpdateBackendTests
         Assert.DoesNotContain("Notes for 2026.11.4-alpha.2", notes);
     }
 
+    [Theory(Timeout = 20000)]
+    [InlineData("alpha", true)]
+    [InlineData("stable", false)]
+    public async Task ProductionCheck_RequestsTheReleaseListOnlyForAlpha(string channel, bool alpha)
+    {
+        // Goes through UpdatumUpdateBackend.CheckForUpdatesAsync, the production entry point,
+        // with Updatum's GitHub client pointed at a loopback server, so dropping the channel
+        // options from the check changes which GitHub endpoint is requested.
+        using var environment = new EnvironmentScope("OPENCLAW_UPDATE_CHANNEL", channel);
+        var originalPageSize = UpdatumManager.GitHubApiOptions.PageSize;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var requestedPath = ServeJsonOnceAsync(listener, "[]");
+        var manager = new UpdatumManager("openclaw", "openclaw-windows-node")
+        {
+            // Start from the opposite of each expected value.
+            FetchOnlyLatestRelease = alpha,
+            AllowPreReleases = !alpha,
+        };
+        typeof(UpdatumManager)
+            .GetField("<GithubClient>k__BackingField",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(manager, new GitHubClient(
+                new Octokit.ProductHeaderValue("openclaw-tray-tests"),
+                new Uri($"http://127.0.0.1:{port}/")));
+
+        try
+        {
+            try
+            {
+                await new UpdatumUpdateBackend(manager).CheckForUpdatesAsync();
+            }
+            catch (Exception)
+            {
+                // The loopback reply is not a release; only the requested endpoint matters.
+            }
+
+            var path = await requestedPath;
+            Assert.Contains("/repos/openclaw/openclaw-windows-node/releases", path);
+            if (alpha)
+            {
+                Assert.DoesNotContain("/releases/latest", path);
+                Assert.Contains("per_page=100", path);
+            }
+            else
+            {
+                Assert.EndsWith("/releases/latest", path);
+            }
+        }
+        finally
+        {
+            listener.Stop();
+            UpdatumManager.GitHubApiOptions.PageSize = originalPageSize;
+        }
+    }
+
+    /// <summary>Answers one request with a JSON body and returns the path that was requested.</summary>
+    private static async Task<string> ServeJsonOnceAsync(TcpListener listener, string json)
+    {
+        using var client = await listener.AcceptTcpClientAsync();
+        await using var stream = client.GetStream();
+        var header = new byte[8192];
+        var read = 0;
+        while (!Encoding.ASCII.GetString(header, 0, read).Contains("\r\n\r\n", StringComparison.Ordinal))
+        {
+            var n = await stream.ReadAsync(header.AsMemory(read));
+            if (n == 0)
+                break;
+            read += n;
+        }
+
+        var requestLine = Encoding.ASCII.GetString(header, 0, read).Split("\r\n", 2)[0];
+        var body = Encoding.UTF8.GetBytes(json);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"));
+        await stream.WriteAsync(body);
+        await stream.FlushAsync();
+        return requestLine.Split(' ')[1];
+    }
+
     private static void SetUpdatumList(UpdatumManager manager, string property, IReadOnlyList<Release> releases) =>
         typeof(UpdatumManager).GetProperty(property)!.SetValue(manager, releases);
 

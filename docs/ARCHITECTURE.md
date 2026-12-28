@@ -115,10 +115,10 @@ correction tags through `OpenClawReleaseVersion`, then activates the selected
 release in the existing backend so its notes and installation use that release.
 `UpdateCoordinator` passes the approved release to the download, so a later check
 that finishes while the prompt is open cannot change what is installed.
-`UpdateBackendLoader` runs the updater's checks and installs one at a time,
-because the updater will not download while a check is running, and the
-coordinator does not start a check while its prompt or install is open. Such a
-skipped check keeps the known update's Available status through
+`UpdateCoordinator` is the only admission owner for the updater: it reserves
+the prompt while it still holds its check gate, because the updater keeps one
+selection and will not download while a check is running, so a check started
+while the prompt or install is open is skipped. Such a skipped check keeps the known update's Available status through
 `UpdateBusyStatusPolicy`, so Remind Later does not leave a busy failure. When an
 extended-stable Gateway defers an ordinary winner,
 `UpdateCheckPipeline.ApplyGatewayPolicy` offers the newest eligible release

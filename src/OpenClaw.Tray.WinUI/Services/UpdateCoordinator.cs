@@ -244,6 +244,17 @@ internal sealed class UpdateCoordinator(
                 };
                 return true;
             }
+
+            // Reserve the prompt before the gate is released. A check that takes the gate
+            // next sees the reservation and skips, so it cannot replace the updater's
+            // selection or run while the approved download needs the updater.
+            if (Interlocked.CompareExchange(ref _updateInstallInProgress, 1, 0) != 0)
+            {
+                Logger.Info("Update prompt/install already in progress; skipping");
+                appState.UpdateInfo = UpdateBusyStatusPolicy.ForBusyCheck(
+                    appState.UpdateInfo, AppVersionInfo.Version, DateTime.UtcNow);
+                return true;
+            }
         }
         catch (Exception ex) when (UpdateBackendLoader.IsDependencyFailure(ex))
         {
@@ -283,16 +294,8 @@ internal sealed class UpdateCoordinator(
         }
 
         // === Stage 2: user-interactive prompt + download/install ===
-        // Gate is released. Use Interlocked flag so concurrent callers can't
-        // start a second parallel install while we're prompting/downloading.
-        if (Interlocked.CompareExchange(ref _updateInstallInProgress, 1, 0) != 0)
-        {
-            Logger.Info("Update prompt/install already in progress; skipping");
-            appState.UpdateInfo = UpdateBusyStatusPolicy.ForBusyCheck(
-                appState.UpdateInfo, AppVersionInfo.Version, DateTime.UtcNow);
-            return true;
-        }
-
+        // Gate is released. Stage 1 reserved the prompt while it held the gate, so
+        // concurrent checks skip until this prompt or install clears the flag.
         try
         {
             var dialog = new UpdateDialog(releaseTag, changelog);

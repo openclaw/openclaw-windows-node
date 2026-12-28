@@ -45,10 +45,11 @@ internal static class UpdateReleasePolicy
         "<!-- openclaw-update: security-critical -->";
 
     // Counts marker openings rather than complete comments, so a marker comment that is
-    // split across lines or never closed still counts and fails classification closed
-    // instead of vanishing. Each exact marker contains exactly one opening.
+    // split across lines, never closed or missing its colon still counts and fails
+    // classification closed instead of vanishing. Each exact marker contains exactly one
+    // opening.
     private static readonly System.Text.RegularExpressions.Regex MarkerOpeningPattern = new(
-        @"<!--\s*openclaw-update\s*:",
+        @"<!--\s*openclaw-update",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase |
         System.Text.RegularExpressions.RegexOptions.Compiled);
 

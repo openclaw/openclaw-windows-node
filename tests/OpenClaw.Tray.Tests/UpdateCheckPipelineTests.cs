@@ -78,9 +78,11 @@ public sealed class UpdateCheckPipelineTests
     [InlineData("<!-- openclaw-update: ordinary -->\n<!-- openclaw-update: security-critical")]
     [InlineData("<!-- openclaw-update: security-critical\n<!-- openclaw-update: ordinary -->")]
     [InlineData("<!-- openclaw-update: <!-- openclaw-update: ordinary -->")]
+    [InlineData("<!-- openclaw-update: ordinary -->\n<!-- openclaw-update security-critical -->")]
     public void Classify_SecondMarkerSplitOrUnterminated_IsUnverified(string body)
     {
-        // A marker comment that spans lines or is never closed must still count, so an
+        // A marker comment that spans lines, is never closed or lacks its colon must still
+        // count, so an
         // exact ordinary marker next to it is ambiguous and keeps the update visible
         // (docs/RELEASING.md).
         var release = Candidate("v2026.9.1", body: body);

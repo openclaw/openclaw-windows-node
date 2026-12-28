@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace OpenClawTray.Services;
@@ -34,7 +32,7 @@ internal sealed class UpdateBackendLoader(Func<IUpdateBackend> factory)
 
         try
         {
-            return _backend ??= new SerializedUpdateBackend(factory());
+            return _backend ??= factory();
         }
         catch (Exception ex) when (IsDependencyFailure(ex))
         {
@@ -65,49 +63,4 @@ internal sealed class UpdateBackendLoader(Func<IUpdateBackend> factory)
         name.Contains(", PublicKeyToken=", StringComparison.OrdinalIgnoreCase) ||
         name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
         (!Path.IsPathRooted(name) && string.IsNullOrEmpty(Path.GetExtension(name)));
-
-    /// <summary>
-    /// The release updater keeps one selection and refuses to download while a
-    /// check is running. Run its checks and installs one at a time so a check
-    /// started while the prompt was open cannot make the approved download fail.
-    /// </summary>
-    private sealed class SerializedUpdateBackend(IUpdateBackend inner) : IUpdateBackend
-    {
-        private readonly SemaphoreSlim _operation = new(1, 1);
-
-        public async Task<bool> CheckForUpdatesAsync()
-        {
-            await _operation.WaitAsync();
-            try
-            {
-                return await inner.CheckForUpdatesAsync();
-            }
-            finally
-            {
-                _operation.Release();
-            }
-        }
-
-        public async Task<bool> DownloadAndInstallAsync(
-            UpdateReleaseCandidate release,
-            Action downloadCompleted)
-        {
-            await _operation.WaitAsync();
-            try
-            {
-                return await inner.DownloadAndInstallAsync(release, downloadCompleted);
-            }
-            finally
-            {
-                _operation.Release();
-            }
-        }
-
-        public string? GetChangelog() => inner.GetChangelog();
-
-        public UpdateReleaseCandidate? GetSelectedRelease() => inner.GetSelectedRelease();
-
-        public IEnumerable<UpdateReleaseCandidate> GetReleaseCandidates() =>
-            inner.GetReleaseCandidates();
-    }
 }
