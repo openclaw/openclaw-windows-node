@@ -2085,16 +2085,24 @@ public sealed class SystemsPageProofTests(UIThreadFixture ui, ITestOutputHelper 
             Invoke(copy);
             Assert.Contains("\nId: gateway\n", Assert.Single(copied));
 
+            // The row can reach its full height while the Toolkit still translates its cards into view.
+            await TestSupport.WaitForSettingsExpanderSettledAsync(ui, gateway, expanded: true);
             var expandedHeight = gateway.ActualHeight;
+            var machineHeight = machineDetails.ActualHeight;
             gateway.IsExpanded = false;
-            await TestSupport.WaitForRenderedConditionAsync(
-                () => gateway.ActualHeight < expandedHeight - machineDetails.ActualHeight,
-                "Machine details collapses together with the other Gateway content");
+            await TestSupport.WaitForSettingsExpanderSettledAsync(ui, gateway, expanded: false);
+            Assert.True(gateway.ActualHeight < expandedHeight - machineHeight,
+                $"Gateway collapsed from {expandedHeight} to {gateway.ActualHeight} with {machineHeight} DIPs of Machine details.");
             gateway.IsExpanded = true;
-            await TestSupport.WaitForRenderedConditionAsync(
-                () => Math.Abs(gateway.ActualHeight - expandedHeight) < 1,
-                "Gateway reopens with Machine details inside its native frame");
+            await TestSupport.WaitForSettingsExpanderSettledAsync(ui, gateway, expanded: true);
+            Assert.True(Math.Abs(gateway.ActualHeight - expandedHeight) < 1,
+                $"Gateway reopened at {gateway.ActualHeight} DIPs instead of {expandedHeight} at width {width}.");
+            Assert.Same(machineDetails, Find<SettingsCard>(gateway, "SystemsMachineDetailsCard"));
             Assert.Same(copy, Find<Button>(gateway, "SystemsCopyDebug"));
+            var bounds = Bounds(machineDetails, gateway);
+            var headerBottom = Bounds(caret, gateway).Bottom;
+            Assert.True(bounds.Height > 0 && bounds.Top >= headerBottom && bounds.Bottom <= gateway.ActualHeight + 1,
+                $"Machine details must fit below the Gateway header. Card={bounds}, header bottom={headerBottom}, row height={gateway.ActualHeight}.");
         }), width: width, copyText: copied.Add, pageGateway: pageGateway);
     }
 
