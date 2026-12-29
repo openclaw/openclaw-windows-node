@@ -198,6 +198,21 @@ public sealed class ChatPlacementTests
         Assert.Equal(Key, calls[dispatchIndex].Item2.GetProperty("key").GetString());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RemotePreparation_ReportsTheCreatedSessionBeforeDispatchingIt(bool remote)
+    {
+        var calls = new List<(string, JsonElement)>();
+        var reportedAfter = new List<string>();
+        await Client(calls).PrepareAsync(Key, "main", Selection(remote), 42, default,
+            sessionCreated: () => reportedAfter.Add(calls[^1].Item1));
+        if (remote)
+            Assert.Equal("sessions.create", Assert.Single(reportedAfter));
+        else
+            Assert.Empty(reportedAfter);
+    }
+
     [Fact]
     public async Task UnconfirmedPlacement_FailsRatherThanAllowingLocalSend()
     {

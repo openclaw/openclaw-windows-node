@@ -97,6 +97,7 @@ public sealed class ChatSessionDetailsReaderTests
         // The roster admits only subagents, so the running non-subagent child neither counts nor reveals the card.
         var expectedChildren = 8 + additionalChildren;
         Assert.Equal(expectedChildren, details.Children.Value!.Rows.Count);
+        Assert.All(details.Children.Value.Rows, child => Assert.True(child.IsGatewayListed));
         Assert.DoesNotContain(details.Children.Value.Rows,
             child => child.Id == GatewayScenario.SessionDetailsNonSubagentChildKey);
         Assert.Contains(details.Children.Value.Rows, child =>

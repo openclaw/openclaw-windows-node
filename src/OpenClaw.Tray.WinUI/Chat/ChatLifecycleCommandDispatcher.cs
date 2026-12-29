@@ -52,12 +52,14 @@ internal static class ChatLifecycleSelectionPolicy
         ChatThread? pagedChild)
     {
         if (selectedId is null) return null;
-        return currentThreads.FirstOrDefault(thread =>
-                   string.Equals(thread.Id, selectedId, StringComparison.Ordinal))
-               ?? (pagedChild is not null
-                   && string.Equals(pagedChild.Id, selectedId, StringComparison.Ordinal)
-                       ? pagedChild
-                       : null);
+        var current = currentThreads.FirstOrDefault(thread =>
+            string.Equals(thread.Id, selectedId, StringComparison.Ordinal));
+        if (pagedChild?.Id != selectedId) return current;
+        // A live event can carry newer details than the current connection's paged roster.
+        if (current is null) return pagedChild;
+        return !current.IsGatewayListed && pagedChild.IsGatewayListed
+            ? current with { IsGatewayListed = true }
+            : current;
     }
 
     public static string? RetainPendingForSelection(

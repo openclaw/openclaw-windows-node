@@ -27,9 +27,13 @@ suite whenever the typed client and the pinned schema diverge.
 
 The typed client implements the richer protocol surface -
 `commands.list`, the extended `sessions.patch` field set, `sessions.files.list`/
-`get`, `sessions.compaction.list`/`get`/`branch`/`restore`, and the Usage page's
-unadvertised `sessions.usage` read - across
-`OpenClawGatewayClient.Protocol.cs`, `OpenClawGatewayClient.Usage.cs` and the
+`get`, `sessions.compaction.list`/`get`/`branch`/`restore`, the Usage page's
+unadvertised `sessions.usage` read, the `sessions.viewers.set` declaration of
+the chat on screen, the `sessions.viewers.focused` report that the user focused it,
+and the `sessions.newChat.shown` report of a new chat on screen
+before the Gateway creates it - across
+`OpenClawGatewayClient.Protocol.cs`, `OpenClawGatewayClient.Usage.cs`,
+`OpenClawGatewayClient.SessionViewers.cs` and the
 DTO/payload builders in `GatewayProtocolModels.cs` and `Usage/SessionsUsageQuery.cs`.
 This guard pins that whole surface.
 
@@ -45,6 +49,17 @@ rest of the connection. If that request is also rejected for an unexpected
 property, the Gateway is older than any setup installs: the client reports
 `sessions.usage` as unsupported for the connection and the page asks for a
 Gateway update instead of showing partial figures.
+
+`sessions.newChat.shown` and `sessions.viewers.focused` are the pinned methods
+that are not on upstream `main` yet. Both come from the Gateway pull request
+[openclaw/openclaw#216459](https://github.com/openclaw/openclaw/pull/216459).
+Both entries were checked against `1995605d8c9c` on that pull request. Both
+use `operator.read` and answer `{}`. Windows omits the optional `agentRuntime`
+on a New chat report and withdraws it with `agentId` and `shown: false` on
+the same connection. Focus applies only to keys the connection already shows.
+The earlier live activation trace used a Gateway built from `bef7e1eee61`.
+Gateways without either method do not advertise it in hello-ok, so the client
+never sends it to them. Re-verify both entries once those changes merge.
 
 Active and archived `sessions.list` requests set `includeDerivedTitles: true`
 so unlabeled conversations can use the Gateway's generated titles. Direct-peer

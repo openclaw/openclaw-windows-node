@@ -36,6 +36,8 @@ public sealed class SetupNativeChatWarningTests(UIThreadFixture fixture)
                 };
 
                 page.QueueSession(queued);
+                Assert.Equal(queued, page.RequestedSessionKey);
+                Assert.False(page.ShowsNativeConversation);
                 Assert.Equal(queued, typeof(ChatPage)
                     .GetField("_pendingSessionKey", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page));
                 page.OnComposerSessionSelected(selected, queued);

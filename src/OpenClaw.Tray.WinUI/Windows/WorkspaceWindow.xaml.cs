@@ -174,6 +174,9 @@ public sealed partial class WorkspaceWindow : WindowEx
         _chat.SessionPromoted += OnChatSessionPromoted;
         _chat.ConversationPanelsChanged += OnChatPanelsChanged;
         _chat.RenderedSessionChanged += QueueTitleRowLayout;
+        _chat.ViewedChatChanged += SyncChatViewers;
+        AppWindow.Changed += OnAppWindowChangedForChatViewers;
+        Activated += OnActivatedForChatViewers;
         Closed += OnClosed;
         Root.Loaded += OnLoaded;
         // Additional mouse-button presses arrive as moves while another button is held.
@@ -201,6 +204,38 @@ public sealed partial class WorkspaceWindow : WindowEx
     }
 
     internal static string Text(string key) => LocalizationHelper.GetString($"WorkspaceShell_{key}");
+
+    // Tells the Gateway which conversation is on screen (sessions.viewers.set), or which new chat before it
+    // exists (sessions.newChat.shown), so it can load that chat's model when the chat is opened, focused or
+    // shown again. ChatSessionViewers and ChatNewChatSignal own the timing rules and ChatVisibilityPolicy picks
+    // the conversation; this window supplies its visibility, minimized state and page, re-syncs when
+    // navigation commits a session, and reports its activation.
+    private void SyncChatViewers()
+    {
+        CurrentApp.ChatSessionViewers?.Show(this, IsChatVisible
+            ? ChatVisibilityPolicy.DeclaredChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,
+                _chat.ComposerChat, _chat.FindDraft, SelectedAgentId)
+            : null);
+        CurrentApp.ChatNewChatSignal?.Show(this, IsChatVisible
+            ? ChatVisibilityPolicy.ReportedNewChat(_chat.ShowsNativeConversation, _chat.RequestedSessionKey,
+                _chat.ComposerNewChat)
+            : null);
+    }
+
+    private void OnAppWindowChangedForChatViewers(
+        Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowChangedEventArgs args) =>
+        SyncChatViewers();
+
+    // Activation re-checks visibility. A window activated with its chat on screen also reports that the user
+    // returned to that chat (sessions.viewers.focused, or a new chat reported again), so its model loads again.
+    private void OnActivatedForChatViewers(object sender, WindowActivatedEventArgs args)
+    {
+        if (IsClosed) return;
+        SyncChatViewers();
+        if (args.WindowActivationState == WindowActivationState.Deactivated) return;
+        CurrentApp.ChatSessionViewers?.Focus(this);
+        CurrentApp.ChatNewChatSignal?.Focus(this);
+    }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
@@ -392,6 +427,7 @@ public sealed partial class WorkspaceWindow : WindowEx
         RefreshSidebar();
         UpdateNavigationSelection();
         UpdateHistoryButtons();
+        SyncChatViewers();
     }
 
     private void OnChatSessionPromoted(string draftKey, string sessionKey)
@@ -410,6 +446,8 @@ public sealed partial class WorkspaceWindow : WindowEx
             UpdateHistoryButtons();
         }
 
+        // The created conversation can now be declared, even when it kept the draft's key.
+        SyncChatViewers();
         _ = RefreshSessionsAfterDraftPromotionAsync();
     }
 
@@ -489,6 +527,8 @@ public sealed partial class WorkspaceWindow : WindowEx
             RefreshSidebar();
             // Queue before initialization so history restores the existing chat host's session.
             _chat.QueueSession(sessionKey);
+            // Declare the destination now, as the web UI declares its route; the chat host renders it later.
+            SyncChatViewers();
         }
         if (Destination.Page == WorkspacePageId.Home && ContentHost.Children.Contains(_chat))
         {
@@ -2450,6 +2490,11 @@ public sealed partial class WorkspaceWindow : WindowEx
     private void OnClosed(object sender, WindowEventArgs args)
     {
         IsClosed = true;
+        // A closed window shows no chat; the app and its Gateway connection keep running in the tray.
+        SyncChatViewers();
+        AppWindow.Changed -= OnAppWindowChangedForChatViewers;
+        Activated -= OnActivatedForChatViewers;
+        _chat.ViewedChatChanged -= SyncChatViewers;
         _sessionActionVisibility.Clear();
         CurrentApp.ChatProviderChanged -= OnChatProviderChanged;
         if (_questionCoordinator is { } questionCoordinator)

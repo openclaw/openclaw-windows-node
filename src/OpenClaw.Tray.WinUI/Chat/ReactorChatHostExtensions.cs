@@ -119,7 +119,9 @@ public static class ReactorChatHostExtensions
         Func<IDisposable>? beginModal = null,
         Action<string>? onSessionCreated = null,
         Action<string, string>? onSessionPromoted = null,
-        Action? onComposerChanged = null)
+        Action? onComposerChanged = null,
+        Action<ViewedChat?>? onViewedChatChanged = null,
+        Action? onDeclarationChanged = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(composerFactory);
@@ -164,7 +166,9 @@ public static class ReactorChatHostExtensions
             SpeechTargetChanged: onSpeechTargetChanged,
             SessionCreated: onSessionCreated,
             SessionPromoted: onSessionPromoted,
-            ComposerChanged: onComposerChanged);
+            ComposerChanged: onComposerChanged,
+            ViewedChatChanged: onViewedChatChanged,
+            DeclarationChanged: onDeclarationChanged);
         return composerFactory.Create(provider, hostActions, initialMuted);
     }
 
@@ -276,6 +280,14 @@ public sealed class MountedReactorChat(
 
     internal ChatThread? CurrentThread => session.ViewModel.Inputs?.CurrentThread;
     internal string? CurrentThreadId => CurrentThread?.Id;
+    /// <summary>The conversation shown by this mount; null for an uncreated new-chat draft.</summary>
+    internal ViewedChat? ViewedChat => session.ViewedChat;
+    /// <summary>The uncreated new-chat draft shown by this mount when it would run on this Gateway; else null.</summary>
+    internal ShownNewChat? NewChat => session.NewChat;
+    /// <summary>True while this mount shows a conversation its provider lists, or a new-chat draft of its own.</summary>
+    internal bool ShowsListedChat => session.ShowsListedChat;
+    /// <summary>The new-chat draft with this local key that the composer still holds; else null.</summary>
+    internal ChatDraft? FindDraft(string sessionKey) => session.Controller.FindDraft(sessionKey);
     internal bool HasUnsentComposerContent => session.Controller.HasUnsentComposerContent;
 
     internal ChatConversationPanelState ConversationPanels => props.Panels;

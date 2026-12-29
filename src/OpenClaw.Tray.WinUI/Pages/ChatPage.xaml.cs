@@ -83,6 +83,42 @@ public sealed partial class ChatPage : Page
     /// <summary>Raised on the UI thread when <see cref="ConversationPanels"/> or <see cref="HasBannerAboveChat"/> may have changed.</summary>
     internal event Action? ConversationPanelsChanged;
 
+    /// <summary>
+    /// True while this active page shows the native conversation host: not another surface, a removed
+    /// conversation, a placeholder, or the WebView2 fallback (whose web client declares its own chats), and
+    /// not a conversation still mounted from the Gateway this app was connected to before a switch. After the
+    /// remount for the new Gateway, not until the composer shows a conversation that Gateway lists: the chat
+    /// carried over is the previous Gateway's.
+    /// </summary>
+    internal bool ShowsNativeConversation =>
+        _pageActive && !_webViewMode && !_sessionRemoved && ChatHost.Visibility == Visibility.Visible &&
+        ChatVisibilityPolicy.IsCurrentGatewayConversation(_mountedProvider, (App.Current as App)?.ChatProvider) &&
+        !_shownConversation.AwaitingListedChat;
+
+    /// <summary>The conversation the native composer last rendered; null for an uncreated draft.</summary>
+    internal ViewedChat? ComposerChat => _reactorHost?.ViewedChat;
+
+    /// <summary>The uncreated new-chat draft the native composer shows when it would run on this Gateway.</summary>
+    internal ShownNewChat? ComposerNewChat => _reactorHost?.NewChat;
+
+    private readonly ChatShownConversation _shownConversation = new();
+
+    /// <summary>The session navigation asked this page to show and the composer has not rendered yet.</summary>
+    internal string? RequestedSessionKey => _shownConversation.Requested;
+
+    /// <summary>
+    /// The new-chat draft with this local key, queued by navigation or opened in the composer; null for a
+    /// Gateway session key. Its <see cref="ChatDraft.GatewaySessionKey"/> is set once the Gateway created it.
+    /// </summary>
+    internal ChatDraft? FindDraft(string sessionKey) =>
+        _pendingDrafts.GetValueOrDefault(sessionKey) ?? _reactorHost?.FindDraft(sessionKey);
+
+    /// <summary>
+    /// Raised on the UI thread when <see cref="ShowsNativeConversation"/>, <see cref="ComposerChat"/> or
+    /// <see cref="ComposerNewChat"/> may have changed; the owning window decides what to tell the Gateway.
+    /// </summary>
+    internal event Action? ViewedChatChanged;
+
     internal void ApplyUserIdentity(string displayName, Microsoft.UI.Xaml.Media.ImageSource? profilePicture)
     {
         _userDisplayName = displayName;
@@ -187,7 +223,11 @@ public sealed partial class ChatPage : Page
             },
             outcome => Logger.Debug($"[SetupChat] {outcome}"));
         // Setup and placeholder states hide a retained chat host; window chrome must stop mirroring it.
-        ChatHost.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => ConversationPanelsChanged?.Invoke());
+        ChatHost.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            ConversationPanelsChanged?.Invoke();
+            ViewedChatChanged?.Invoke();
+        });
         SpeechStatusBar.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => ConversationPanelsChanged?.Invoke());
         Unloaded += OnUnloaded;
     }
@@ -239,6 +279,7 @@ public sealed partial class ChatPage : Page
         // an unloaded ChatPage doesn't keep responding to overrides changes
         // (the page keeps the static handler alive otherwise).
         OpenClawTray.Chat.DebugChatSurfaceOverrides.Changed -= OnDebugOverrideChanged;
+        ViewedChatChanged?.Invoke();
     }
 
     /// <summary>Trigger voice recording programmatically (e.g. from V hotkey).</summary>
@@ -290,6 +331,7 @@ public sealed partial class ChatPage : Page
             OnSpeechStateChanged(speech.SpeechState);
         }
         ApplyChatSurface();
+        ViewedChatChanged?.Invoke();
     }
 
     private void OnSpeechStateChanged(GatewaySpeechPlaybackState state)
@@ -348,8 +390,18 @@ public sealed partial class ChatPage : Page
             InvalidateNativeSetupForNavigation();
         (App.Current as App)?.ChatSpeech?.SetSpeechTarget(sessionKey);
         _pendingSessionKey = sessionKey;
+        RequestConversation(sessionKey);
         if (!string.IsNullOrEmpty(sessionKey))
             _sessionRemoved = false;
+    }
+
+    // Toast activation can queue a key before Workspace renders a destination. Neither a retained
+    // sidebar row nor a past creation proves the session still exists.
+    private void RequestConversation(string? sessionKey)
+    {
+        var provider = string.IsNullOrWhiteSpace(sessionKey) ? null : (App.Current as App)?.ChatProvider;
+        var currentDraft = _reactorHost?.CurrentThreadId is { } threadId ? _reactorHost.FindDraft(threadId) : null;
+        _shownConversation.Request(sessionKey, provider?.GatewayBridge.GetSessionList(), provider, currentDraft);
     }
 
     internal void InvalidatePendingSessionNavigation() => _reactorHost?.InvalidatePendingSessionNavigation();
@@ -415,6 +467,7 @@ public sealed partial class ChatPage : Page
         _sessionRemoved = true;
         _surfaceGeneration++;
         _pendingSessionKey = null;
+        _shownConversation.Clear();
         _pendingWebViewSessionKey = null;
         if (app is not null && app.PendingChatSessionKey == key)
             app.PendingChatSessionKey = null;
@@ -428,9 +481,9 @@ public sealed partial class ChatPage : Page
         _chatUrl = null;
         _mountedThreadId = null;
         _reactorHost?.InvalidatePendingSessionNavigation();
+        DiscardSessionDraft(key);
         if (_reactorHost is { } host)
         {
-            host.DiscardConversationDraft(key);
             // Hide rather than dispose so drafts in other conversations survive removal.
             host.SetHostVisible(false);
         }
@@ -438,8 +491,14 @@ public sealed partial class ChatPage : Page
         ShowRemovedSession();
     }
 
-    internal void DiscardSessionDraft(string key) =>
-        _reactorHost?.DiscardConversationDraft(key);
+    internal void DiscardSessionDraft(string key)
+    {
+        _knownCreatedSessionKeys.Remove(key);
+        if (_reactorHost is { } host)
+            host.DiscardConversationDraft(key);
+        else
+            ChatDraft.ForgetUnmountedSession(_pendingDrafts.Values, key);
+    }
 
     private void ShowRemovedSession()
     {
@@ -459,7 +518,11 @@ public sealed partial class ChatPage : Page
             InvalidateNativeSetupForNavigation();
         (App.Current as App)?.ChatSpeech?.SetSpeechTarget(sessionKey);
         _mountedThreadId = sessionKey;
+        // The composer committed this chat and renders it on a later pass. Like navigation, it is what the page
+        // shows from now on, also when the window's history already holds it.
+        _shownConversation.HandedOff(sessionKey);
         SessionSelected?.Invoke(sessionKey, previousSessionKey);
+        ViewedChatChanged?.Invoke();
     }
 
     private void OnComposerSessionPromoted(
@@ -491,7 +554,12 @@ public sealed partial class ChatPage : Page
         var newlyKnown = !_knownCreatedSessionKeys.Contains(sessionKey);
         if (newlyKnown)
             RememberCreatedSession(currentProvider, sessionKey);
-        SessionPromoted?.Invoke(draftKey, sessionKey);
+        // The created conversation is what this page shows from now on, before the composer renders it.
+        void ReplaceInHistory() => SessionPromoted?.Invoke(draftKey, sessionKey);
+        if (isActivePromotion && !_sessionRemoved)
+            _shownConversation.Promote(currentProvider, sessionKey, ReplaceInHistory);
+        else
+            ReplaceInHistory();
         if (!isActivePromotion || _sessionRemoved)
             return;
 
@@ -705,6 +773,8 @@ public sealed partial class ChatPage : Page
         var pendingSessionKey = _pendingSessionKey ?? (App.Current as App)?.PendingChatSessionKey;
         if (!string.IsNullOrEmpty(pendingSessionKey))
         {
+            if (_shownConversation.Requested != pendingSessionKey)
+                RequestConversation(pendingSessionKey);
             _deferredWebViewSessionKey = pendingSessionKey;
             _pendingSessionKey = null;
             if (App.Current is App currentApp)
@@ -716,6 +786,11 @@ public sealed partial class ChatPage : Page
                     _dashboards?.CancelPendingOpen();
                 currentApp.PendingChatDashboardSessionKey = null;
             }
+        }
+        else
+        {
+            // Nothing will be handed to the composer, so it shows its current or default conversation.
+            _shownConversation.EndUnhandedRequest();
         }
         var threadIdToMount = pendingSessionKey ?? _mountedThreadId;
         var forceRemount = !string.IsNullOrEmpty(pendingSessionKey);
@@ -729,6 +804,7 @@ public sealed partial class ChatPage : Page
             && _reactorHost.TrySelectSession(pendingSessionKey!))
         {
             _mountedThreadId = pendingSessionKey;
+            _shownConversation.HandedOff(pendingSessionKey!);
             forceRemount = false;
         }
 
@@ -764,6 +840,7 @@ public sealed partial class ChatPage : Page
         PlaceholderPanel.Visibility = Visibility.Collapsed;
         ChatHost.Visibility = Visibility.Visible;
         var ownerWindow = _ownerWindow ?? throw new InvalidOperationException("Chat requires an owning window.");
+        _shownConversation.Mounting(provider);
         MountedReactorChat? mountedHost = null;
         var composerSession = ReactorChatHostExtensions.CreateComposerSession(
             ChatHost,
@@ -796,7 +873,20 @@ public sealed partial class ChatPage : Page
             onSessionCreated: sessionKey => RememberCreatedSession(provider, sessionKey),
             onSessionPromoted: (draftKey, sessionKey) =>
                 OnComposerSessionPromoted(provider, draftKey, sessionKey),
-            onComposerChanged: () => OnComposerChanged(provider));
+            onComposerChanged: () => OnComposerChanged(provider),
+            onViewedChatChanged: _ =>
+            {
+                if (!ReferenceEquals(_reactorHost, mountedHost)) return;
+                _shownConversation.ComposerRendered();
+                _shownConversation.ComposerShows(_reactorHost?.ShowsListedChat == true, _reactorHost?.CurrentThreadId);
+                ViewedChatChanged?.Invoke();
+            },
+            onDeclarationChanged: () =>
+            {
+                if (!ReferenceEquals(_reactorHost, mountedHost)) return;
+                _shownConversation.ComposerShows(_reactorHost?.ShowsListedChat == true, _reactorHost?.CurrentThreadId);
+                ViewedChatChanged?.Invoke();
+            });
         foreach (var draft in newDrafts)
             composerSession.Controller.RegisterDraft(draft);
         foreach (var key in _knownCreatedSessionKeys)
@@ -819,6 +909,13 @@ public sealed partial class ChatPage : Page
         _mountedThreadId = threadIdToMount;
         _composerHadUnsentContent = mountedHost.HasUnsentComposerContent;
         ConversationPanelsChanged?.Invoke();
+        if (!string.IsNullOrEmpty(pendingSessionKey))
+            _shownConversation.HandedOff(pendingSessionKey);
+        // The first projection may have run inside Mount, before this host became current.
+        if (mountedHost.ViewedChat is not null)
+            _shownConversation.ComposerRendered();
+        _shownConversation.ComposerShows(mountedHost.ShowsListedChat, mountedHost.CurrentThreadId);
+        ViewedChatChanged?.Invoke();
         CurrentApp.ChatSpeech?.SetSpeechTarget(_reactorHost?.CurrentThreadId ?? threadIdToMount);
 
         ConsumePendingVoice();
@@ -1098,6 +1195,8 @@ public sealed partial class ChatPage : Page
         if (!string.IsNullOrEmpty(pendingSessionKey))
         {
             _pendingSessionKey = null;
+            // The web client shows and declares this session; the native composer will not be asked.
+            _shownConversation.EndUnhandedRequest();
             if (App.Current is App currentApp)
             {
                 currentApp.PendingChatSessionKey = null;

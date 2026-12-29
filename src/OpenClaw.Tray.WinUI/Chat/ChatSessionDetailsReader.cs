@@ -599,7 +599,9 @@ internal sealed class ChatSessionDetailsReader : IDisposable
         var rows = loaded.Values.ToArray();
         var titles = SessionTitleFormatter.FormatUnique(rows);
         // Paging counts every spawned row; the roster keeps only the subagents every consumer displays.
-        var children = rows.Select((row, index) => ChatSnapshotProjector.ToThread(row, titles[index]))
+        // These detached rows came from sessions.list on the captured connection, not event tracking.
+        var children = rows.Select((row, index) =>
+                ChatSnapshotProjector.ToThread(row, titles[index]) with { IsGatewayListed = true })
             .Where(child => ChatSubagentPresentation.IsDirectSubagent(child, thread.Id))
             .ToArray();
         var result = new ChatSessionDetailsChildren(children, complete);
