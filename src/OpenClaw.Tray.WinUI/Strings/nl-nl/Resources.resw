@@ -3697,6 +3697,7 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="ChatPageDeveloperToolsToolTip.Content" xml:space="preserve">
     <value>Ontwikkelaarshulpprogramma's</value>
   </data>
+  <data name="SettingsPage_AutoStartRemovalFailed.Message" xml:space="preserve"><value>Windows kon niet bevestigen dat automatisch opstarten is uitgeschakeld. OpenClaw start mogelijk nog steeds wanneer je je aanmeldt.</value></data>
   <data name="SettingsRow_AutoStart_Header.Text" xml:space="preserve">
     <value>Starten met Windows</value>
   </data>

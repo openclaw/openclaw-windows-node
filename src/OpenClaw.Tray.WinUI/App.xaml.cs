@@ -4641,40 +4641,32 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     public async Task<bool> ApplyAutoStart(SettingsWriteOrigin origin, bool autoStart)
         => await ApplyAutoStartCore(origin, autoStart);
 
+    Func<Task<bool>>? IAppCommands.CheckAutoStartRemovalPending =>
+        AutoStartManager.GetRemovalCheck(_autoStartMutationGate);
+
     private async Task<bool> ApplyAutoStartCore(SettingsWriteOrigin? origin, bool autoStart)
     {
-        if (_settings == null) return false;
+        if (_settings is not { } settings) return false;
+        void Persist(bool enabled)
+        {
+            if (SettingsStore is { } store)
+                store.Update(origin, edit => edit.AutoStart = enabled);
+            else
+                settings.UpdateAndSave(() => settings.AutoStart = enabled);
+        }
+
         await _autoStartMutationGate.WaitAsync();
         try
         {
-            if (SettingsStore is { } store)
-            {
-                store.Update(origin, edit => edit.AutoStart = autoStart);
-            }
-            else
-            {
-                _settings.AutoStart = autoStart;
-                _settings.Save();
-            }
+            var applied = await AutoStartSettingsApplier.ApplyToggleAsync(
+                autoStart, () => settings.AutoStart, Persist, AutoStartManager.SetAutoStartAsync,
+                ex => AutoStartManager.ResolveAutoStartAfterFailedChangeAsync(autoStart, ex),
+                ((IAppCommands)this).CheckAutoStartRemovalPending is null ? null : () => OnSettingsSaved(this, EventArgs.Empty));
+            if (!applied)
+                return false;
 
-            await AutoStartManager.SetAutoStartAsync(autoStart);
             OnSettingsSaved(this, EventArgs.Empty);
             return true;
-        }
-        catch (Exception ex)
-        {
-            Logger.Error($"ApplyAutoStart failed: {ex.Message}");
-            var effectiveAutoStart = await AutoStartManager.ResolveAutoStartAfterFailedChangeAsync(autoStart, ex);
-            if (SettingsStore is { } store)
-            {
-                store.Update(origin, edit => edit.AutoStart = effectiveAutoStart);
-            }
-            else if (_settings != null)
-            {
-                _settings.AutoStart = effectiveAutoStart;
-                _settings.Save();
-            }
-            return false;
         }
         finally
         {

@@ -170,6 +170,7 @@ public sealed class WhisperCancellationLifetimeTests
         {
             switch (name)
             {
+                case "Whisper_Init_With_Params_No_State":
                 case "Whisper_Init_From_File_With_Params_No_State":
                 case "Whisper_Init_From_Buffer_With_Params_No_State": return new IntPtr(1);
                 case "Whisper_Init_State": return new IntPtr(2);

@@ -943,7 +943,8 @@ unpublished `vX.Y.Z-alpha.N` tag and dispatches **Build and Test** on that tag
 with the release GitHub App token. A `GITHUB_TOKEN` dispatch would start no
 `workflow_run` follow-ups, so the completed alpha could not request its
 [Store Development flight](MICROSOFT_STORE.md#development-flight) publication.
-The full CI Gate and release-signing environment still gate publication.
+The full CI Gate still gates publication. Alpha/beta skip release-manager
+approval; other releases require `stable-signing-approval` before signing.
 The release stays a public pre-release with `make_latest: false`.
 Existing 30-day alpha retention applies to its submission assets too.
 
@@ -1056,7 +1057,7 @@ registration should have a federated credential for:
 
 On release tags and alpha promotion builds, `sign-cleanup-host` first builds the
 AnyCPU .NET Framework cleanup executable and signs it through the existing
-protected `release-signing` environment. The x64, ARM64 and Store/Dev MSIX build
+`release-signing` credential environment. The x64, ARM64 and Store/Dev MSIX build
 jobs download that same signed artifact before compiling SetupEngine.
 `OpenClawSignedCleanupHostPath` selects those bytes instead of rebuilding the
 helper through its project reference. Non-dev Release builds default to

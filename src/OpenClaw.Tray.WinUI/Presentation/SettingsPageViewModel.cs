@@ -49,6 +49,8 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
     private bool _followGatewayTheme;
 
     private bool _autoStart;
+    private bool _autoStartRemovalFailed;
+    private int _removalCheckRevision;
     private bool _globalHotkeyEnabled;
     private bool _useLegacyWebChat;
     private bool _showNotifications;
@@ -112,23 +114,41 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         }
     }
 
+    public bool AutoStartRemovalFailed
+    {
+        get => _autoStartRemovalFailed;
+        private set => SetField(ref _autoStartRemovalFailed, value);
+    }
+
+    private async Task CheckAutoStartRemovalAsync()
+    {
+        if (AutoStart || _appCommands.CheckAutoStartRemovalPending is not { } check) return;
+        var checkRevision = ++_removalCheckRevision;
+        var pending = await check();
+        if (IsActive && checkRevision == _removalCheckRevision
+            && !AutoStart && !_store.Current.AutoStart)
+            AutoStartRemovalFailed = pending;
+    }
+
+    // Store notifications precede Windows changes. Check again behind the
+    // mutation gate once the save has queued its background startup refresh.
+    private void OnSettingsApplied(object? sender, EventArgs e) => _ = CheckAutoStartRemovalAsync();
+
     private async Task ApplyAutoStartAsync(bool value)
     {
-        if (await _appCommands.ApplyAutoStart(_origin, value))
+        _removalCheckRevision++;
+        var applied = await _appCommands.ApplyAutoStart(_origin, value);
+        if (IsDisposed) return;
+        if (applied)
         {
+            AutoStartRemovalFailed = false;
             RaiseSaved();
             return;
         }
 
-        _loading = true;
-        try
-        {
-            SetField(ref _autoStart, _store.Current.AutoStart, nameof(AutoStart));
-        }
-        finally
-        {
-            _loading = false;
-        }
+        LoadCurrentFromStore();
+        if (!AutoStart)
+            await CheckAutoStartRemovalAsync();
     }
 
     public bool GlobalHotkeyEnabled
@@ -511,6 +531,7 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         if (!_subscribed)
         {
             _store.Changed += OnStoreChanged;
+            _appCommands.SettingsChanged += OnSettingsApplied;
             if (_themes is not null)
                 _themes.Changed += OnThemesChanged;
             if (_builtins is not null)
@@ -519,15 +540,18 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         }
 
         LoadCurrentFromStore();
+        _ = CheckAutoStartRemovalAsync();
         _ = _themes?.RefreshAsync();
     }
 
     public void Deactivate()
     {
         IsActive = false;
+        _removalCheckRevision++;
         if (_subscribed)
         {
             _store.Changed -= OnStoreChanged;
+            _appCommands.SettingsChanged -= OnSettingsApplied;
             if (_themes is not null)
                 _themes.Changed -= OnThemesChanged;
             if (_builtins is not null)
@@ -549,10 +573,13 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
             return;
         }
 
+        var autoStartChanged = AutoStart != e.Snapshot.AutoStart;
         if (ApplySettingsSnapshotIfCurrent(e.Snapshot))
         {
             if (!ReferenceEquals(e.Origin, _origin))
             {
+                if (autoStartChanged)
+                    _ = CheckAutoStartRemovalAsync();
                 ExternalChanged?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -600,6 +627,8 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         try
         {
             SetField(ref _autoStart, s.AutoStart, nameof(AutoStart));
+            if (s.AutoStart)
+                AutoStartRemovalFailed = false;
             SetField(ref _globalHotkeyEnabled, s.GlobalHotkeyEnabled, nameof(GlobalHotkeyEnabled));
             SetField(ref _useLegacyWebChat, s.UseLegacyWebChat, nameof(UseLegacyWebChat));
             SetField(ref _showNotifications, s.ShowNotifications, nameof(ShowNotifications));

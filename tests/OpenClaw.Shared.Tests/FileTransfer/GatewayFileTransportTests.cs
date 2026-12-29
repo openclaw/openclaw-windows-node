@@ -214,6 +214,31 @@ public class GatewayFileTransportTests
     }
 
     [Fact]
+    public async Task RejectedWindowStopsQueuedHeartbeatBeforeSendingMoreProgress()
+    {
+        var stepTimeout = int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_TEST_GATEWAY_STEP_TIMEOUT_SECONDS"),
+            out var seconds) && seconds > 0 ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
+        var lastReceipt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<string>();
+        await using var invocation = new GatewayFileInvocation(1, (seq, chunk, token) =>
+        {
+            sent.Add(chunk);
+            return ValueTask.FromResult(seq == 16 ? lastReceipt.Task.WaitAsync(token) : Task.CompletedTask);
+        }, default);
+        await using var listener = await invocation.Channel.ListenAsync((_, _) => ValueTask.CompletedTask, default);
+        var transfer = invocation.Channel.SendAsync(new byte[17 * 8192], default).AsTask();
+        var heartbeat = invocation.SendHeartbeatAsync().AsTask();
+        Assert.False(heartbeat.IsCompleted);
+
+        lastReceipt.SetException(new FileCommandException("PROGRESS_REJECTED", "Rejected by fixture"));
+        var error = await Assert.ThrowsAsync<FileCommandException>(() => transfer.WaitAsync(stepTimeout));
+        Assert.Equal("PROGRESS_REJECTED", error.Code);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heartbeat.WaitAsync(stepTimeout));
+        Assert.Equal(17, sent.Count); // Ready plus the first window, without a heartbeat or the next data frame.
+        Assert.DoesNotContain("", sent);
+    }
+
+    [Fact]
     public async Task RejectedProgressAckFailsOperationWithoutHandshakeFailure()
     {
         await using var gateway = await SocketFixture.Start();

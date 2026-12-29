@@ -3742,6 +3742,7 @@ MXC could not be verified. Commands are blocked. Repair the installation or retr
   <data name="ChatPageDeveloperToolsToolTip.Content" xml:space="preserve">
     <value>Developer Tools</value>
   </data>
+  <data name="SettingsPage_AutoStartRemovalFailed.Message" xml:space="preserve"><value>Windows could not confirm that startup was turned off. OpenClaw may still start when you sign in.</value></data>
   <data name="SettingsRow_AutoStart_Header.Text" xml:space="preserve">
     <value>Start with Windows</value>
   </data>

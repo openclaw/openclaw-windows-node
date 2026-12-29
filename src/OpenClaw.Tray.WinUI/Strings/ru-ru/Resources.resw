@@ -3746,6 +3746,7 @@ MXC не удалось подтвердить. Команды заблокир�
   <data name="ChatPageDeveloperToolsToolTip.Content" xml:space="preserve">
     <value>Инструменты разработчика</value>
   </data>
+  <data name="SettingsPage_AutoStartRemovalFailed.Message" xml:space="preserve"><value>Windows не удалось подтвердить отключение автозагрузки. OpenClaw по-прежнему может запускаться при входе в систему.</value></data>
   <data name="SettingsRow_AutoStart_Header.Text" xml:space="preserve">
     <value>Запускать с Windows</value>
   </data>

@@ -367,6 +367,8 @@ public sealed class ConnectEnvelopeBuilderTests
             Assert.Equal(expectedMode, client.GetProperty("mode").GetString());
             var caps = parameters.GetProperty("caps").EnumerateArray().Select(cap => cap.GetString()).ToArray();
             Assert.Equal(identity == OperatorClientIdentity.Interactive, caps.Contains("task-suggestions"));
+            Assert.Equal(identity == OperatorClientIdentity.Interactive, caps.Contains("approvals"));
+            Assert.Contains("exec-approvals", caps);
             Assert.Equal(client.GetProperty("id").GetString(), call.ClientId);
             Assert.Equal(client.GetProperty("mode").GetString(), call.ClientMode);
             Assert.Equal("OpenClaw Windows Tray", client.GetProperty("displayName").GetString());
@@ -378,6 +380,21 @@ public sealed class ConnectEnvelopeBuilderTests
             Assert.Equal(credential.Value, call.AuthToken);
             Assert.Equal(CaptureSigner.FixedDeviceId, parameters.GetProperty("device").GetProperty("id").GetString());
         }
+    }
+
+    [Theory]
+    [InlineData("operator", false)]
+    [InlineData("node", true)]
+    public void InteractiveIdentityAloneDoesNotOfferAnApprovalRoute(string role, bool supportsExecApprovals)
+    {
+        var envelope = ConnectEnvelopeBuilder.PrepareOperator(
+            new OperatorConnectEnvelopeOptions(RequestId, "9.8.7", role, [],
+                new TokenConnectCredential("synthetic-token"), Nonce, ChallengeTimestamp, false,
+                supportsExecApprovals, OperatorClientIdentity.Interactive), new CaptureSigner());
+        using var json = JsonDocument.Parse(envelope.Serialize(envelope.Sign()));
+        var caps = StringValues(json.RootElement.GetProperty("params").GetProperty("caps"));
+        Assert.DoesNotContain("approvals", caps);
+        Assert.DoesNotContain("exec-approvals", caps);
     }
 
     [Theory]

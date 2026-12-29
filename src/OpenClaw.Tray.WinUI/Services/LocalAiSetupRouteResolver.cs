@@ -4,10 +4,14 @@ using OpenClaw.SetupEngine;
 
 namespace OpenClawTray.Services;
 
-/// <summary>Shared route inspection for Settings and the already-open setup window.</summary>
+/// <summary>
+/// Shared route inspection for Settings and the already-open setup window. Only Settings recovery passes
+/// <paramref name="allowTailscaleServe"/>; in-window Use supports loopback gateways only.
+/// </summary>
 internal sealed class LocalAiSetupRouteResolver(
     Func<GatewayRegistry?> getRegistry, string dataDir, string localDataDir, string defaultDistroName,
-    Func<string, string?, ExistingConfigDetector.ExistingConfig>? detectExisting = null)
+    Func<string, string?, ExistingConfigDetector.ExistingConfig>? detectExisting = null,
+    bool allowTailscaleServe = false)
 {
     public async Task<LocalAiSetupResolution> ResolveAsync(CancellationToken ct = default)
     {
@@ -21,7 +25,9 @@ internal sealed class LocalAiSetupRouteResolver(
         var existing = await Task.Run(() => detectExisting is null
             ? ExistingConfigDetector.Detect(dataDir, distro, localDataDir, ownerId)
             : detectExisting(distro, ownerId), ct).WaitAsync(ct);
-        if (owners.Count == 1 &&
+        var usesTailscaleServe = allowTailscaleServe && owners.Count == 1 &&
+            GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]);
+        if (owners.Count == 1 && !usesTailscaleServe &&
             !GatewayRecordEditing.AreEquivalentLoopbackEndpoints(owners[0].Url, existing.LocalGatewayUrl))
             return new(LocalAiSetupRoute.Blocked);
         LocalAiResolvedInstall? install = null;
@@ -31,8 +37,10 @@ internal sealed class LocalAiSetupRouteResolver(
             // A damaged Local AI receipt does not revoke ownership of the existing Gateway.
         }
         ct.ThrowIfCancellationRequested();
+        if (usesTailscaleServe && getRegistry()?.ActiveGatewayId != ownerId)
+            return new(LocalAiSetupRoute.Blocked);
         return LocalAiSetupRoutePolicy.Decide(owners, existing.HasLocalGateway, existing.LocalGatewayId,
             existing.HasDistro, existing.HasDistroDataDirectory, existing.DistroIsAppOwned,
-            install?.Manifest.ModelCatalogId, install?.Manifest.RequestedPort);
+            install?.Manifest.ModelCatalogId, install?.Manifest.RequestedPort, usesTailscaleServe);
     }
 }

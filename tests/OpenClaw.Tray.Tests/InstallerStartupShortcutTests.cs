@@ -1,5 +1,9 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
+using OpenClaw.Shared;
+using OpenClaw.Tray.Tests.Presentation;
+using OpenClawTray.Presentation;
 using OpenClawTray.Services;
 
 namespace OpenClaw.Tray.Tests;
@@ -108,16 +112,16 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task FailedOff_KeepsOffSoALaterSettingsSaveRegistersNothing(bool taskSurvived)
+    [InlineData(false)] // Run value and logon task confirmed gone.
+    [InlineData(null)] // Windows could not say whether they survived.
+    public async Task FailedOff_KeepsOffSoALaterSettingsSaveRegistersNothing(bool? registered)
     {
         var path = WriteShortcut();
         bool stored;
         using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Assert.ThrowsAny<IOException>(RemoveShortcut);
-            stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, () => taskSurvived, ShortcutExists);
+            stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, () => registered, ShortcutExists);
         }
 
         Assert.False(stored);
@@ -143,7 +147,11 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     [InlineData(true, true, false, true)]
     [InlineData(true, false, true, true)]
     [InlineData(false, true, true, false)]
-    public void FailedChange_KeepsOffAndOtherwiseReportsWhatCanLaunchTheApp(bool requested, bool registered, bool shortcut, bool expected)
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, null, true, false)] // No answer after a failed Off: Off stands.
+    [InlineData(true, null, false, true)] // No answer after a failed On: On stands.
+    public void FailedChange_OnlyChecksRegistrationAndShortcutForOn(bool requested, bool? registered, bool shortcut, bool expected)
         => Assert.Equal(expected, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(requested, () => registered, () => shortcut));
 
     [Fact]
@@ -265,27 +273,149 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(StartupTaskInspection.ExpectedEnabled, 2, false)]
+    [InlineData(StartupTaskInspection.ExpectedEnabled, 2, true)]
+    [InlineData(StartupTaskInspection.Absent, 0, false)]
+    [InlineData(StartupTaskInspection.Absent, 0, true)]
+    public async Task RefusedOff_UnrelatedSaveNeverReenablesASurvivingRegistration(
+        StartupTaskInspection task, int runStatus, bool disappearsBeforeSave)
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = true };
+        using var store = new SettingsStore(settings, dispatcher);
+        var origin = store.CreateOrigin();
+        store.Update(origin, edit => edit.AutoStart = false);
+        var path = WriteShortcut();
+        bool? Registration() => SetupStartupPolicy.ReadUnpackagedRegistration(() => task, () => runStatus);
+
+        var failure = Assert.Throws<AutoStartRefusedException>(() =>
+            AutoStartSettingsApplier.DisableUnpackaged(() => { }, () => task, () => runStatus, _startupDirectory, Name));
+        Assert.Contains("still registered", failure.Message);
+        Assert.False(File.Exists(path));
+        Assert.True(Registration());
+        var stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, Registration, ShortcutExists);
+        store.Update(origin, edit => edit.AutoStart = stored);
+
+        if (disappearsBeforeSave)
+        {
+            task = StartupTaskInspection.Absent;
+            runStatus = 2;
+        }
+        store.Update(origin, edit => edit.NotifyBuild = !settings.NotifyBuild);
+        var reloaded = new SettingsManager(temp.Path);
+        using var gate = new SemaphoreSlim(1, 1);
+        var writes = new List<bool>();
+        await AutoStartSettingsApplier.ApplyLatestAsync(gate, () => reloaded.AutoStart, value =>
+        {
+            writes.Add(value);
+            return Task.CompletedTask;
+        });
+        Assert.False(Assert.Single(writes));
+        Assert.False(reloaded.AutoStart);
+        Assert.False(SetupStartupPolicy.ReconcileUnpackaged(reloaded.AutoStart, RemoveShortcut, ex => Assert.Fail(ex.Message)));
+        using var reopenedStore = new SettingsStore(reloaded, dispatcher);
+        var commands = new SelfWritingAppCommands(reopenedStore)
+        {
+            CheckAutoStartRemovalPending = () => Task.FromResult(Registration() is not false),
+        };
+        using var vm = new SettingsPageViewModel(reopenedStore, commands);
+        vm.Activate(null);
+        Assert.False(vm.AutoStart);
+        Assert.Equal(!disappearsBeforeSave, vm.AutoStartRemovalFailed);
+        task = StartupTaskInspection.Absent;
+        runStatus = 2;
+        commands.NotifySettingsSaved();
+        Assert.False(vm.AutoStartRemovalFailed);
+        Assert.Equal(0, reopenedStore.Current.Version);
+    }
+
+    [Theory]
+    [InlineData(StartupTaskInspection.Absent, 5)]
+    [InlineData(StartupTaskInspection.Unknown, 2)]
+    [InlineData(StartupTaskInspection.Different, 2)]
+    [InlineData(null, 2)]
+    public void UnconfirmedRemoval_RequiresFreshAbsenceBeforeClearingWarning(StartupTaskInspection? task, int runStatus)
+    {
+        Assert.Null(SetupStartupPolicy.ReadUnpackagedRegistration(
+            () => task ?? throw new COMException("Task Scheduler unavailable"), () => runStatus));
+        Assert.False(SetupStartupPolicy.ReadUnpackagedRegistration(() => StartupTaskInspection.Absent, () => 2));
+    }
+
+    [Theory]
+    [InlineData(StartupTaskInspection.Unknown, 2)]
+    [InlineData(StartupTaskInspection.Different, 2)]
+    [InlineData(StartupTaskInspection.Absent, 0)] // Value still present.
+    [InlineData(StartupTaskInspection.Absent, 5)] // ERROR_ACCESS_DENIED is not not-found.
+    [InlineData(null, 2)]
+    public void SettingsDisable_UnconfirmedRemovalRefusesAfterShortcutCleanup(
+        StartupTaskInspection? taskAfterDelete, int runValueStatus)
+    {
+        var shortcut = WriteShortcut();
+        var deleteAttempted = false;
+        var error = Assert.Throws<AutoStartRefusedException>(() =>
+            AutoStartSettingsApplier.DisableUnpackaged(
+                () => deleteAttempted = true,
+                () => taskAfterDelete ?? throw new COMException("Task Scheduler unavailable"),
+                () => runValueStatus, _startupDirectory, Name));
+
+        Assert.False(error.IsDurable);
+        if (runValueStatus != 0)
+            Assert.Contains("could not confirm", error.Message);
+        Assert.True(deleteAttempted);
+        Assert.False(File.Exists(shortcut));
+    }
+
+    [Theory]
+    [InlineData(true, 2)] // Missing Run value.
+    [InlineData(false, 3)] // Missing Run key.
+    public void SettingsDisable_RemovesTheTaskOrAcceptsConfirmedAbsence(bool initiallyPresent, int runValueStatus)
+    {
+        var shortcut = WriteShortcut();
+        var present = initiallyPresent;
+        var deleteAttempted = false;
+        var inspectedAfterDelete = false;
+        AutoStartSettingsApplier.DisableUnpackaged(
+            () => { deleteAttempted = true; present = false; },
+            () =>
+            {
+                inspectedAfterDelete = deleteAttempted;
+                return present ? StartupTaskInspection.Different : StartupTaskInspection.Absent;
+            },
+            () => runValueStatus, _startupDirectory, Name);
+
+        Assert.True(deleteAttempted);
+        Assert.True(inspectedAfterDelete);
+        Assert.False(present);
+        Assert.False(File.Exists(shortcut));
+    }
+
     [Fact]
     public void AutoStartManager_ReportsShortcutFailuresAndKeepsCleanupIndependent()
     {
         var source = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),
             "src", "OpenClaw.Tray.WinUI", "Services", "AutoStartManager.cs"));
 
-        // Settings: removal outside the catch that logs and swallows, so a failure reaches the caller.
+        // The WinUI adapter must use strict inspection outside the catch that swallows failures.
         var settings = MethodBody(source, "private static void SetUnpackagedAutoStart(bool enable)");
-        var swallow = settings.LastIndexOf("catch (Exception ex)", StringComparison.Ordinal);
-        var remove = settings.IndexOf("InstallerStartupShortcut.Remove(", StringComparison.Ordinal);
-        Assert.True(swallow >= 0 && remove > swallow, "Shortcut removal must run after the best-effort catch.");
+        var beforeBestEffort = settings.ReplaceLineEndings("\n").Split("\n        try", 2)[0];
+        Assert.Contains("WindowsStartupTaskRegistration.Unregister(taskName)", beforeBestEffort);
+        Assert.Contains("InspectUnpackagedTask,", beforeBestEffort);
+        Assert.Contains("WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, Environment.ProcessPath)", source);
+        Assert.DoesNotContain("WindowsStartupTaskRegistration.Exists(", beforeBestEffort);
 
         // Display read-back must see a surviving shortcut.
         Assert.Contains("InstallerStartupShortcut.Exists(",
             MethodBody(source, "public static bool IsAutoStartEnabled()"));
 
-        // A failed Off must not store On because of a surviving shortcut, Run key or task.
+        // Rollback uses the preference policy, never the conservative display value.
         var failed = MethodBody(source, "public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)");
-        Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(\n                    requested,\n                    IsUnpackagedRegistrationPresent,",
-            failed.ReplaceLineEndings("\n"));
+        Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(", failed);
         Assert.DoesNotContain("IsAutoStartEnabled", failed);
+        Assert.Contains("SetupStartupPolicy.ReadUnpackagedRegistration(InspectUnpackagedTask, QueryUnpackagedRunValue)", source);
+        Assert.DoesNotContain("WindowsStartupTaskRegistration.Exists(", source);
+        Assert.DoesNotContain(".GetValue(", source);
 
         // Setup: Run-key and task cleanup must not depend on the shortcut removal.
         var setup = MethodBody(source, "public static Task ApplySetupPreferenceAsync(bool enable)");

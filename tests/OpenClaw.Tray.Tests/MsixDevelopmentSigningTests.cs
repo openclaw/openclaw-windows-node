@@ -266,7 +266,8 @@ public sealed class MsixDevelopmentSigningTests
         Assert.Contains("await ApplyAutoStartCore(origin, !_settings.AutoStart);", app);
         // The rollback after a failed change must not persist a raw query result: a failed
         // query reads as "disabled" and would erase the preference the user just set.
-        Assert.Contains("await AutoStartManager.ResolveAutoStartAfterFailedChangeAsync(autoStart, ex)", app);
+        Assert.Contains("AutoStartSettingsApplier.ApplyToggleAsync(", app);
+        Assert.Contains("AutoStartManager.ResolveAutoStartAfterFailedChangeAsync(autoStart, ex)", app);
         Assert.DoesNotContain("AutoStartManager.IsAutoStartEnabledAsync()", app);
     }
 
