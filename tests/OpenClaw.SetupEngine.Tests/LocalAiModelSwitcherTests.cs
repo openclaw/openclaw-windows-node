@@ -69,6 +69,21 @@ public sealed class LocalAiModelSwitcherTests
     }
 
     [Fact]
+    public async Task PrepareCatalog_ReportsOnlyTheShortModelCacheBeforeDownload()
+    {
+        using var fixture = await Fixture.CreateAsync();
+        var hardware = Hardware(48 * GiB) with { LocalAiDiskSpace = new(13 * GiB, 12 * GiB - 1, false) };
+
+        var error = await Assert.ThrowsAsync<LocalAiModelSwitchException>(() => fixture.Switcher.PrepareCatalogAsync(
+            hardware, LocalModelCatalog.Inkling2MiniIq3XxsModelId, default));
+
+        Assert.Contains("12 GiB free on the model cache volume", error.Message);
+        Assert.Equal(12 * GiB, error.DiskShortage?.ModelCacheBytes);
+        Assert.DoesNotContain("runtime", error.Message);
+        Assert.Equal(0, fixture.Acquirer.Installs);
+    }
+
+    [Fact]
     public async Task OversizedCustomModel_NeedsForceAndNeverDownloadsWithoutIt()
     {
         using var fixture = await Fixture.CreateAsync();

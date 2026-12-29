@@ -2046,7 +2046,8 @@ public sealed record ChatMessagePresentation(
     bool LegacySkillNotice = false,
     ChatModelFallbackNotice? ModelFallback = null,
     ChatRunFailureNotice? RunFailure = null,
-    string? PluginSteeringName = null)
+    string? PluginSteeringName = null,
+    ChatTranscriptPosition? TranscriptPosition = null)
 {
     /// <summary>
     /// True when the Gateway marked this row as a typed transcript notice that clients render
@@ -2065,6 +2066,12 @@ public sealed record ChatMessagePresentation(
 
     public bool EndsInFailure => Interrupted || StopReason == "error";
 }
+
+/// <summary>
+/// Gateway transcript order from <c>__openclaw.transcriptPosition</c>. <see cref="RawSeq"/> keeps counting
+/// across reset rows within one <see cref="Source"/>, unlike the history page's <c>seq</c>.
+/// </summary>
+public sealed record ChatTranscriptPosition(string Source, long RawSeq);
 
 /// <summary>A learned-skill change reported by the Skill Workshop plugin notice.</summary>
 public enum ChatSkillChangeAction
