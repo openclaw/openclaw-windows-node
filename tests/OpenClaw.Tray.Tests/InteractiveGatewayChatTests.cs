@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text;
 using OpenClaw.Chat;
 using OpenClaw.Shared;
 using OpenClaw.TestSupport;
@@ -1548,6 +1549,228 @@ public sealed class InteractiveGatewayChatTests
         var refreshed = await Rows();
 
         Assert.Equal([.. earlierDay, "Reset", "What changed overnight?", "Nothing changed overnight."], refreshed);
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
+    public static IEnumerable<object[]> StreamedReplyPages()
+    {
+        foreach (var type in new[] { "text", "output_text" })
+        {
+            yield return ["none", "absent", type];
+            foreach (var reset in new[] { "older", "newest" })
+                foreach (var speech in new[] { "none", "saved audio", "live audio", "saved attachment", "live attachment", "distinct" })
+                    yield return [speech, reset, type];
+        }
+    }
+
+    // The overlapping page repeats the streamed reply unless testing the distinct-message control.
+    // History merges speech into that reply, while live speech arrives under its own message id.
+    [Theory]
+    [MemberData(nameof(StreamedReplyPages))]
+    public async Task DailyResetInSameSession_LoadEarlierKeepsOneStreamedReplyFromKeptTail(
+        string speech, string reset, string type)
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string sessionId = "daily-session";
+        const string source = "fixture-daily-transcript";
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(allowChatSend: true), token);
+        server.OverrideSessionListRead(_ => new { sessions = new[] { new { key, sessionId, status = "done", hasActiveRun = false } } });
+        var yesterday = DateTimeOffset.UtcNow.AddHours(-22).ToUnixTimeMilliseconds();
+        var lastWeek = yesterday - 6 * 86_400_000L;
+        const string reply = "Two files changed today.";
+        var replyBlock = new { type, text = reply };
+        var savedOnly = speech.StartsWith("saved", StringComparison.Ordinal);
+        var live = speech.StartsWith("live", StringComparison.Ordinal);
+        object Row(string id, string role, string text, long timestamp, int rawSeq, int seq) => role == "reset"
+            ? new
+            {
+                role = "system", content = new[] { new { type = "text", text } }, timestamp,
+                __openclaw = new { kind = "reset", id, seq, transcriptPosition = new { source, rawSeq } },
+            }
+            : new { role, content = new[] { new { type = role == "assistant" ? type : "text", text } }, timestamp,
+                __openclaw = new { id, seq, transcriptPosition = new { source, rawSeq } } };
+        // An earlier reply with the same text and its own id arrives only through Load earlier.
+        var unseen = new[]
+        {
+            Row("day0-prompt", "user", "What changed last week?", lastWeek, 2, 1),
+            Row("day0-reply", "assistant", reply, lastWeek + 1_000, 4, 2),
+        };
+        var earlier = new[]
+        {
+            Row("day1-prompt", "user", "Clean up the downloads folder", yesterday, 10, 3),
+            Row("day1-reply", "assistant", "Cleaned up downloads.", yesterday + 1_000, 12, 4),
+        };
+        object window = new { sessionKey = key, sessionId, olderCursor = "before-day1", messages = earlier };
+        object? firstPage = null, secondPage = null;
+        string? requestedCursor = null;
+        server.OverrideChatRead("chat.history", request =>
+        {
+            if (!request.TryGetProperty("cursor", out var cursor))
+                return Volatile.Read(ref window);
+            Volatile.Write(ref requestedCursor, cursor.GetString());
+            return cursor.GetString() switch
+            {
+                "before-day2" => Volatile.Read(ref firstPage)!,
+                "before-day1" => Volatile.Read(ref secondPage)!,
+                _ => throw new InvalidOperationException("Unexpected history cursor"),
+            };
+        });
+
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        using var bridge = new GatewayClientChatBridge(client);
+        await using var provider = new OpenClawChatDataProvider(bridge, null, temp.Combine("tools.json"),
+            temp.Combine("attachments.json"), temp.Combine("last-chat.json"));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionsUpdated += (_, _) => { if (provider.GetSessionId(key) == sessionId) ready.TrySetResult(); };
+        await client.ConnectAsync();
+        await ready.Task.WaitAsync(HistoryMergeTimeout);
+        await provider.LoadAsync();
+        await provider.LoadHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+        async Task<string[]> Rows() => (await provider.LoadAsync()).Timelines[key].Entries.Select(row => row.Text).ToArray();
+
+        var finalReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ChatMessageReceived += (_, message) =>
+        {
+            if (message.RunId == "fixture-chat-1" && message.IsFinal && string.IsNullOrEmpty(message.OpenClawId))
+                finalReceived.TrySetResult();
+        };
+        await provider.SendMessageAsync(key, "Evening recap");
+        await server.PublishTranscriptEventAsync("session.message", new
+        {
+            sessionKey = key, runId = "fixture-chat-1", messageId = "day1-evening-prompt", messageSeq = 5,
+            message = new
+            {
+                role = "user", timestamp = yesterday + 60_000, content = "Evening recap",
+                __openclaw = new { id = "day1-evening-prompt", seq = 5, transcriptPosition = new { source, rawSeq = 15 } },
+            },
+        });
+        await server.PublishChatRunEventAsync(key, "fixture-chat-1", "lifecycle", new { phase = "start" });
+        await server.PublishChatContentAsync(key, "fixture-chat-1", [new { type = "text", text = reply }], isFinal: false);
+        await server.PublishTranscriptEventAsync("session.message", new
+        {
+            sessionKey = key, runId = "fixture-chat-1", messageId = "day1-evening-reply", messageSeq = 6,
+            message = new
+            {
+                role = "assistant", timestamp = yesterday + 61_000, content = new[] { replyBlock },
+                __openclaw = new { id = "day1-evening-reply", seq = 6, transcriptPosition = new { source, rawSeq = 17 } },
+            },
+        });
+        // Like the Gateway, the final repeats the full text and blanks what it displays.
+        await server.PublishChatTerminalAsync(key, "fixture-chat-1", "final", text: reply, displayContent: Array.Empty<object>());
+        await server.PublishChatRunEventAsync(key, "fixture-chat-1", "lifecycle", new { phase = "end" });
+        await finalReceived.Task.WaitAsync(HistoryMergeTimeout);
+        string[] earlierDay = ["Clean up the downloads folder", "Cleaned up downloads.", "Evening recap", reply];
+        Assert.Equal(earlierDay, await Rows());
+
+        const string audioId = "3f2b8c1e-4d5a-4b6c-8e7f-9a0b1c2d3e4f";
+        var audioUrl = $"/api/chat/media/outgoing/{Uri.EscapeDataString(key)}/{audioId}/full";
+        object audio = new
+        {
+            type = "audio", artifactId = $"artifact_managed_media_{audioId}", url = audioUrl, openUrl = audioUrl,
+            fileName = "reply.mp3", mimeType = "audio/mpeg", sizeBytes = 2048,
+        };
+        if (speech.EndsWith("attachment", StringComparison.Ordinal))
+            audio = new { type = "attachment", attachment = new { kind = "audio", label = "reply.mp3", mimeType = "audio/mpeg" } };
+        if (live)
+        {
+            var supplementReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.ChatMessageReceived += (_, message) =>
+            {
+                if (message.OpenClawId == "day1-evening-speech")
+                    supplementReceived.TrySetResult();
+            };
+            await server.PublishTranscriptEventAsync("session.message", new
+            {
+                sessionKey = key, messageId = "day1-evening-speech", messageSeq = 7,
+                message = new
+                {
+                    role = "assistant", timestamp = yesterday + 62_000,
+                    content = new object[] { new { type = "text", text = "Audio reply" }, audio },
+                    openclawTtsSupplement = new { textSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(reply))) },
+                    __openclaw = new { id = "day1-evening-speech", seq = 7, transcriptPosition = new { source, rawSeq = 18 } },
+                },
+            });
+            await supplementReceived.Task.WaitAsync(HistoryMergeTimeout);
+            earlierDay = [.. earlierDay, "Audio reply"];
+            Assert.Equal(earlierDay, await Rows());
+        }
+
+        // Only reset-relative sequence numbers change. The reply keeps its transcript position.
+        var today = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var promptSeq = reset == "absent" ? 5 : 1;
+        var savedReply = new
+        {
+            role = "assistant", timestamp = yesterday + 61_000,
+            content = savedOnly || live ? new object[] { replyBlock, audio } : [replyBlock],
+            __openclaw = new { id = "day1-evening-reply", seq = promptSeq + 1, transcriptPosition = new { source, rawSeq = 17 } },
+        };
+        var boundary = Row("day2-reset", "reset", "Reset", today, 19, 3);
+        object[] kept = [.. earlier, Row("day1-evening-prompt", "user", "Evening recap", yesterday + 60_000, 15, promptSeq)];
+        if (speech != "distinct")
+            kept = [.. kept, savedReply];
+        if (reset == "older")
+            kept = [.. kept, boundary];
+        Volatile.Write(ref firstPage, new { sessionKey = key, sessionId, messages = kept, olderCursor = "before-day1" });
+        Volatile.Write(ref secondPage, new { sessionKey = key, sessionId, messages = unseen.Concat(kept).ToArray() });
+        object[] newest =
+        [
+            Row("day2-prompt", "user", "What changed overnight?", today + 1_000, 20, reset == "absent" ? 7 : 4),
+            Row("day2-reply", "assistant", "Nothing changed overnight.", today + 2_000, 22, reset == "absent" ? 8 : 5),
+        ];
+        Volatile.Write(ref window, new
+        {
+            sessionKey = key, sessionId, olderCursor = "before-day2",
+            messages = reset == "newest" ? [boundary, .. newest] : newest,
+        });
+        string[] newDay = ["What changed overnight?", "Nothing changed overnight."];
+        string[] reloaded = reset == "newest" ? [.. earlierDay, "Reset", .. newDay] : [.. earlierDay, .. newDay];
+        await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(reloaded, await Rows());
+        var retained = (await provider.LoadAsync()).Timelines[key].Entries;
+        var streamed = Assert.Single(retained, row => row.Text == reply);
+        var detail = provider.GetEntryMetadata(key)[streamed.Id];
+        Assert.Null(detail.GatewayMessageId);
+        Assert.Equal("day1-evening-reply", detail.Presentation?.MessageId ?? streamed.Presentation?.MessageId);
+        Assert.Equal(new ChatTranscriptPosition(source, 17), detail.Presentation?.TranscriptPosition ?? streamed.Presentation?.TranscriptPosition);
+        Assert.NotEqual(yesterday + 61_000, detail.Timestamp?.ToUnixTimeMilliseconds());
+        if (reset == "newest")
+            Assert.Contains(retained, row => row.Kind == ChatTimelineItemKind.Status && !row.StartsTurn && row.Text == "Reset");
+        string[] Media(IEnumerable<ChatTimelineItem> rows) => rows
+            .SelectMany(row => provider.GetEntryMetadata(key).GetValueOrDefault(row.Id)?.AssistantContent?.Media ?? [])
+            .Select(item => $"{item.Kind}:{item.Reference.FileName}").ToArray();
+        Assert.Equal(live ? ["Audio:reply.mp3"] : Array.Empty<string>(), Media(retained));
+        string[] media = savedOnly || live ? ["Audio:reply.mp3"] : [];
+        string[] boundaryRows = reset == "absent" ? [] : ["Reset"];
+        string[] afterFirst = [.. earlierDay, .. (savedOnly ? new[] { "" } : []), .. boundaryRows, .. newDay];
+        string[] paged = ["What changed last week?", reply, .. afterFirst];
+        async Task AssertPage(string[] expected, bool hasEarlierReply)
+        {
+            var current = (await provider.LoadAsync()).Timelines[key].Entries;
+            Assert.Equal(expected, current.Select(row => row.Text));
+            Assert.Equal(media, Media(current));
+            if (hasEarlierReply)
+                Assert.Equal("day0-reply", provider.GetEntryMetadata(key)[current[1].Id].GatewayMessageId);
+        }
+
+        async Task LoadEarlier(string cursor)
+        {
+            Volatile.Write(ref requestedCursor, null);
+            await provider.LoadOlderHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+            Assert.Equal(cursor, Volatile.Read(ref requestedCursor));
+        }
+
+        await LoadEarlier("before-day2");
+        await AssertPage(afterFirst, hasEarlierReply: false);
+        await LoadEarlier("before-day1");
+        await AssertPage(paged, hasEarlierReply: true);
+        await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        await AssertPage(paged, hasEarlierReply: true);
+        await LoadEarlier("before-day2");
+        await AssertPage(paged, hasEarlierReply: true);
         Assert.Empty(server.UnexpectedRequests);
         await client.DisconnectAsync();
     }
