@@ -7669,6 +7669,43 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task SessionResetCompletion_SameSessionReloadShowsOnlyNewInterval()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        static ChatMessageInfo Row(string role, string text, int seq, int rawSeq, long ts, string? kind = null) => new()
+        {
+            SessionKey = "main", Role = role, Text = text, OpenClawId = $"row-{rawSeq}", OpenClawSeq = seq,
+            OpenClawKind = kind, Ts = ts,
+            Presentation = new ChatMessagePresentation(TranscriptPosition: new("manual-reset-transcript", rawSeq))
+        };
+        var history = new[]
+        {
+            Row("user", "Before reset question", 1, 1, now - 60_000),
+            Row("assistant", "Before reset answer", 2, 2, now - 55_000),
+        };
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo
+        {
+            SessionKey = "main", SessionId = "same-session", Messages = history
+        });
+        await provider.LoadAsync();
+        await provider.LoadHistoryAsync("main");
+        Assert.Equal(["Before reset question", "Before reset answer"],
+            snapshots[^1].Timelines["main"].Entries.Select(e => e.Text));
+
+        bridge.RaiseSessionCommandCompleted(new SessionCommandResult { Method = "sessions.reset", Ok = true, Key = "main" });
+        // A manual reset keeps the session ID and restarts the history page sequence after its reset row.
+        history =
+        [
+            Row("system", "Reset", 1, 3, now, kind: "reset"),
+            Row("user", "After reset question", 2, 4, now + 1_000),
+        ];
+        await provider.LoadHistoryAsync("main", force: true);
+
+        Assert.Equal(["Reset", "After reset question"], snapshots[^1].Timelines["main"].Entries.Select(e => e.Text));
+    }
+
+    [Fact]
     public async Task SessionResetCompletion_DropsLiveEventsFromPreResetSubmittedRun()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });

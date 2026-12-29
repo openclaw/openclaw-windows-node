@@ -310,6 +310,7 @@
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\WizardPayloadHelpers.cs" Link="WizardPayloadHelpers.cs" />
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\WindowsRestartLauncher.cs" Link="WindowsRestartLauncher.cs" />
     <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\Pages\LocalAiSetupAvailabilityCoordinator.cs" Link="Pages\LocalAiSetupAvailabilityCoordinator.cs" />
+    <Compile Include="..\..\src\OpenClaw.SetupEngine.UI\LocalAiDiskSpaceText.cs" Link="Setup\LocalAiDiskSpaceText.cs" />
   </ItemGroup>
 
   <!-- Phase 2 presentation seam: WinUI-free DI + navigation core, hand-linked so it
