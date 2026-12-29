@@ -3711,6 +3711,7 @@ Não foi possível verificar o MXC. Os comandos são bloqueados. Repare a instal
   <data name="ChatPageDeveloperToolsToolTip.Content" xml:space="preserve">
     <value>Ferramentas de desenvolvedor</value>
   </data>
+  <data name="SettingsPage_AutoStartRemovalFailed.Message" xml:space="preserve"><value>O Windows não conseguiu confirmar se a inicialização automática foi desativada. O OpenClaw ainda pode iniciar quando você entrar.</value></data>
   <data name="SettingsRow_AutoStart_Header.Text" xml:space="preserve">
     <value>Iniciar com o Windows</value>
   </data>

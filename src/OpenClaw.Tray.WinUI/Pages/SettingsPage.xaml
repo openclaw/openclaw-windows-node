@@ -56,6 +56,10 @@
                     </Grid>
                 </Border>
 
+                <InfoBar x:Uid="SettingsPage_AutoStartRemovalFailed"
+                         IsOpen="{Binding AutoStartRemovalFailed, Mode=OneWay}"
+                         Severity="Warning" IsClosable="False"/>
+
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1" CornerRadius="8" Padding="{StaticResource SettingsRowPadding}">

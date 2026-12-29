@@ -207,6 +207,10 @@ new attempt. This boundary does not change release signing or Windows policy.
 | Settings persistence conflict state and visible recovery | `SettingsManager` owns typed CAS rejection; `SettingsPersistenceNotification` owns dispatched, deduplicated restart guidance; App composes/disposes it | authoritative |
 | V2 exec-approvals snapshot/CAS persistence + observation | `ExecApprovalsStore` through `IExecApprovalsPresentationStore` | authoritative |
 | General load/persist view logic, including notification preferences | `SettingsPageViewModel` | authoritative |
+| Unpackaged Start with Windows removal | `SetupStartupPolicy` keeps the requested Off even if a task, Run value or shortcut survives. `SettingsPageViewModel` reports unconfirmed removal separately. A later settings save reapplies Off. | authoritative |
+| Startup toggle persistence and failure recovery | `AutoStartSettingsApplier.ApplyToggleAsync` saves before applying Windows changes. A failed unpackaged removal never rewrites a committed Off over a newer preference. `App` supplies persistence and holds the shared Windows mutation gate. | authoritative |
+| Replaying a saved Off on failure in `App.ApplyAutoStartCore` | A settings writer can commit On independently of the Windows gate. The older completion must not overwrite it. | closed |
+| Restoring On from a surviving registration after a failed Off | `AutoStartManager` uses current Windows observations for removal confirmation and display, never to re-enable startup on a later settings save. | closed |
 | Native tool identity, display arguments, payload extraction, and flattened-history projection | `NativeToolProjector` | authoritative |
 | Managed-local listener provenance and strong-credential authorization | `ManagedLocalGatewayPortProvenanceService` | authoritative |
 | Native Gateway fixed-product WinGet installation from Microsoft Store and bounded App Installer bootstrap | `NativeGatewayMsixInstaller` | authoritative |

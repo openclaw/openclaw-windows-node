@@ -377,6 +377,7 @@ jobs:
       semVer: ${{ steps.release_version.outputs.semVer }}
       majorMinorPatch: ${{ steps.release_version.outputs.majorMinorPatch }}
       isPrerelease: ${{ steps.release_version.outputs.isPrerelease }}
+      signingApprovalRequired: ${{ steps.release_version.outputs.signingApprovalRequired }}
       isStableCorrection: ${{ steps.release_version.outputs.isStableCorrection }}
       msixVersionInfo: ${{ steps.msix_preview.outputs.versionInfo }}
       msixSourceVersion: ${{ steps.msix_preview.outputs.sourceVersion }}
@@ -470,6 +471,8 @@ jobs:
           }
         }
 
+        $signingApprovalRequired = -not ($isPrerelease -and $semVer -cmatch '^\d+\.\d+\.\d+-(alpha|beta)\.\d+$')
+        "signingApprovalRequired=$($signingApprovalRequired.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
         "semVer=$semVer" >> $env:GITHUB_OUTPUT
         "majorMinorPatch=$majorMinorPatch" >> $env:GITHUB_OUTPUT
         "isPrerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
@@ -1846,10 +1849,24 @@ jobs:
           TestResults/E2E/
         if-no-files-found: warn
 
+  approve-stable-signing:
+    name: Approve stable release signing
+    needs: metadata
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.metadata.outputs.signingApprovalRequired == 'true'
+    runs-on: ubuntu-latest
+    environment: stable-signing-approval
+    permissions: {}
+    steps:
+    - run: echo "Stable release signing approved."
+
   sign-cleanup-host:
     name: Sign cleanup host and fixed workers before compilation
-    needs: [change-classification, metadata]
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.metadata.result == 'success'
+    needs: [change-classification, metadata, approve-stable-signing]
+    if: >-
+      !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') &&
+      needs.metadata.result == 'success' &&
+      (needs.approve-stable-signing.result == 'success' ||
+       (needs.metadata.outputs.signingApprovalRequired == 'false' && needs.approve-stable-signing.result == 'skipped'))
     runs-on: windows-latest
     environment: release-signing
     permissions:
@@ -2463,9 +2480,19 @@ jobs:
 
   # Sign and package after the early release-critical suites pass so this work can
   # overlap the long UI and E2E tail. Publication remains gated by ci-gate below.
-  prepare-release-assets:
+  approve-stable-assets:
+    name: Approve stable release asset preparation
     needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64]
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.change-classification.outputs.full == 'true' && needs.fast-validation.result == 'success' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.proof-pool-contracts.result == 'success' && needs.core-tests.result == 'success' && needs.tray-tests.result == 'success' && needs.build-x64.result == 'success' && needs.build-arm64.result == 'success' && !cancelled()
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.change-classification.outputs.full == 'true' && needs.fast-validation.result == 'success' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.proof-pool-contracts.result == 'success' && needs.core-tests.result == 'success' && needs.tray-tests.result == 'success' && needs.build-x64.result == 'success' && needs.build-arm64.result == 'success' && !cancelled() && needs.metadata.outputs.signingApprovalRequired == 'true'
+    runs-on: ubuntu-latest
+    environment: stable-signing-approval
+    permissions: {}
+    steps:
+    - run: echo "Stable release stage approved."
+
+  prepare-release-assets:
+    needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64, approve-stable-assets]
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.change-classification.outputs.full == 'true' && needs.fast-validation.result == 'success' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.proof-pool-contracts.result == 'success' && needs.core-tests.result == 'success' && needs.tray-tests.result == 'success' && needs.build-x64.result == 'success' && needs.build-arm64.result == 'success' && !cancelled() && (needs.approve-stable-assets.result == 'success' || (needs.metadata.outputs.signingApprovalRequired == 'false' && needs.approve-stable-assets.result == 'skipped'))
     runs-on: windows-latest
     environment: release-signing
     permissions:
@@ -2688,9 +2715,19 @@ jobs:
         compression-level: 0
         if-no-files-found: error
 
-  release:
+  approve-stable-publication:
+    name: Approve stable release publication
     needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate]
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.ci-gate.result == 'success' && needs.change-classification.outputs.full == 'true' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.prepare-release-assets.result == 'success' && needs.build-msix-bundle.result == 'success' && !cancelled()
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.ci-gate.result == 'success' && needs.change-classification.outputs.full == 'true' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.prepare-release-assets.result == 'success' && needs.build-msix-bundle.result == 'success' && !cancelled() && needs.metadata.outputs.signingApprovalRequired == 'true'
+    runs-on: ubuntu-latest
+    environment: stable-signing-approval
+    permissions: {}
+    steps:
+    - run: echo "Stable release stage approved."
+
+  release:
+    needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate, approve-stable-publication]
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.ci-gate.result == 'success' && needs.change-classification.outputs.full == 'true' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.prepare-release-assets.result == 'success' && needs.build-msix-bundle.result == 'success' && !cancelled() && (needs.approve-stable-publication.result == 'success' || (needs.metadata.outputs.signingApprovalRequired == 'false' && needs.approve-stable-publication.result == 'skipped'))
     runs-on: windows-latest
     environment: release-signing
     permissions:
