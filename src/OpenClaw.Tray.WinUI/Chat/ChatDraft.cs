@@ -192,6 +192,7 @@ internal sealed class ChatDraft(string key, string? agentId, bool useGatewayDefa
     internal long Revision { get; private set; }
     internal bool ModelChanged { get; private set; }
     internal string? Model { get; private set; }
+    private ChatModelChoice? _modelChoice;
     internal bool ThinkingChanged { get; private set; }
     internal string? ThinkingLevel { get; private set; }
 
@@ -268,11 +269,15 @@ internal sealed class ChatDraft(string key, string? agentId, bool useGatewayDefa
 
     internal void MarkCompleted() => IsCompleted = true;
 
-    internal void SetModel(string? model)
+    internal void SetModel(string? model, ChatModelChoice? choice = null)
     {
         Revision++;
         ModelChanged = true;
+        // The new model may not support the previous model's effort.
+        if (Model != model)
+            ThinkingLevel = null;
         Model = model;
+        _modelChoice = choice;
     }
 
     internal void SetThinkingLevel(string? level)
@@ -286,10 +291,16 @@ internal sealed class ChatDraft(string key, string? agentId, bool useGatewayDefa
     internal ChatThread Project(ChatThread thread) => thread with
     {
         AgentId = AgentId ?? thread.AgentId,
-        Model = ModelChanged ? Model : null,
-        ModelProvider = null,
+        // Model is a provider-qualified selection ID; effort lookup needs the catalog's separate provider and model.
+        Model = _modelChoice?.Id ?? Model,
+        ModelProvider = _modelChoice?.Provider,
+        ThinkingContext = ModelChanged && !IsForChosenModel(thread.ThinkingContext) ? null : thread.ThinkingContext,
         ThinkingLevel = ThinkingChanged ? ThinkingLevel : null
     };
+
+    private bool IsForChosenModel(ThinkingContext? context) =>
+        context?.Identity is { Model: { } model } identity
+        && ChatModelChoice.BuildSelectionId(model, identity.Provider) == Model;
 
     internal async Task ApplyOptionsAsync(
         IChatComposerRuntimePort port, CancellationToken cancellationToken, Func<bool> isCurrent)

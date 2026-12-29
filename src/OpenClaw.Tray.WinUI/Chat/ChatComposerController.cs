@@ -671,7 +671,7 @@ internal sealed partial class ChatComposerController : IDisposable
 
         if (FindDraft(threadId) is { } draft)
         {
-            draft.SetModel(model);
+            draft.SetModel(model, _vm.ModelChoices?.FirstOrDefault(choice => choice.SelectionId == model));
             DraftChanged?.Invoke();
         }
         else FireAndForget(_ => _port.SetModelAsync(threadId, model, _lifetimeToken));

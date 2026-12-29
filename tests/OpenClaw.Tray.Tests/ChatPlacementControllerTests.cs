@@ -665,6 +665,163 @@ public sealed class ChatPlacementControllerTests
         Assert.Null(context.Composer.FindDraft(Key));
     }
 
+    // Raw models.list rows, so these cases cover the same parsing and identity rules as a live Gateway.
+    private static readonly IReadOnlyList<ChatModelChoice> EffortCatalog = ParseCatalog("""
+        [
+          { "id": "anthropic/claude-fable-5-2", "provider": "openrouter", "thinkingLevels": [{ "id": "low", "label": "Low" }] },
+          { "id": "claude-fable-5-2", "provider": "anthropic", "thinkingDefault": "medium",
+            "thinkingLevels": [{ "id": "medium", "label": "Medium" }, { "id": "ultra", "label": "Ultra" }] },
+          { "id": "shared", "provider": "azure", "thinkingLevels": [{ "id": "minimal", "label": "Minimal" }] },
+          { "id": "shared", "provider": "openai", "thinkingLevels": [{ "id": "high", "label": "High" }] },
+          { "id": "qwen3:8b", "provider": "ollama", "thinkingLevels": [{ "id": "off", "label": "Off" }, { "id": "on", "label": "On" }] },
+          { "id": "plain", "provider": "openai", "reasoning": true }
+        ]
+        """);
+
+    private static IReadOnlyList<ChatModelChoice> ParseCatalog(string json)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        return ChatModelChoice.FromModelsList(OpenClawGatewayClient.ParseModelsListPayload(document.RootElement));
+    }
+
+    /// <summary>Repeats the chat root's draft projection, which runs on every render.</summary>
+    private static void RenderDraft(Context context, ChatDraft draft) =>
+        context.Session.ApplyInputs(Inputs() with
+        {
+            CurrentThread = draft.Project(Inputs().CurrentThread),
+            ModelChoices = EffortCatalog,
+            PlacementRequiresCreation = true,
+            PlacementDraft = draft
+        });
+
+    private static ChatDraft StartEffortDraft(Context context)
+    {
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        context.Composer.DraftChanged += () => RenderDraft(context, draft);
+        RenderDraft(context, draft);
+        return draft;
+    }
+
+    private static string[] OfferedEfforts(Context context) =>
+        context.Vm.ThinkingProfile?.Levels?.Select(level => level.Id).ToArray() ?? [];
+
+    [Theory]
+    [InlineData("anthropic/claude-fable-5-2", "medium,ultra", "ultra")]
+    [InlineData("openrouter/anthropic/claude-fable-5-2", "low", "low")]
+    [InlineData("azure/shared", "minimal", "minimal")]
+    [InlineData("openai/shared", "high", "high")]
+    [InlineData("ollama/qwen3:8b", "off,on", "off")]
+    public async Task LocalDraft_ChosenModelOffersItsOwnEffortsAndFirstSendAppliesTheChoice(
+        string selectionId, string offered, string effort)
+    {
+        using var context = new Context();
+        StartEffortDraft(context);
+
+        context.Composer.SetModel(selectionId);
+        Assert.Equal(offered.Split(','), OfferedEfforts(context));
+        var thread = context.Vm.Inputs!.CurrentThread;
+        Assert.Equal(selectionId, Assert.Single(EffortCatalog,
+            choice => choice.MatchesModel(thread.Model, thread.ModelProvider)).SelectionId);
+
+        context.Composer.SetThinkingLevel(effort);
+        Assert.Equal(effort, context.Vm.Inputs!.CurrentThread.ThinkingLevel);
+        Assert.Equal(0, context.Port.PatchDraftOptionsCallCount);
+
+        context.Port.PatchDraftOptionsGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Vm.SetDraft("first");
+        var sending = context.Composer.SendAsync();
+        var patch = context.Port.LastDraftOptionsCall!.Value.Patch;
+        Assert.Equal(selectionId, patch.Model.Value);
+        Assert.Equal(effort, patch.ThinkingLevel.Value);
+        Assert.Equal(0, context.Port.SendMessageCallCount);
+        context.Port.PatchDraftOptionsGate.SetResult();
+        Assert.True(await sending);
+        Assert.Equal(1, context.Port.SendMessageCallCount);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("openai/plain")]
+    [InlineData("openai/not-in-catalog")]
+    [InlineData("shared")]
+    public async Task LocalDraft_UnknownEffortsStayUnavailableAndUnsent(string? selectionId)
+    {
+        using var context = new Context();
+        StartEffortDraft(context);
+        if (selectionId is not null)
+            context.Composer.SetModel(selectionId);
+
+        Assert.Empty(OfferedEfforts(context));
+        context.Composer.SetThinkingLevel("high");
+        Assert.Null(context.Vm.Inputs!.CurrentThread.ThinkingLevel);
+
+        context.Vm.SetDraft("first");
+        Assert.True(await context.Composer.SendAsync());
+        Assert.False(context.Port.LastDraftOptionsCall?.Patch.ThinkingLevel.IsSpecified ?? false);
+    }
+
+    [Fact]
+    public async Task LocalDraft_SwitchingModelNeverSendsThePreviousModelsEffort()
+    {
+        using var context = new Context();
+        StartEffortDraft(context);
+        context.Composer.SetModel("anthropic/claude-fable-5-2");
+        context.Composer.SetThinkingLevel("ultra");
+        context.Composer.SetModel("anthropic/claude-fable-5-2");
+        Assert.Equal("ultra", context.Vm.Inputs!.CurrentThread.ThinkingLevel);
+
+        context.Composer.SetModel("openai/shared");
+        Assert.Null(context.Vm.Inputs!.CurrentThread.ThinkingLevel);
+        Assert.Equal(["high"], OfferedEfforts(context));
+
+        context.Vm.SetDraft("first");
+        Assert.True(await context.Composer.SendAsync());
+        var patch = context.Port.LastDraftOptionsCall!.Value.Patch;
+        Assert.Equal("openai/shared", patch.Model.Value);
+        // An explicit clear also removes an effort that an earlier failed first send already applied.
+        Assert.True(patch.ThinkingLevel.IsSpecified);
+        Assert.Null(patch.ThinkingLevel.Value);
+    }
+
+    [Fact]
+    public async Task LocalDraft_AfterCreationUsesTheSessionCatalogAndOnlyTheChosenModelsSessionEfforts()
+    {
+        // A first send can fail after the Gateway session exists. The draft then renders over that session,
+        // whose own catalog may list models that the shared one does not.
+        using var context = new Context();
+        context.Port.SupportsSessionScopedModelCatalog = true;
+        context.Port.SessionModelsBehavior = (_, _) => Task.FromResult<ModelsListInfo?>(new()
+        {
+            Models = [new() { Id = "scoped", Provider = "openai",
+                ThinkingContext = new(new("openai", "scoped"), new([new("high", "High")])) }]
+        });
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        async Task RenderCreated(ThinkingContext session)
+        {
+            context.Session.ApplyInputs(Inputs() with
+            {
+                CurrentThread = draft.Project(Inputs().CurrentThread with { ThinkingContext = session }),
+                ModelChoices = EffortCatalog,
+                SessionModelCatalogEligible = true,
+                PlacementDraft = draft
+            });
+            await context.Composer.ReconcileModelCatalogAsync(context.Vm.Inputs!);
+        }
+
+        var previousModel = new ThinkingContext(new("anthropic", "claude-fable-5-2"), new([new("ultra", "Ultra")]));
+        await RenderCreated(previousModel);
+        Assert.Equal(["ultra"], OfferedEfforts(context));
+
+        context.Composer.SetModel("openai/scoped");
+        await RenderCreated(previousModel);
+        Assert.Equal(["high"], OfferedEfforts(context));
+
+        await RenderCreated(new(new("openai", "scoped"), new([new("low", "Low")])));
+        Assert.Equal(["low"], OfferedEfforts(context));
+    }
+
     [Fact]
     public async Task LocalDraft_FailedOptionApplicationPreservesDraftAndAttachments()
     {
