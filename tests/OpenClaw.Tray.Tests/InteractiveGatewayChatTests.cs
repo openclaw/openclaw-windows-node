@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text;
 using OpenClaw.Chat;
 using OpenClaw.Shared;
 using OpenClaw.TestSupport;
@@ -1553,9 +1554,14 @@ public sealed class InteractiveGatewayChatTests
     }
 
     // A reply streamed live knows its transcript id only on its presentation, and its saved timestamp can differ from
-    // when it arrived. Load earlier then brings back the kept tail holding the same message.
-    [Fact]
-    public async Task DailyResetInSameSession_LoadEarlierKeepsOneStreamedReplyFromKeptTail()
+    // when it arrived. Load earlier then brings back the kept tail holding the same message. Gateway history merges a
+    // speech supplement's audio into the reply it voices; a connected client already showed that audio on the
+    // supplement's own message, otherwise Load earlier is the first to bring it.
+    [Theory]
+    [InlineData("none")]
+    [InlineData("saved")]
+    [InlineData("live")]
+    public async Task DailyResetInSameSession_LoadEarlierKeepsOneStreamedReplyFromKeptTail(string speech)
     {
         const string key = GatewayScenario.EmptySessionKey;
         const string sessionId = "daily-session";
@@ -1643,8 +1649,47 @@ public sealed class InteractiveGatewayChatTests
         string[] earlierDay = ["Clean up the downloads folder", "Cleaned up downloads.", "Evening recap", reply];
         Assert.Equal(earlierDay, await Rows());
 
+        const string audioId = "3f2b8c1e-4d5a-4b6c-8e7f-9a0b1c2d3e4f";
+        var audioUrl = $"/api/chat/media/outgoing/{Uri.EscapeDataString(key)}/{audioId}/full";
+        var audio = new
+        {
+            type = "audio", artifactId = $"artifact_managed_media_{audioId}", url = audioUrl, openUrl = audioUrl,
+            fileName = "reply.mp3", mimeType = "audio/mpeg", sizeBytes = 2048,
+        };
+        if (speech == "live")
+        {
+            var supplementReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.ChatMessageReceived += (_, message) =>
+            {
+                if (message.OpenClawId == "day1-evening-speech")
+                    supplementReceived.TrySetResult();
+            };
+            await server.PublishTranscriptEventAsync("session.message", new
+            {
+                sessionKey = key, messageId = "day1-evening-speech", messageSeq = 7,
+                message = new
+                {
+                    role = "assistant", timestamp = yesterday + 62_000,
+                    content = new object[] { new { type = "text", text = "Audio reply" }, audio },
+                    openclawTtsSupplement = new { textSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(reply))) },
+                    __openclaw = new { id = "day1-evening-speech", seq = 7, transcriptPosition = new { source, rawSeq = 18 } },
+                },
+            });
+            await supplementReceived.Task.WaitAsync(HistoryMergeTimeout);
+            earlierDay = [.. earlierDay, "Audio reply"];
+            Assert.Equal(earlierDay, await Rows());
+        }
+
         // After the reset the latest page is truncated past the kept tail; the cursor page brings it back.
         var today = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var savedReply = speech == "none"
+            ? Row("day1-evening-reply", "assistant", reply, yesterday + 61_000, 17, 2)
+            : new
+            {
+                role = "assistant", timestamp = yesterday + 61_000,
+                content = new object[] { new { type = "text", text = reply }, audio },
+                __openclaw = new { id = "day1-evening-reply", seq = 2, transcriptPosition = new { source, rawSeq = 17 } },
+            };
         Volatile.Write(ref older, new
         {
             sessionKey = key, sessionId,
@@ -1652,7 +1697,7 @@ public sealed class InteractiveGatewayChatTests
             {
                 unseen[0], unseen[1], earlier[0], earlier[1],
                 Row("day1-evening-prompt", "user", "Evening recap", yesterday + 60_000, 15, 1),
-                Row("day1-evening-reply", "assistant", reply, yesterday + 61_000, 17, 2),
+                savedReply,
                 Row("day2-reset", "reset", "Reset", today, 19, 3),
             },
         });
@@ -1672,10 +1717,16 @@ public sealed class InteractiveGatewayChatTests
 
         await provider.LoadOlderHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
         Assert.Equal("before-day2", Volatile.Read(ref requestedCursor));
-        string[] paged = ["What changed last week?", reply, .. earlierDay, "Reset", .. newDay];
+        string[] media = speech == "none" ? [] : ["reply.mp3"];
+        string[] paged = ["What changed last week?", reply, .. earlierDay, .. (speech == "saved" ? new[] { "" } : []), "Reset", .. newDay];
+        async Task<string[]> Media() => (await provider.LoadAsync()).Timelines[key].Entries
+            .SelectMany(row => provider.GetEntryMetadata(key).GetValueOrDefault(row.Id)?.AssistantContent?.Media ?? [])
+            .Select(item => item.Reference.FileName ?? "").ToArray();
         Assert.Equal(paged, await Rows());
+        Assert.Equal(media, await Media());
         await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
         Assert.Equal(paged, await Rows());
+        Assert.Equal(media, await Media());
         Assert.Empty(server.UnexpectedRequests);
         await client.DisconnectAsync();
     }

@@ -720,6 +720,83 @@ public sealed class ChatStreamingParityTests
         Assert.Equal(expected, merged.Entries.Select(entry => entry.Text));
     }
 
+    private const string SavedAudio = "https://media.example/reply.mp3";
+
+    // The Gateway merges saved speech into the reply's message after it streamed, so Load earlier can be first to
+    // bring it. Live, the speech arrives as its own message after the reply, so only media the reply's turn already
+    // shows, by the same reference or Gateway artifact, is left out. Another turn's copy, including one in a turn an
+    // automation started, is a separate showing.
+    [Theory]
+    [InlineData("reply", null, null, null, null, new[] { "Question", "Reply", "", "Latest" })]
+    [InlineData("reply", null, null, SavedAudio, null, new[] { "Question", "Reply", "Latest" })]
+    [InlineData("reply", null, null, "https://media.example/other.mp3", null, new[] { "Question", "Reply", "", "Latest" })]
+    [InlineData("reply", "artifact-1", "artifact-1", SavedAudio + "?signature=1", null, new[] { "Question", "Reply", "Latest" })]
+    [InlineData("reply", "artifact-1", "artifact-2", SavedAudio, null, new[] { "Question", "Reply", "", "Latest" })]
+    [InlineData("reply", "artifact-1", "artifact-1", SavedAudio + "?signature=1", "helper", new[] { "Question", "Reply", "", "Latest" })]
+    [InlineData("speech", null, null, SavedAudio, null, new[] { "Question", "Reply", "Audio reply", "Latest" })]
+    [InlineData("earlier turn", null, null, SavedAudio, null, new[] { "Earlier", "Audio reply", "Question", "Reply", "", "Latest" })]
+    [InlineData("automation turn", null, null, SavedAudio, null, new[] { "Question", "Reply", "", "Automation", "Audio reply", "Latest" })]
+    public void OlderPageAddsSavedMediaTheStreamedReplyDidNotShow(string shownOn,
+        string? savedArtifact, string? shownArtifact, string? shownUrl, string? shownAgent, string[] expected)
+    {
+        static ChatAssistantContentPresentation? Audio(string? artifactId, string? url, string? agentId) =>
+            url is null ? null : ChatAssistantContentProjector.Project(
+            [
+                new ChatMessageContentPartInfo
+                {
+                    Kind = ChatMessageContentPartKind.Media,
+                    Media = new ChatMediaContentInfo
+                    {
+                        Kind = ChatMediaContentKind.Audio, Source = ChatMediaContentSource.Structured, Type = "attachment",
+                        MimeType = "audio/mpeg", FileName = "reply.mp3", ArtifactId = artifactId, AgentId = agentId, Url = url,
+                    },
+                },
+            ]);
+        var reply = new ChatTimelineItem("live-reply", ChatTimelineItemKind.Assistant, "Reply");
+        var speech = new ChatTimelineItem("live-speech", ChatTimelineItemKind.Assistant, "Audio reply");
+        var question = new ChatTimelineItem("e1", ChatTimelineItemKind.User, "Question");
+        var latest = new ChatTimelineItem("e2", ChatTimelineItemKind.User, "Latest");
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with
+            {
+                Entries = [reply with { Id = "h1" }, new("h2", ChatTimelineItemKind.Assistant, "")],
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["h1"] = Positioned("m-1", "daily", 17),
+                ["h2"] = Positioned("m-1", "daily", 17) with { AssistantContent = Audio(savedArtifact, SavedAudio, null) },
+            }, 0);
+        var shown = Audio(shownArtifact, shownUrl, shownAgent);
+        ChatTimelineItem[] loaded = shownOn switch
+        {
+            "speech" => [question, reply, speech, latest],
+            "automation turn" =>
+                [question, reply, new("live-automation", ChatTimelineItemKind.Status, "Automation", StartsTurn: true), speech, latest],
+            "earlier turn" => [new("e0", ChatTimelineItemKind.User, "Earlier"), speech, question, reply, latest],
+            _ => [question, reply, latest],
+        };
+
+        var (merged, metadata) = ChatHistoryState.PrependOlderPage(plan,
+            ChatTimelineState.Initial() with { Entries = [.. loaded], NextId = 3 },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["e0"] = Positioned("q-5", "daily", 5),
+                ["e1"] = Positioned("q-15", "daily", 15),
+                ["live-reply"] = new(Start.AddSeconds(30), null, AssistantContent: shownOn == "reply" ? shown : null)
+                {
+                    Presentation = new ChatMessagePresentation(MessageId: "m-1", TranscriptPosition: new("daily", 17)),
+                },
+                ["live-speech"] = Positioned("s-1", "daily", shownOn switch { "speech" => 18, "automation turn" => 19, _ => 6 })
+                    with { AssistantContent = shown },
+                ["live-automation"] = Positioned("a-1", "daily", 18),
+                ["e2"] = Positioned("t-20", "daily", 20),
+            });
+
+        Assert.Equal(expected, merged.Entries.Select(entry => entry.Text));
+        Assert.Equal((shown is null ? 0 : 1) + expected.Count(text => text.Length == 0),
+            merged.Entries.Sum(entry => metadata.GetValueOrDefault(entry.Id)?.AssistantContent?.Media.Count ?? 0));
+    }
+
     [Theory]
     [InlineData(false, 99_000, false)]
     [InlineData(true, 123_456, true)]

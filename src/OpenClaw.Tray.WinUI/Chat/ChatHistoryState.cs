@@ -261,20 +261,36 @@ internal sealed class ChatHistoryState
          history?.OpenClawSeq is { } historySeq &&
          liveSeq != historySeq);
 
+    // A Gateway artifact keeps its id when its reference is sanitized differently, as a managed URL's query can be.
+    private static bool IsSameMedia(ChatMediaContentInfo shown, ChatMediaContentInfo fetched) =>
+        shown.HasSameContent(fetched) ||
+        shown.ArtifactId is { Length: > 0 } artifactId &&
+        string.Equals(artifactId, fetched.ArtifactId, StringComparison.Ordinal) &&
+        string.Equals(shown.AgentId, fetched.AgentId, StringComparison.Ordinal);
+
     internal static (ChatTimelineState Timeline, Dictionary<string, ChatEntryMetadata> Metadata)
         PrependOlderPage(ChatHistoryRebuildPlan plan, ChatTimelineState prior,
             IReadOnlyDictionary<string, ChatEntryMetadata> priorMetadata)
     {
         var known = priorMetadata.Values.Where(value => !string.IsNullOrEmpty(value.GatewayMessageId))
             .Select(value => value.GatewayMessageId!).ToHashSet(StringComparer.Ordinal);
-        // A streamed reply learns its transcript id only on its presentation, and its saved time differs.
-        var presented = new HashSet<(string MessageId, ChatTranscriptPosition Position)>();
-        foreach (var loadedEntry in prior.Entries.Where(entry => entry.Kind == ChatTimelineItemKind.Assistant))
+        // A streamed reply learns its transcript id only on its presentation, and its saved time differs. Saved speech
+        // is merged into the reply's message in history but arrives live as its own message, so the media its turn
+        // already shows runs from the reply's first row to the next prompt or turn-starting notice.
+        var presented = new Dictionary<(string MessageId, ChatTranscriptPosition Position), List<ChatMediaContentInfo>>();
+        for (var index = 0; index < prior.Entries.Count; index++)
         {
+            var loadedEntry = prior.Entries[index];
             var loadedMetadata = priorMetadata.GetValueOrDefault(loadedEntry.Id);
-            if ((loadedMetadata?.Presentation?.MessageId ?? loadedEntry.Presentation?.MessageId) is { Length: > 0 } presentedId &&
-                TranscriptPosition(loadedEntry, loadedMetadata) is { } presentedAt)
-                presented.Add((presentedId, presentedAt));
+            if (loadedEntry.Kind != ChatTimelineItemKind.Assistant ||
+                (loadedMetadata?.Presentation?.MessageId ?? loadedEntry.Presentation?.MessageId) is not { Length: > 0 } presentedId ||
+                TranscriptPosition(loadedEntry, loadedMetadata) is not { } presentedAt ||
+                presented.ContainsKey((presentedId, presentedAt)))
+                continue;
+            presented[(presentedId, presentedAt)] = prior.Entries.Skip(index)
+                .TakeWhile(entry => entry.Kind != ChatTimelineItemKind.User && !entry.StartsTurn)
+                .SelectMany(entry => priorMetadata.GetValueOrDefault(entry.Id)?.AssistantContent?.Media ?? [])
+                .Select(media => media.Reference).ToList();
         }
         var page = new List<(ChatTimelineItem? Entry, ChatTranscriptPosition? Position)>();
         var metadata = new Dictionary<string, ChatEntryMetadata>(priorMetadata);
@@ -321,8 +337,11 @@ internal sealed class ChatHistoryState
                 continue;
             }
             // The loaded reply stays where it is; its fetched copy only marks where the rest of the page belongs.
+            // Media saved into the message after it streamed, such as speech, is still added unless its turn shows it.
             if (entry.Kind == ChatTimelineItemKind.Assistant && detail?.GatewayMessageId is { Length: > 0 } fetchedId &&
-                TranscriptPosition(entry, detail) is { } fetchedPosition && presented.Contains((fetchedId, fetchedPosition)))
+                TranscriptPosition(entry, detail) is { } fetchedPosition &&
+                presented.TryGetValue((fetchedId, fetchedPosition), out var shownMedia) &&
+                (detail.AssistantContent?.Media ?? []).All(media => shownMedia.Any(shown => IsSameMedia(shown, media.Reference))))
             {
                 page.Add((null, fetchedPosition));
                 continue;
