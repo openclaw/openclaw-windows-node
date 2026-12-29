@@ -1197,26 +1197,3 @@ requests to `openclaw/releases`; it does not hold Store publishing authority.
 Automatic requests remain off until the repository variable `MSSTORE_ENABLED`
 is `true`. The stable-promotion approval, MSIX version reservations, unsigned
 x64/ARM64 artifacts, and release witness remain unchanged.
-
-
-## Stable-only signing approval rollout
-
-Signing jobs retain the existing `release-signing` environment and Azure OIDC
-subject. Only non-alpha/beta release builds enter the separate
-`stable-signing-approval` environment before each existing signing, preparation,
-and publication stage. All three stable approval points and prevent-self-review
-remain; alpha/beta skip those approval-only jobs. Stable corrections and promotion
-builds retain that approval; the final `stable-release` promotion gate is unchanged.
-
-This requires a GitHub protection-policy cutover, not new credentials or Azure
-trust. Before merging, a repository administrator uses the central
-[`Set-WindowsReleaseApprovalPolicy.ps1`](https://github.com/openclaw/releases/blob/main/scripts/Set-WindowsReleaseApprovalPolicy.ps1)
-command in the matching releases PR to prepare the protected stable-only gate.
-After merging, pause release dispatch and drain active release workflows, then
-run its `-Repository openclaw/openclaw-windows-node -Phase cutover -Apply` mode.
-It verifies the merged dependency and stable reviewers before removing reviewers
-and wait timers from `release-signing`, preserving existing branch policies and
-credentials. The default mode previews without changing GitHub. Follow the
-[central rollout](https://github.com/openclaw/releases/blob/main/docs/windows-store-publishing.md#stable-only-approval-rollout)
-for the complete prepare/merge/cutover order, including the downstream Store gate.
-Do not remove reviewers from the shared signing environment before that cutover.
