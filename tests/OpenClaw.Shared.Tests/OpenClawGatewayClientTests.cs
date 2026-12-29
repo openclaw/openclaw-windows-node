@@ -5010,6 +5010,24 @@ public class OpenClawGatewayClientTests
         Assert.Equal("envelope", live.RunId);
     }
 
+    // Gateway history appends a speech supplement's input_text caption to the assistant reply it voices.
+    [Fact]
+    public void ChatHistory_KeepsAnAssistantInputTextCaptionApartFromItsReply()
+    {
+        var helper = new GatewayClientTestHelper();
+        var messages = helper.ParseChatHistoryPayload("""
+            {"messages":[
+              {"role":"assistant","content":[
+                {"type":"text","text":"same"},{"type":"input_text","text":"caption"},{"type":"text","text":"more"}]},
+              {"role":"user","content":[{"type":"input_text","text":"ask"},{"type":"text","text":"again"}]}]}
+            """).Messages;
+
+        Assert.Equal(["same", "caption", "more"], messages[0].ContentParts.Select(part => part.Text));
+        Assert.Equal([false, true, false], messages[0].ContentParts.Select(part => part.IsInputText));
+        Assert.Equal("ask\nagain", Assert.Single(messages[1].ContentParts).Text);
+        Assert.False(messages[1].ContentParts[0].IsInputText);
+    }
+
     [Fact]
     public void EmptyLiveAssistantSnapshot_ReachesConsumersAsStreamRetirement()
     {

@@ -1555,12 +1555,14 @@ public sealed class InteractiveGatewayChatTests
 
     // A reply streamed live knows its transcript id only on its presentation, and its saved timestamp can differ from
     // when it arrived. Load earlier then brings back the kept tail holding the same message. Gateway history merges a
-    // speech supplement's audio into the reply it voices; a connected client already showed that audio on the
-    // supplement's own message, otherwise Load earlier is the first to bring it.
+    // speech supplement's audio and caption into the reply it voices; a connected client already showed them on the
+    // supplement's own message, otherwise Load earlier is the first to bring them.
     [Theory]
     [InlineData("none")]
     [InlineData("saved")]
     [InlineData("live")]
+    [InlineData("saved caption")]
+    [InlineData("live caption")]
     public async Task DailyResetInSameSession_LoadEarlierKeepsOneStreamedReplyFromKeptTail(string speech)
     {
         const string key = GatewayScenario.EmptySessionKey;
@@ -1650,13 +1652,14 @@ public sealed class InteractiveGatewayChatTests
         Assert.Equal(earlierDay, await Rows());
 
         const string audioId = "3f2b8c1e-4d5a-4b6c-8e7f-9a0b1c2d3e4f";
+        var caption = speech.EndsWith("caption", StringComparison.Ordinal) ? "Spoken summary of the changes" : null;
         var audioUrl = $"/api/chat/media/outgoing/{Uri.EscapeDataString(key)}/{audioId}/full";
         var audio = new
         {
             type = "audio", artifactId = $"artifact_managed_media_{audioId}", url = audioUrl, openUrl = audioUrl,
             fileName = "reply.mp3", mimeType = "audio/mpeg", sizeBytes = 2048,
         };
-        if (speech == "live")
+        if (speech.StartsWith("live", StringComparison.Ordinal))
         {
             var supplementReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             client.ChatMessageReceived += (_, message) =>
@@ -1664,19 +1667,20 @@ public sealed class InteractiveGatewayChatTests
                 if (message.OpenClawId == "day1-evening-speech")
                     supplementReceived.TrySetResult();
             };
+            // History keeps a supplement's caption but drops its generic "Audio reply" text.
             await server.PublishTranscriptEventAsync("session.message", new
             {
                 sessionKey = key, messageId = "day1-evening-speech", messageSeq = 7,
                 message = new
                 {
                     role = "assistant", timestamp = yesterday + 62_000,
-                    content = new object[] { new { type = "text", text = "Audio reply" }, audio },
+                    content = new object[] { new { type = caption is null ? "text" : "input_text", text = caption ?? "Audio reply" }, audio },
                     openclawTtsSupplement = new { textSha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(reply))) },
                     __openclaw = new { id = "day1-evening-speech", seq = 7, transcriptPosition = new { source, rawSeq = 18 } },
                 },
             });
             await supplementReceived.Task.WaitAsync(HistoryMergeTimeout);
-            earlierDay = [.. earlierDay, "Audio reply"];
+            earlierDay = [.. earlierDay, caption ?? "Audio reply"];
             Assert.Equal(earlierDay, await Rows());
         }
 
@@ -1687,7 +1691,9 @@ public sealed class InteractiveGatewayChatTests
             : new
             {
                 role = "assistant", timestamp = yesterday + 61_000,
-                content = new object[] { new { type = "text", text = reply }, audio },
+                content = caption is null
+                    ? new object[] { new { type = "text", text = reply }, audio }
+                    : [new { type = "text", text = reply }, new { type = "input_text", text = caption }, audio],
                 __openclaw = new { id = "day1-evening-reply", seq = 2, transcriptPosition = new { source, rawSeq = 17 } },
             };
         Volatile.Write(ref older, new
@@ -1718,7 +1724,9 @@ public sealed class InteractiveGatewayChatTests
         await provider.LoadOlderHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
         Assert.Equal("before-day2", Volatile.Read(ref requestedCursor));
         string[] media = speech == "none" ? [] : ["reply.mp3"];
-        string[] paged = ["What changed last week?", reply, .. earlierDay, .. (speech == "saved" ? new[] { "" } : []), "Reset", .. newDay];
+        // Saved without a live supplement, the caption and audio are new; the reply's streamed text is not repeated.
+        string[] savedOnly = speech switch { "saved" => [""], "saved caption" => [caption!, ""], _ => [] };
+        string[] paged = ["What changed last week?", reply, .. earlierDay, .. savedOnly, "Reset", .. newDay];
         async Task<string[]> Media() => (await provider.LoadAsync()).Timelines[key].Entries
             .SelectMany(row => provider.GetEntryMetadata(key).GetValueOrDefault(row.Id)?.AssistantContent?.Media ?? [])
             .Select(item => item.Reference.FileName ?? "").ToArray();

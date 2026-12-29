@@ -739,19 +739,6 @@ public sealed class ChatStreamingParityTests
     public void OlderPageAddsSavedMediaTheStreamedReplyDidNotShow(string shownOn,
         string? savedArtifact, string? shownArtifact, string? shownUrl, string? shownAgent, string[] expected)
     {
-        static ChatAssistantContentPresentation? Audio(string? artifactId, string? url, string? agentId) =>
-            url is null ? null : ChatAssistantContentProjector.Project(
-            [
-                new ChatMessageContentPartInfo
-                {
-                    Kind = ChatMessageContentPartKind.Media,
-                    Media = new ChatMediaContentInfo
-                    {
-                        Kind = ChatMediaContentKind.Audio, Source = ChatMediaContentSource.Structured, Type = "attachment",
-                        MimeType = "audio/mpeg", FileName = "reply.mp3", ArtifactId = artifactId, AgentId = agentId, Url = url,
-                    },
-                },
-            ]);
         var reply = new ChatTimelineItem("live-reply", ChatTimelineItemKind.Assistant, "Reply");
         var speech = new ChatTimelineItem("live-speech", ChatTimelineItemKind.Assistant, "Audio reply");
         var question = new ChatTimelineItem("e1", ChatTimelineItemKind.User, "Question");
@@ -796,6 +783,77 @@ public sealed class ChatStreamingParityTests
         Assert.Equal((shown is null ? 0 : 1) + expected.Count(text => text.Length == 0),
             merged.Entries.Sum(entry => metadata.GetValueOrDefault(entry.Id)?.AssistantContent?.Media.Count ?? 0));
     }
+
+    // Saved speech can add a caption to the reply's message. A caption comes from an input_text block, which the
+    // reply's own text never uses, so the reply's saved text is matched by its id and place and never compared with
+    // what streamed. The caption is left out only when a row of the turn showing the same audio shows it as a line.
+    [Theory]
+    [InlineData("same", "caption", null, false, new[] { "Question", "same", "caption", "", "Latest" })]
+    [InlineData("same", "caption", "caption", true, new[] { "Question", "same", "caption", "Latest" })]
+    [InlineData("same", "caption", "Audio reply\ncaption", true, new[] { "Question", "same", "Audio reply\ncaption", "Latest" })]
+    [InlineData("same", "caption", "Audio reply", true, new[] { "Question", "same", "caption", "Audio reply", "Latest" })]
+    [InlineData("same", "caption", "caption", false, new[] { "Question", "same", "caption", "", "caption", "Latest" })]
+    [InlineData("same", "same", null, false, new[] { "Question", "same", "same", "", "Latest" })]
+    [InlineData("sa\n...(truncated)...", null, null, false, new[] { "Question", "same", "", "Latest" })]
+    public void OlderPageAddsSavedCaptionTheStreamedReplyDidNotShow(
+        string savedReply, string? savedCaption, string? shownText, bool shownAudio, string[] expected)
+    {
+        var question = new ChatTimelineItem("e1", ChatTimelineItemKind.User, "Question");
+        var reply = new ChatTimelineItem("live-reply", ChatTimelineItemKind.Assistant, "same");
+        var latest = new ChatTimelineItem("e2", ChatTimelineItemKind.User, "Latest");
+        ChatTimelineItem[] fetched = savedCaption is null
+            ? [new("h1", ChatTimelineItemKind.Assistant, savedReply), new("h3", ChatTimelineItemKind.Assistant, "")]
+            : [new("h1", ChatTimelineItemKind.Assistant, savedReply), new("h2", ChatTimelineItemKind.Assistant, savedCaption),
+                new("h3", ChatTimelineItemKind.Assistant, "")];
+        var plan = new ChatHistoryRebuildPlan(null,
+            ChatTimelineState.Initial() with { Entries = [.. fetched] },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["h1"] = Positioned("m-1", "daily", 17),
+                ["h2"] = Positioned("m-1", "daily", 17) with { IsInputText = true },
+                ["h3"] = Positioned("m-1", "daily", 17) with { AssistantContent = Audio(null, SavedAudio, null) },
+            }, 0);
+
+        var (merged, metadata) = ChatHistoryState.PrependOlderPage(plan,
+            ChatTimelineState.Initial() with
+            {
+                Entries = shownText is null
+                    ? [question, reply, latest]
+                    : [question, reply, new("live-shown", ChatTimelineItemKind.Assistant, shownText), latest],
+                NextId = 3,
+            },
+            new Dictionary<string, ChatEntryMetadata>
+            {
+                ["e1"] = Positioned("q-15", "daily", 15),
+                ["live-reply"] = new(Start.AddSeconds(30), null)
+                {
+                    Presentation = new ChatMessagePresentation(MessageId: "m-1", TranscriptPosition: new("daily", 17)),
+                },
+                ["live-shown"] = Positioned(shownAudio ? "s-1" : "o-1", "daily", 18)
+                    with { AssistantContent = shownAudio ? Audio(null, SavedAudio, null) : null },
+                ["e2"] = Positioned("t-20", "daily", 20),
+            });
+        // The page's rows are known now, so loading it again adds nothing.
+        var (again, againMetadata) = ChatHistoryState.PrependOlderPage(plan, merged, metadata);
+
+        Assert.Equal(expected, merged.Entries.Select(entry => entry.Text));
+        Assert.Equal(expected, again.Entries.Select(entry => entry.Text));
+        Assert.Equal(1, again.Entries.Sum(entry => againMetadata.GetValueOrDefault(entry.Id)?.AssistantContent?.Media.Count ?? 0));
+    }
+
+    private static ChatAssistantContentPresentation? Audio(string? artifactId, string? url, string? agentId) =>
+        url is null ? null : ChatAssistantContentProjector.Project(
+        [
+            new ChatMessageContentPartInfo
+            {
+                Kind = ChatMessageContentPartKind.Media,
+                Media = new ChatMediaContentInfo
+                {
+                    Kind = ChatMediaContentKind.Audio, Source = ChatMediaContentSource.Structured, Type = "attachment",
+                    MimeType = "audio/mpeg", FileName = "reply.mp3", ArtifactId = artifactId, AgentId = agentId, Url = url,
+                },
+            },
+        ]);
 
     [Theory]
     [InlineData(false, 99_000, false)]

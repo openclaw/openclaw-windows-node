@@ -2009,6 +2009,12 @@ public class ChatMessageContentPartInfo
     public ChatMediaContentInfo? Media { get; set; }
     public string? Phase { get; set; }
     public string? TextSignatureId { get; set; }
+
+    /// <summary>
+    /// Assistant text from an <c>input_text</c> block. A reply's own text uses <c>text</c> blocks; Gateway history
+    /// appends a speech supplement's other blocks, such as its caption, to the reply it voices.
+    /// </summary>
+    public bool IsInputText { get; set; }
 }
 
 /// <summary>

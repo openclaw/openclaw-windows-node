@@ -764,6 +764,7 @@ internal sealed class ChatHistoryLoader : IDisposable
                     : null)
             {
                 Presentation = replayPart.Presentation,
+                IsInputText = role == "assistant" && replayPart.AssistantContentParts is [{ IsInputText: true }],
                 TranscriptSessionId = role == "user" || role == "assistant" && !message.Presentation.IsImported &&
                     !message.Presentation.IsIndependent && message.PersistedRunId is not null ? history.SessionId : null,
                 TranscriptRunId = role == "assistant" ? message.PersistedRunId : null,

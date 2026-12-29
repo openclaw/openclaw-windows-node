@@ -1640,18 +1640,20 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         var textRun = new StringBuilder();
         string? textPhase = null;
         string? textId = null;
+        var textInput = false;
         var hasExplicitPhases = content.EnumerateArray().Any(item => ReadTextSignature(item).Phase is not null);
         var messagePhase = hasExplicitPhases ? null : NormalizeAssistantPhase(ReadFirstString(message, "phase"));
         var toolIndex = 0;
         var structuredToolCount = 0;
 
-        void AppendTextBlock(string? value, string? phase = null, string? id = null)
+        void AppendTextBlock(string? value, string? phase = null, string? id = null, bool input = false)
         {
             phase ??= messagePhase;
-            if (textPhase != phase || textId != id)
+            if (textPhase != phase || textId != id || textInput != input)
                 FlushTextRun();
             textPhase = phase;
             textId = id;
+            textInput = input;
             if (textRun.Length > 0)
                 textRun.Append('\n');
             textRun.Append(value);
@@ -1665,6 +1667,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             {
                 part.Phase = textPhase;
                 part.TextSignatureId = textId;
+                part.IsInputText = textInput && part.Kind == ChatMessageContentPartKind.Text;
                 parts.Add(part);
             }
             textRun.Clear();
@@ -1695,7 +1698,10 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                     && textElement.ValueKind == JsonValueKind.String)
                 {
                     var signature = ReadTextSignature(item);
-                    AppendTextBlock(textElement.GetString(), signature.Phase, signature.Id);
+                    // Gateway history appends a speech supplement's non-text blocks, such as an input_text caption, to
+                    // the assistant reply it voices; keep that caption apart from the reply's own text.
+                    AppendTextBlock(textElement.GetString(), signature.Phase, signature.Id,
+                        role == "assistant" && normalizedType == "inputtext");
                 }
                 continue;
             }

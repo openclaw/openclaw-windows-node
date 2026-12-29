@@ -274,10 +274,24 @@ internal sealed class ChatHistoryState
     {
         var known = priorMetadata.Values.Where(value => !string.IsNullOrEmpty(value.GatewayMessageId))
             .Select(value => value.GatewayMessageId!).ToHashSet(StringComparer.Ordinal);
+        static IEnumerable<ChatMediaContentInfo> MediaOf(
+            IReadOnlyDictionary<string, ChatEntryMetadata> source, ChatTimelineItem row) =>
+            source.GetValueOrDefault(row.Id)?.AssistantContent?.Media.Select(media => media.Reference) ?? [];
+        // A caption arrives live on the speech message, so it shows as a line of a row showing the same saved media.
+        bool ShowsCaption(ChatTimelineItem[] turn, string caption, string messageId, ChatTranscriptPosition position)
+        {
+            var savedMedia = plan.Timeline.Entries.Where(saved =>
+                    plan.Metadata.GetValueOrDefault(saved.Id) is { } savedDetail &&
+                    savedDetail.GatewayMessageId == messageId && TranscriptPosition(saved, savedDetail) == position)
+                .SelectMany(saved => MediaOf(plan.Metadata, saved)).ToList();
+            return turn.Any(row => row.Kind == ChatTimelineItemKind.Assistant &&
+                ("\n" + row.Text + "\n").Contains("\n" + caption + "\n", StringComparison.Ordinal) &&
+                MediaOf(priorMetadata, row).Any(shown => savedMedia.Any(media => IsSameMedia(shown, media))));
+        }
         // A streamed reply learns its transcript id only on its presentation, and its saved time differs. Saved speech
-        // is merged into the reply's message in history but arrives live as its own message, so the media its turn
-        // already shows runs from the reply's first row to the next prompt or turn-starting notice.
-        var presented = new Dictionary<(string MessageId, ChatTranscriptPosition Position), List<ChatMediaContentInfo>>();
+        // and its caption are merged into the reply's message in history but arrive live as their own message, so what
+        // its turn already shows runs from the reply's first row to the next prompt or turn-starting notice.
+        var presented = new Dictionary<(string MessageId, ChatTranscriptPosition Position), ChatTimelineItem[]>();
         for (var index = 0; index < prior.Entries.Count; index++)
         {
             var loadedEntry = prior.Entries[index];
@@ -288,9 +302,7 @@ internal sealed class ChatHistoryState
                 presented.ContainsKey((presentedId, presentedAt)))
                 continue;
             presented[(presentedId, presentedAt)] = prior.Entries.Skip(index)
-                .TakeWhile(entry => entry.Kind != ChatTimelineItemKind.User && !entry.StartsTurn)
-                .SelectMany(entry => priorMetadata.GetValueOrDefault(entry.Id)?.AssistantContent?.Media ?? [])
-                .Select(media => media.Reference).ToList();
+                .TakeWhile(entry => entry.Kind != ChatTimelineItemKind.User && !entry.StartsTurn).ToArray();
         }
         var page = new List<(ChatTimelineItem? Entry, ChatTranscriptPosition? Position)>();
         var metadata = new Dictionary<string, ChatEntryMetadata>(priorMetadata);
@@ -337,11 +349,14 @@ internal sealed class ChatHistoryState
                 continue;
             }
             // The loaded reply stays where it is; its fetched copy only marks where the rest of the page belongs.
-            // Media saved into the message after it streamed, such as speech, is still added unless its turn shows it.
+            // Speech saved into the message after it streamed is still added unless its turn shows it: its media
+            // anywhere in the turn, and its caption, which a reply's own text never carries, on a row showing that media.
             if (entry.Kind == ChatTimelineItemKind.Assistant && detail?.GatewayMessageId is { Length: > 0 } fetchedId &&
                 TranscriptPosition(entry, detail) is { } fetchedPosition &&
-                presented.TryGetValue((fetchedId, fetchedPosition), out var shownMedia) &&
-                (detail.AssistantContent?.Media ?? []).All(media => shownMedia.Any(shown => IsSameMedia(shown, media.Reference))))
+                presented.TryGetValue((fetchedId, fetchedPosition), out var turn) &&
+                MediaOf(plan.Metadata, entry).All(media =>
+                    turn.SelectMany(row => MediaOf(priorMetadata, row)).Any(shown => IsSameMedia(shown, media))) &&
+                (!detail.IsInputText || ShowsCaption(turn, entry.Text, fetchedId, fetchedPosition)))
             {
                 page.Add((null, fetchedPosition));
                 continue;
