@@ -220,8 +220,9 @@ public sealed partial class ConnectionStatusWindow : WindowEx
         foreach (var gw in gateways)
         {
             var isActive = gw.Id == activeRecord?.Id;
-            var identityDir = _registry!.GetIdentityDirectory(gw.Id);
-            var hasIdentity = File.Exists(Path.Combine(identityDir, "device-key-ed25519.json"));
+            var identityDir = IdentityDirectoryFor(gw);
+            var hasIdentity = identityDir is not null
+                && File.Exists(Path.Combine(identityDir, "device-key-ed25519.json"));
 
             var tokens = "";
             if (!string.IsNullOrWhiteSpace(gw.SharedGatewayToken)) tokens += "S";
@@ -279,11 +280,14 @@ public sealed partial class ConnectionStatusWindow : WindowEx
         // Read identity from per-gateway directory
         if (activeGw != null && _registry != null)
         {
-            var identityDir = _registry.GetIdentityDirectory(activeGw.Id);
-            var keyPath = Path.Combine(identityDir, "device-key-ed25519.json");
+            var identityDir = IdentityDirectoryFor(activeGw);
+            var keyPath = identityDir is null
+                ? null
+                : Path.Combine(identityDir, "device-key-ed25519.json");
             sb.AppendLine();
-            sb.AppendLine($"IDENTITY ({(File.Exists(keyPath) ? "✅" : "❌")})");
-            if (File.Exists(keyPath))
+            var identityPresent = keyPath is not null && File.Exists(keyPath);
+            sb.AppendLine($"IDENTITY ({(identityPresent ? "✅" : "❌")})");
+            if (identityPresent && keyPath is not null)
             {
                 try
                 {
@@ -304,6 +308,27 @@ public sealed partial class ConnectionStatusWindow : WindowEx
         sb.Append(snapshot?.OverallState.ToString() ?? "unknown");
 
         CredentialsText.Text = sb.ToString();
+    }
+
+    /// <summary>
+    /// Identity directory connection uses for this record. A stamp for another
+    /// URL does not show that URL's key. An unreadable stamp shows no key.
+    /// </summary>
+    private string? IdentityDirectoryFor(GatewayRecord record)
+    {
+        if (_registry is null)
+            return null;
+
+        try
+        {
+            return LegacyStartupDeviceToken.PeekIdentityDirectory(
+                _registry.GetIdentityDirectory(record.Id),
+                record.Url);
+        }
+        catch (DeviceIdentityLoadException)
+        {
+            return null;
+        }
     }
 
     // ── Setup Code & Connect/Disconnect ──

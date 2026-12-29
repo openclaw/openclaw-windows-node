@@ -350,6 +350,93 @@ public class StartupSetupStateTests
     }
 
     [Fact]
+    public void RequiresSetup_ReturnsTrue_WhenOnlyDeviceTokenIsStampedForAnotherUrl()
+    {
+        using var temp = TempSettings.Create();
+        var settings = new SettingsManager(temp.Path) { GatewayUrl = "wss://new.example" };
+        var registry = new GatewayRegistry(temp.Path);
+        registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "paired-gateway",
+            Url = "wss://new.example"
+        });
+        var root = registry.GetIdentityDirectory("paired-gateway");
+        LegacyStartupDeviceToken.StampBoundUrl(root, "wss://old.example");
+        StoreDeviceToken(root);
+
+        Assert.True(StartupSetupState.RequiresSetup(settings, temp.Path, registry));
+        Assert.Equal(
+            SetupExistingGatewayKind.None,
+            SetupExistingGatewayClassifier.ClassifyWithoutWslProbe(registry, settings, temp.Path));
+        Assert.False(Directory.Exists(Path.Combine(root, "realms")));
+    }
+
+    [Fact]
+    public void RequiresSetup_ReturnsFalse_WhenReassignedUrlHasItsOwnDeviceToken()
+    {
+        using var temp = TempSettings.Create();
+        var settings = new SettingsManager(temp.Path) { GatewayUrl = "wss://new.example" };
+        var registry = new GatewayRegistry(temp.Path);
+        registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "paired-gateway",
+            Url = "wss://new.example"
+        });
+        var root = registry.GetIdentityDirectory("paired-gateway");
+        LegacyStartupDeviceToken.StampBoundUrl(root, "wss://old.example");
+        StoreDeviceToken(root);
+        StoreDeviceToken(LegacyStartupDeviceToken.SelectIdentityDirectory(root, "wss://new.example"));
+
+        Assert.False(StartupSetupState.RequiresSetup(settings, temp.Path, registry));
+        Assert.Equal(
+            SetupExistingGatewayKind.ExternalOnly,
+            SetupExistingGatewayClassifier.ClassifyWithoutWslProbe(registry, settings, temp.Path));
+    }
+
+    [Fact]
+    public void RequiresSetup_ReturnsFalse_WhenReassignedUrlStillHasSharedToken()
+    {
+        using var temp = TempSettings.Create();
+        var settings = new SettingsManager(temp.Path) { GatewayUrl = "wss://new.example" };
+        var registry = new GatewayRegistry(temp.Path);
+        registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "paired-gateway",
+            Url = "wss://new.example",
+            SharedGatewayToken = "shared-token"
+        });
+        var root = registry.GetIdentityDirectory("paired-gateway");
+        LegacyStartupDeviceToken.StampBoundUrl(root, "wss://old.example");
+        StoreDeviceToken(root);
+
+        Assert.False(StartupSetupState.RequiresSetup(settings, temp.Path, registry));
+    }
+
+    [Fact]
+    public void RequiresSetup_ReturnsTrue_WhenNodeTokenIsStampedForAnotherUrl()
+    {
+        using var temp = TempSettings.Create();
+        var settings = new SettingsManager(temp.Path)
+        {
+            EnableNodeMode = true,
+            GatewayUrl = "wss://new.example"
+        };
+        var registry = new GatewayRegistry(temp.Path);
+        registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "paired-gateway",
+            Url = "wss://new.example"
+        });
+        registry.SetActive("paired-gateway");
+        var root = registry.GetIdentityDirectory("paired-gateway");
+        LegacyStartupDeviceToken.StampBoundUrl(root, "wss://old.example");
+        StoreNodeDeviceToken(root);
+
+        Assert.True(StartupSetupState.RequiresSetup(settings, temp.Path, registry));
+        Assert.False(Directory.Exists(Path.Combine(root, "realms")));
+    }
+
+    [Fact]
     public void ExistingGatewayInventory_SkipsInactiveCorruptIdentityAndFindsHealthyActiveGateway()
     {
         using var temp = TempSettings.Create();

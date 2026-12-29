@@ -248,6 +248,22 @@ internal static class LegacyStartupDeviceToken
     }
 
     /// <summary>
+    /// Directory a credential read would use for this URL. Does not create it.
+    /// A missing or matching stamp returns the root. A stamp for another URL
+    /// returns that URL's realm path, even when the realm does not exist yet.
+    /// </summary>
+    public static string PeekIdentityDirectory(string perGatewayIdentityDirectory, string recordUrl)
+    {
+        if (string.IsNullOrWhiteSpace(recordUrl) ||
+            AllowsStoredDeviceToken(perGatewayIdentityDirectory, recordUrl))
+        {
+            return perGatewayIdentityDirectory;
+        }
+
+        return Path.Combine(perGatewayIdentityDirectory, "realms", RealmKey(recordUrl));
+    }
+
+    /// <summary>
     /// Root identity when it is allowed for this URL. A stamped root that belongs
     /// to another URL uses a directory named only for this URL, stamped before
     /// any credential is read, so a later URL cannot reuse that pairing.
@@ -256,17 +272,19 @@ internal static class LegacyStartupDeviceToken
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(recordUrl) ||
-                AllowsStoredDeviceToken(perGatewayIdentityDirectory, recordUrl))
+            var selected = PeekIdentityDirectory(perGatewayIdentityDirectory, recordUrl);
+            if (string.Equals(
+                    Path.GetFullPath(selected),
+                    Path.GetFullPath(perGatewayIdentityDirectory),
+                    StringComparison.OrdinalIgnoreCase))
             {
                 return perGatewayIdentityDirectory;
             }
 
-            var realm = Path.Combine(perGatewayIdentityDirectory, "realms", RealmKey(recordUrl));
-            Directory.CreateDirectory(realm);
-            if (!File.Exists(Path.Combine(realm, BoundUrlFileName)))
-                StampBoundUrl(realm, recordUrl);
-            return realm;
+            Directory.CreateDirectory(selected);
+            if (!File.Exists(Path.Combine(selected, BoundUrlFileName)))
+                StampBoundUrl(selected, recordUrl);
+            return selected;
         }
         catch (DeviceIdentityLoadException)
         {

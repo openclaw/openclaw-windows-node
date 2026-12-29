@@ -297,6 +297,24 @@ public class LegacyStartupDeviceTokenTests : IDisposable
     }
 
     [Fact]
+    public void PeekIdentityDirectory_DoesNotCreateARealmForAnotherUrl()
+    {
+        var root = DirectoryFor("peek-root");
+        LegacyStartupDeviceToken.StampBoundUrl(root, "wss://a.example");
+
+        var peeked = LegacyStartupDeviceToken.PeekIdentityDirectory(root, "wss://b.example");
+
+        Assert.NotEqual(Path.GetFullPath(root), Path.GetFullPath(peeked));
+        Assert.False(Directory.Exists(peeked));
+        Assert.False(Directory.Exists(Path.Combine(root, "realms")));
+
+        var selected = LegacyStartupDeviceToken.SelectIdentityDirectory(root, "wss://b.example");
+        Assert.True(Directory.Exists(selected));
+        Assert.True(LegacyStartupDeviceToken.AllowsStoredDeviceToken(selected, "wss://b.example"));
+        Assert.False(LegacyStartupDeviceToken.AllowsStoredDeviceToken(root, "wss://b.example"));
+    }
+
+    [Fact]
     public void Prefer_CopiesLegacyNodeToken_WhenOperatorCredentialIsShared()
     {
         WriteLegacyIdentity(null, "node-tok");

@@ -97,12 +97,16 @@ public static class SetupExistingGatewayClassifier
             }
         }
 
-        return StartupSetupState.HasUsableOperatorConfiguration(settings, dataPath);
+        return StartupSetupState.HasUsableOperatorConfiguration(settings, dataPath, registry);
     }
 
     public static bool HasUsableGatewayRecord(GatewayRegistry registry, GatewayRecord record)
     {
-        var identityDir = registry.GetIdentityDirectory(record.Id);
+        // The root key can be stamped for a previous URL. Setup follows the
+        // directory connection will read, and does not create that directory.
+        var identityDir = LegacyStartupDeviceToken.PeekIdentityDirectory(
+            registry.GetIdentityDirectory(record.Id),
+            record.Url);
         var hasOperatorDeviceToken = DeviceIdentity.HasStoredDeviceTokenForRole(
             identityDir,
             "operator",

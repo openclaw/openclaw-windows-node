@@ -13,35 +13,93 @@ internal static class StartupSetupState
     /// AND a configured gateway target (non-default <c>GatewayUrl</c> or an SSH tunnel
     /// host). Both signals together indicate a working operator config.
     /// </summary>
-    public static bool HasUsableOperatorConfiguration(SettingsManager settings, string dataPath) =>
-        HasAnyDeviceTokenForRole(dataPath, "operator")
+    public static bool HasUsableOperatorConfiguration(
+        SettingsManager settings,
+        string dataPath,
+        GatewayRegistry? registry = null) =>
+        HasAnyDeviceTokenForRole(dataPath, "operator", registry)
         && HasAnyConfiguredGatewayTarget(settings);
 
     /// <summary>
-    /// Scans both the legacy root identity file and per-gateway identity directories
-    /// for a device token for the specified role.
+    /// Scans the legacy settings identity and the identity directory connection
+    /// would use for each saved gateway. A registry lookup does not count a
+    /// root key stamped for a different URL. Without a registry, the scan still
+    /// checks each per-gateway directory.
     /// </summary>
     internal static bool HasAnyDeviceTokenForRole(
         string dataPath,
         string role,
         GatewayRegistry? registry = null)
     {
-        string? activeIdentityDir = null;
-        if (!string.IsNullOrWhiteSpace(registry?.ActiveGatewayId))
+        if (registry is not null && RegistryHasDeviceTokenForRole(registry, role))
+            return true;
+
+        if (DeviceIdentity.HasStoredDeviceTokenForRole(dataPath, role, NullLogger.Instance))
+            return true;
+
+        if (registry is not null)
+            return false;
+
+        return ScanGatewayDirectories(dataPath, role);
+    }
+
+    private static bool RegistryHasDeviceTokenForRole(GatewayRegistry registry, string role)
+    {
+        var activeId = registry.ActiveGatewayId;
+        GatewayRecord? active = null;
+        if (!string.IsNullOrWhiteSpace(activeId))
         {
-            activeIdentityDir = registry.GetIdentityDirectory(registry.ActiveGatewayId);
-            if (DeviceIdentity.HasStoredDeviceTokenForRole(
-                    activeIdentityDir,
-                    role,
-                    NullLogger.Instance))
+            active = registry.GetAll().FirstOrDefault(record =>
+                string.Equals(record.Id, activeId, StringComparison.Ordinal));
+            if (active is not null)
+            {
+                if (SelectedDirectoryHasDeviceToken(registry, active, role))
+                    return true;
+            }
+            else if (DeviceIdentity.HasStoredDeviceTokenForRole(
+                         registry.GetIdentityDirectory(activeId),
+                         role,
+                         NullLogger.Instance))
             {
                 return true;
             }
         }
 
-        if (DeviceIdentity.HasStoredDeviceTokenForRole(dataPath, role, NullLogger.Instance))
-            return true;
+        foreach (var record in registry.GetAll())
+        {
+            if (active is not null &&
+                string.Equals(record.Id, active.Id, StringComparison.Ordinal))
+            {
+                continue;
+            }
 
+            try
+            {
+                if (SelectedDirectoryHasDeviceToken(registry, record, role))
+                    return true;
+            }
+            catch (DeviceIdentityLoadException)
+            {
+                Logger.Debug($"Stored device token scan skipped an unusable gateway identity: {record.Id}");
+            }
+        }
+
+        return false;
+    }
+
+    private static bool SelectedDirectoryHasDeviceToken(
+        GatewayRegistry registry,
+        GatewayRecord record,
+        string role)
+    {
+        var selected = LegacyStartupDeviceToken.PeekIdentityDirectory(
+            registry.GetIdentityDirectory(record.Id),
+            record.Url);
+        return DeviceIdentity.HasStoredDeviceTokenForRole(selected, role, NullLogger.Instance);
+    }
+
+    private static bool ScanGatewayDirectories(string dataPath, string role)
+    {
         var gatewaysDir = Path.Combine(dataPath, "gateways");
         if (!Directory.Exists(gatewaysDir))
             return false;
@@ -50,14 +108,6 @@ internal static class StartupSetupState
         {
             foreach (var dir in Directory.EnumerateDirectories(gatewaysDir))
             {
-                if (string.Equals(
-                        Path.GetFullPath(dir),
-                        activeIdentityDir is null ? null : Path.GetFullPath(activeIdentityDir),
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
                 try
                 {
                     if (DeviceIdentity.HasStoredDeviceTokenForRole(dir, role, NullLogger.Instance))
@@ -145,7 +195,7 @@ internal static class StartupSetupState
             return false;
         }
 
-        if (HasUsableOperatorConfiguration(settings, dataPath))
+        if (HasUsableOperatorConfiguration(settings, dataPath, registry))
         {
             return false;
         }
