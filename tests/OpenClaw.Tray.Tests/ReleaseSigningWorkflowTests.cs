@@ -45,15 +45,19 @@ public sealed class ReleaseSigningWorkflowTests
         Assert.Contains(@"^Workers\\FileWorker\\win-(x64|arm64)\\[0-9a-f]{32}\\OpenClaw\.FileWorker\.(exe|dll)$", verifier);
     }
 
-    [Fact]
-    public void ReleaseWorkflow_SignsOnlyOpenClawOwnedPayloadBinaries()
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void ReleaseWorkflow_SignsOnlyOpenClawOwnedPayloadBinaries(string lineEnding)
     {
         var workflow = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), ".github", "workflows", "ci.yml"));
+
+        workflow = workflow.ReplaceLineEndings(lineEnding);
 
         Assert.DoesNotContain("azure/trusted-signing-action", workflow);
         Assert.DoesNotContain("AZURE_CLIENT_SECRET", workflow);
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(workflow,
-            @"(?m)^    environment: \$\{\{ needs\.metadata\.outputs\.signingEnvironment \}\}$").Count);
+            @"(?m)^    environment: \$\{\{ needs\.metadata\.outputs\.signingEnvironment \}\}\r?$").Count);
         Assert.Contains("id-token: write", workflow);
         Assert.Contains("uses: azure/artifact-signing-action@v2", workflow);
         Assert.Contains("endpoint: https://eus.codesigning.azure.net/", workflow);
