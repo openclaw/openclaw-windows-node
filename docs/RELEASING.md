@@ -1203,7 +1203,9 @@ x64/ARM64 artifacts, and release witness remain unchanged.
 
 Signing jobs retain the existing `release-signing` environment and Azure OIDC
 subject. Only non-alpha/beta release builds enter the separate
-`stable-signing-approval` job before signing. Stable corrections and promotion
+`stable-signing-approval` environment before each existing signing, preparation,
+and publication stage. All three stable approval points and prevent-self-review
+remain; alpha/beta skip those approval-only jobs. Stable corrections and promotion
 builds retain that approval; the final `stable-release` promotion gate is unchanged.
 
 This requires a GitHub protection-policy cutover, not new credentials or Azure
