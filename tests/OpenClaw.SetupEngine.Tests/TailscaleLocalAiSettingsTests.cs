@@ -165,6 +165,47 @@ public sealed class TailscaleLocalAiSettingsTests
         Assert.Contains(("probe:18890", "openclaw"), wsl.Calls);
     }
 
+    [Fact]
+    public async Task Settings_SocketStatusRowsEndingInUsersStillReadTheListenerPort()
+    {
+        using var temp = new TempDirectory();
+        SaveRegistry(temp.Path, ServeUrl);
+        var wsl = new FakeWsl("openclaw", "openclaw") { ServiceOutput = _ => AgreeingSocketRows };
+
+        var run = await InstallFromSettingsAsync(temp.Path, wsl, "openclaw");
+
+        Assert.True(run.Result.Outcome == PipelineOutcome.Success, run.Result.Message);
+        Assert.Contains(("probe:18890", "openclaw"), wsl.Calls);
+    }
+
+    [Fact]
+    public async Task Settings_SocketStatusRowsOnDifferentPorts_AreBlocked()
+    {
+        using var temp = new TempDirectory();
+        var saved = SaveRegistry(temp.Path, ServeUrl);
+        var wsl = new FakeWsl("openclaw", "openclaw") { ServiceOutput = _ => DisagreeingSocketRows };
+
+        var run = await InstallFromSettingsAsync(temp.Path, wsl, "openclaw");
+
+        Assert.Equal(PipelineOutcome.Failed, run.Result.Outcome);
+        Assert.Contains("listener port", run.Result.Message);
+        Assert.DoesNotContain(wsl.Calls, call => call.Kind is "capture" or "write" or "restart");
+        Assert.Equal(saved, ReadRegistry(temp.Path));
+    }
+
+    // ss -ltnpH rows. The process column is users:(("name",pid=N,fd=N)), so a last-colon
+    // scan of the whole line does not see the listener port. IPv6 puts extra colons in
+    // the local address. Both rows are what one service pid can print.
+    private const string AgreeingSocketRows = """
+        LISTEN 0 511 127.0.0.1:18890 *:* users:(("openclaw-gateway",pid=321,fd=22))
+        LISTEN 0 511 [::1]:18890 *:* users:(("openclaw-gateway",pid=321,fd=23))
+        """;
+
+    private const string DisagreeingSocketRows = """
+        LISTEN 0 511 127.0.0.1:18890 *:* users:(("openclaw-gateway",pid=321,fd=22))
+        LISTEN 0 511 [::1]:18891 *:* users:(("openclaw-gateway",pid=321,fd=23))
+        """;
+
     [Theory]
     [InlineData("no-distro")]
     [InlineData("not-app-owned")]
@@ -371,6 +412,7 @@ public sealed class TailscaleLocalAiSettingsTests
         public Func<int, (int ExitCode, string Output)> PortRead { get; init; } = _ => (0, "18890");
         public Func<int, int?> ServicePort { get; init; } = _ => 18890;
         public Func<int, int?> ServePort { get; init; } = _ => 18890;
+        public Func<int, string?>? ServiceOutput { get; init; }
         private int _serviceReads;
         private int _serveReads;
 
@@ -395,8 +437,12 @@ public sealed class TailscaleLocalAiSettingsTests
                 Calls.Add(("service", user));
                 _serviceReads++;
                 OnPortRead?.Invoke(_serviceReads);
+                if (!ownsGateway)
+                    return Result(1);
+                if (ServiceOutput?.Invoke(_serviceReads) is string sockets)
+                    return Result(0, sockets);
                 var port = ServicePort(_serviceReads);
-                return ownsGateway && port is int listening
+                return port is int listening
                     ? Result(0, listening.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n")
                     : Result(1);
             }

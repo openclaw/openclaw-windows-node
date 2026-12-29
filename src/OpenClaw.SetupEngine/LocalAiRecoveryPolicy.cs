@@ -278,24 +278,15 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
         return TailscaleSetupPolicy.TryReadUniqueLoopbackProxyPort(read.Stdout, out var port) ? port : null;
     }
 
+    // ss -ltnpH columns are State, Recv-Q, Send-Q, Local Address:Port, Peer Address:Port,
+    // then users:(("name",pid=N,fd=N)). The last colon on the line belongs to that process
+    // column. Every row has to name the same port. A row that cannot be read is not ignored.
     private static int? ParseSingleListenPort(string stdout)
     {
         int? found = null;
         foreach (var line in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            int candidate;
-            if (int.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out var bare))
-                candidate = bare;
-            else
-            {
-                var colon = line.LastIndexOf(':');
-                var end = colon < 0 ? -1 : line.IndexOf(' ', colon);
-                var text = colon < 0 ? "" : end < 0 ? line[(colon + 1)..] : line[(colon + 1)..end];
-                if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out candidate))
-                    continue;
-            }
-
-            if (candidate is < 1 or > 65535)
+            if (!TryReadListenPort(line, out var candidate) || candidate is < 1 or > 65535)
                 return null;
             if (found is null)
                 found = candidate;
@@ -304,6 +295,21 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
         }
 
         return found;
+    }
+
+    private static bool TryReadListenPort(string line, out int port)
+    {
+        var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var address = fields.Length == 1 ? fields[0] : fields.Length >= 4 ? fields[3] : null;
+        if (address is null)
+        {
+            port = 0;
+            return false;
+        }
+
+        var colon = address.LastIndexOf(':');
+        var text = colon < 0 ? address : address[(colon + 1)..];
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out port);
     }
 
     private static IReadOnlyList<GatewayRecord> LoadGatewayRecords(string dataDir)
