@@ -423,14 +423,14 @@ function Get-UnwrappedExpression {
 function Test-WrapperSelectorContains {
     param($CommandName, $Elements, $Expression)
 
-    $selectorParameter = switch ($CommandName) {
-        "Get-Command" { "Name" }
-        "Start-Process" { "FilePath" }
-        "start" { "FilePath" }
-        "saps" { "FilePath" }
+    $selectorParameters = switch ($CommandName) {
+        "Get-Command" { @("Name") }
+        "Start-Process" { @("FilePath", "PSPath") }
+        "start" { @("FilePath", "PSPath") }
+        "saps" { @("FilePath", "PSPath") }
         default { $null }
     }
-    if ($null -eq $selectorParameter) {
+    if ($null -eq $selectorParameters) {
         return $false
     }
 
@@ -439,11 +439,11 @@ function Test-WrapperSelectorContains {
     $namedSelectorSeen = $false
     foreach ($element in $Elements) {
         if ($element -isnot [System.Management.Automation.Language.CommandParameterAst] -or
-            $element.ParameterName -ne $selectorParameter) {
+            $element.ParameterName -notin $selectorParameters) {
             continue
         }
         $namedSelectorSeen = $true
-        if ($null -ne $element.Argument -and (Test-AstContainsNode $element.Argument $Expression)) {
+        if ($null -ne $element.Argument -and (Test-SelectedConstantContains $element.Argument $Expression)) {
             return $true
         }
     }
@@ -456,7 +456,7 @@ function Test-WrapperSelectorContains {
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
             # An attached argument does not consume the next element.
             $boundToParameter = $null -eq $element.Argument
-            $boundSelectsTool = $boundToParameter -and $element.ParameterName -eq $selectorParameter
+            $boundSelectsTool = $boundToParameter -and $element.ParameterName -in $selectorParameters
             continue
         }
         # A named FilePath or Name already consumed the selector. A later
@@ -468,11 +468,23 @@ function Test-WrapperSelectorContains {
         }
         $boundToParameter = $false
         $boundSelectsTool = $false
-        if ($selectsTool -and (Test-AstContainsNode $element $Expression)) {
+        if ($selectsTool -and (Test-SelectedConstantContains $element $Expression)) {
             return $true
         }
     }
     return $false
+}
+
+function Test-SelectedConstantContains {
+    param($Selected, $Expression)
+
+    # Fold the argument itself. A lookup key inside it is not the executable.
+    $value = Get-UnwrappedExpression $Selected
+    if ($null -eq $value) {
+        $value = $Selected
+    }
+    return $null -ne (Get-ConstantStringConcatenation $value) -and
+        (Test-AstContainsNode $value $Expression)
 }
 
 function Test-InsideLargerConstantConcatenation {
