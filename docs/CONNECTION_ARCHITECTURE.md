@@ -1098,10 +1098,14 @@ The tray composition root opts its `GatewayClientFactory` into `SupportsExecAppr
 because it attaches the chat approval handler to each managed operator client.
 The shared client defaults to no approval capability, so standalone CLI, validation,
 pairing and setup-only connections do not keep otherwise unroutable approvals pending.
-Only an opted-in operator-role handshake advertises `exec-approvals`; node-role
-bootstrap handshakes do not. This changes routing, not credentials or granted scopes:
-when a genuine tray approval handler is available, the Gateway can wait for its
-user decision instead of immediately expiring the request as having no approval route.
+Only an opted-in operator-role handshake advertises `exec-approvals`. The interactive
+tray also advertises `approvals` so the Gateway can deliver live system-agent and
+plugin requests to Inbox after its initial list reads. Those rows open Dashboard
+for review, while exec requests still open chat. Node-role bootstrap handshakes
+advertise neither capability. This changes routing, not credentials or granted
+scopes. If Companion is the only eligible recipient, a plugin request can now
+wait for review until timeout instead of failing immediately for lack of a route.
+The Inbox bell shows the request in Workspace; there is no separate plugin toast.
 
 ## Inbound pairing approval (operator)
 
