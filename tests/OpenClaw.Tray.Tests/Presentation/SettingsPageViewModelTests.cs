@@ -1,3 +1,4 @@
+using OpenClaw.Shared;
 using OpenClawTray.Presentation;
 using OpenClawTray.Services;
 
@@ -12,6 +13,60 @@ namespace OpenClaw.Tray.Tests.Presentation;
 /// </summary>
 public sealed class SettingsPageViewModelTests
 {
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void AutoStart_RefusedOffRefreshesOnceAndShowsOnlyRemainingRemovalFailure(
+        bool taskSurvives, bool permanent)
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = true };
+        using var store = new SettingsStore(settings, dispatcher);
+        using var gate = new SemaphoreSlim(1, 1);
+        var task = taskSurvives ? StartupTaskInspection.ExpectedEnabled : StartupTaskInspection.Absent;
+        var run = taskSurvives ? 2 : 0;
+        var attempts = 0;
+        Task Remove(bool enabled)
+        {
+            Assert.False(enabled);
+            if (++attempts == 2 && !permanent)
+            {
+                task = StartupTaskInspection.Absent;
+                run = 2;
+            }
+            AutoStartSettingsApplier.DisableUnpackaged(() => { }, () => task, () => run, temp.Path, "Temporary");
+            return Task.CompletedTask;
+        }
+
+        var commands = new SelfWritingAppCommands(store)
+        {
+            CheckAutoStartRemovalPending = () => Task.FromResult(
+                SetupStartupPolicy.ReadUnpackagedRegistration(() => task, () => run) is not false),
+            ApplyToggle = (origin, value) => AutoStartSettingsApplier.ApplyToggleAsync(value, () => settings.AutoStart,
+                enabled => store.Update(origin, edit => edit.AutoStart = enabled), Remove, _ => Task.FromResult(false)),
+        };
+        Task? refresh = null;
+        commands.SettingsChanged += (_, _) =>
+            refresh = AutoStartSettingsApplier.ApplyLatestAsync(gate, () => settings.AutoStart, Remove);
+        using var vm = new SettingsPageViewModel(store, commands);
+        vm.Activate(null);
+        var saved = 0;
+        vm.SavedIndicated += (_, _) => saved++;
+        vm.AutoStart = false;
+
+        Assert.Equal(2, attempts);
+        Assert.NotNull(refresh);
+        if (permanent) Assert.IsType<AutoStartRefusedException>(refresh.Exception?.InnerException);
+        else Assert.True(refresh.IsCompletedSuccessfully);
+        Assert.Equal(permanent, vm.AutoStartRemovalFailed);
+        Assert.False(vm.AutoStart);
+        Assert.False(new SettingsManager(temp.Path).AutoStart);
+        Assert.Equal(1, store.Current.Version);
+        Assert.Equal(0, saved);
+    }
+
     private static SettingsPageViewModel NewVm(
         out SettingsManager settings,
         out FakeAppCommands appCommands,
