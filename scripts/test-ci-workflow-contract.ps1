@@ -2177,7 +2177,7 @@ foreach ($token in @(
 
 $releasePreparationJob = Get-JobBlock "prepare-release-assets"
 foreach ($token in @(
-        "needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64]",
+        "needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64, approve-stable-assets]",
         "needs.fast-validation.result == 'success'",
         "needs.reserve-msix-version.result == 'success'",
         "needs.proof-pool-contracts.result == 'success'",
@@ -2195,7 +2195,7 @@ Assert-NotContains -Text $releasePreparationJob -Unexpected "ci-gate" -Message "
 
 $releaseJob = Get-JobBlock "release"
 foreach ($token in @(
-        "needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate]",
+        "needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate, approve-stable-publication]",
         "needs.reserve-msix-version.result == 'success'",
         "needs.prepare-release-assets.result == 'success'",
         "needs.build-msix-bundle.result == 'success'",
