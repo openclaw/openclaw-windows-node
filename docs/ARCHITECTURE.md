@@ -207,6 +207,8 @@ new attempt. This boundary does not change release signing or Windows policy.
 | Settings persistence conflict state and visible recovery | `SettingsManager` owns typed CAS rejection; `SettingsPersistenceNotification` owns dispatched, deduplicated restart guidance; App composes/disposes it | authoritative |
 | V2 exec-approvals snapshot/CAS persistence + observation | `ExecApprovalsStore` through `IExecApprovalsPresentationStore` | authoritative |
 | General load/persist view logic, including notification preferences | `SettingsPageViewModel` | authoritative |
+| Unpackaged Start with Windows removal | `SetupStartupPolicy.ReadUnpackagedRegistration` reconciles task and Run evidence separately. `SettingsPageViewModel` shows an unconfirmed removal and retries Off without toggling On. | authoritative |
+| Reusing a prior positive registration over newer absence | `AutoStartManager` supplies strict Windows reads, not a combined rollback decision. A failed read cannot revive a different, now absent registration. | closed |
 | Native tool identity, display arguments, payload extraction, and flattened-history projection | `NativeToolProjector` | authoritative |
 | Managed-local listener provenance and strong-credential authorization | `ManagedLocalGatewayPortProvenanceService` | authoritative |
 | Native Gateway fixed-product WinGet installation from Microsoft Store and bounded App Installer bootstrap | `NativeGatewayMsixInstaller` | authoritative |

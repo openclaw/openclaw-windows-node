@@ -51,6 +51,36 @@ internal static class SetupStartupPolicy
         return false;
     }
 
+    // A delete can finish before rollback. Prefer each fresh result independently:
+    // a failed Run query cannot resurrect a task Windows now confirms is gone.
+    internal static bool? ReadUnpackagedRegistration(Func<StartupTaskInspection> inspectTask,
+        Func<int> queryRunValue, AutoStartRefusedException? previous = null)
+    {
+        var runValue = RunValueRegistration(queryRunValue());
+        if (runValue == true || (runValue is null && previous?.RunValueConfirmed == true))
+            return true;
+
+        StartupTaskInspection task;
+        try
+        {
+            task = inspectTask();
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Failed to inspect the Windows startup task: {ex.Message}");
+            task = StartupTaskInspection.Unknown;
+        }
+
+        if (task == StartupTaskInspection.Unknown && previous?.TaskConfirmed == true)
+            return true;
+        return TaskRegistration(task) switch
+        {
+            true => true,
+            false => runValue,
+            null => null,
+        };
+    }
+
     // Only a confirmed enabled task or a surviving Run value may turn Off back to On.
     // A disabled or mismatched task blocks successful removal but must not cause
     // the next unrelated settings save to register startup.
@@ -61,11 +91,8 @@ internal static class SetupStartupPolicy
     // overwrite the user's intent, so the next save retries removal instead of
     // registering startup again.
     public static bool ResolveUnpackagedAfterFailedChange(bool requested, Func<bool?> registrationExists,
-        Func<bool> shortcutExists, Exception? failure = null)
+        Func<bool> shortcutExists)
     {
-        if (failure is AutoStartRefusedException { UnpackagedStartupConfirmed: true })
-            return true;
-
         return registrationExists() switch
         {
             true => true,

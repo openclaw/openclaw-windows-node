@@ -46,29 +46,21 @@ public static class AutoStartManager
     private static StartupTaskInspection InspectUnpackagedTask() =>
         WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, Environment.ProcessPath);
 
-    private static bool? IsUnpackagedRegistrationPresent()
+    private static bool? IsUnpackagedRegistrationPresent(AutoStartRefusedException? previous = null) =>
+        SetupStartupPolicy.ReadUnpackagedRegistration(InspectUnpackagedTask, QueryUnpackagedRunValue, previous);
+
+    // An Off preference alone does not tell a newly opened Settings page that
+    // removal succeeded. Wait for any in-flight toggle before checking Windows.
+    internal static Func<Task<bool>>? GetRemovalCheck(SemaphoreSlim mutationGate)
     {
-        // GetValue returns null on query errors too, so read the status instead.
-        var runValue = SetupStartupPolicy.RunValueRegistration(QueryUnpackagedRunValue());
-        if (runValue == true)
-            return true;
+        if (AppIdentity.IsIsolated || GatewayFixtureIsolation.IsEnabled || PackageHelper.IsPackaged)
+            return null;
 
-        StartupTaskInspection? task;
-        try
+        return async () =>
         {
-            task = InspectUnpackagedTask();
-        }
-        catch (Exception ex)
-        {
-            Logger.Warn($"Failed to inspect the Windows startup task: {ex.Message}");
-            task = null;
-        }
-
-        return SetupStartupPolicy.TaskRegistration(task) switch
-        {
-            true => true,
-            false => runValue,
-            null => null,
+            await mutationGate.WaitAsync();
+            try { return await IsAutoStartEnabledAsync(); }
+            finally { mutationGate.Release(); }
         };
     }
 
@@ -176,9 +168,8 @@ public static class AutoStartManager
             {
                 var enabled = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
                     requested,
-                    IsUnpackagedRegistrationPresent,
-                    () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName),
-                    failure);
+                    () => IsUnpackagedRegistrationPresent(failure as AutoStartRefusedException),
+                    () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName));
                 if (!requested && enabled)
                     Logger.Warn($"Windows startup is still registered. Turn Start with Windows off again to retry removal: {failure.Message}");
                 else if (!requested)

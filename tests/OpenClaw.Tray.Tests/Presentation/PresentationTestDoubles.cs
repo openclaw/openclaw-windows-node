@@ -137,6 +137,9 @@ internal sealed class FakePermissionsPageRuntimeHost : IPermissionsPageRuntimeHo
 internal sealed class SelfWritingAppCommands : IAppCommands
 {
     private readonly ISettingsStore _store;
+    public bool AutoStartResult { get; set; } = true;
+    public Func<Task<bool>>? CheckAutoStartRemovalPending { get; set; }
+    public event EventHandler? SettingsChanged;
 
     public SelfWritingAppCommands(ISettingsStore store)
     {
@@ -155,12 +158,12 @@ internal sealed class SelfWritingAppCommands : IAppCommands
     public void ShowLocalAiSetup() { }
     public void ShowGatewayWizard() { }
     public void ShowConnectionStatus() { }
-    public void NotifySettingsSaved() { }
+    public void NotifySettingsSaved() => SettingsChanged?.Invoke(this, EventArgs.Empty);
 
     public Task<bool> ApplyAutoStart(SettingsWriteOrigin origin, bool autoStart)
     {
         _store.Update(origin, edit => edit.AutoStart = autoStart);
-        return Task.FromResult(true);
+        return Task.FromResult(AutoStartResult);
     }
 
     public Task<bool> ResendOpenTelemetryProbeAsync() => Task.FromResult(true);

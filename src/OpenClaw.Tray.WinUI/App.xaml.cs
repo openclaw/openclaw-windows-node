@@ -4639,6 +4639,9 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     public async Task<bool> ApplyAutoStart(SettingsWriteOrigin origin, bool autoStart)
         => await ApplyAutoStartCore(origin, autoStart);
 
+    Func<Task<bool>>? IAppCommands.CheckAutoStartRemovalPending =>
+        AutoStartManager.GetRemovalCheck(_autoStartMutationGate);
+
     private async Task<bool> ApplyAutoStartCore(SettingsWriteOrigin? origin, bool autoStart)
     {
         if (_settings == null) return false;

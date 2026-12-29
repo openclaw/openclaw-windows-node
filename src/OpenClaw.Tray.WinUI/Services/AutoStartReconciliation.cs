@@ -42,8 +42,9 @@ internal sealed class AutoStartRefusedException : InvalidOperationException
     /// </summary>
     public bool IsDurable { get; }
 
-    // A later failed query must not erase positive evidence from the removal attempt.
-    internal bool UnpackagedStartupConfirmed { get; init; }
+    // A failed recheck can only reuse evidence about the same registration.
+    internal bool TaskConfirmed { get; init; }
+    internal bool RunValueConfirmed { get; init; }
 }
 
 /// <summary>
