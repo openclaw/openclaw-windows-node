@@ -4642,6 +4642,11 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
     Func<Task<bool>>? IAppCommands.CheckAutoStartRemovalPending =>
         AutoStartManager.GetRemovalCheck(_autoStartMutationGate);
 
+    Task<bool> IAppCommands.RetryAutoStartRemovalAsync() =>
+        AutoStartSettingsApplier.RetryRemovalAsync(_autoStartMutationGate,
+            () => _settings?.AutoStart ?? throw new InvalidOperationException("Settings are unavailable."),
+            AutoStartManager.SetAutoStartAsync);
+
     private async Task<bool> ApplyAutoStartCore(SettingsWriteOrigin? origin, bool autoStart)
     {
         if (_settings is not { } settings) return false;

@@ -46,6 +46,8 @@ internal interface IAppCommands
     Task<bool> ApplyAutoStart(SettingsWriteOrigin origin, bool autoStart);
     /// <summary>Checks for remaining or unverified startup entries when unpackaged registration is available.</summary>
     Func<Task<bool>>? CheckAutoStartRemovalPending => null;
+    /// <summary>Retries Windows removal only while the saved preference is Off.</summary>
+    Task<bool> RetryAutoStartRemovalAsync() => throw new NotSupportedException();
     /// <summary>Resends the OpenTelemetry probe and reports whether it completed.</summary>
     Task<bool> ResendOpenTelemetryProbeAsync();
 }

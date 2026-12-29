@@ -124,14 +124,23 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
 
     public async Task RetryAutoStartRemovalAsync()
     {
-        if (!AutoStartRemovalFailed || _retryingRemoval) return;
+        if (!AutoStartRemovalFailed || _retryingRemoval || AutoStart) return;
         if (_store.Current.AutoStart)
         {
             LoadCurrentFromStore();
             return;
         }
         _retryingRemoval = true;
-        try { await ApplyAutoStartAsync(false); }
+        var revision = ++_autoStartRevision;
+        try
+        {
+            var removed = await _appCommands.RetryAutoStartRemovalAsync();
+            if (revision != _autoStartRevision || !IsActive) return;
+            if (_store.Current.AutoStart)
+                LoadCurrentFromStore();
+            else
+                AutoStartRemovalFailed = !removed;
+        }
         finally { _retryingRemoval = false; }
     }
 

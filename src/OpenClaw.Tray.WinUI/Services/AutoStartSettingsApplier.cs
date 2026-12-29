@@ -59,6 +59,23 @@ internal static class AutoStartSettingsApplier
         InstallerStartupShortcut.RemoveAfter(RemoveRegistration, startupDirectory, displayName);
     }
 
+    // Retry is not a new preference. Recheck Off after waiting for the gate
+    // and after the OS write, without saving or triggering a settings refresh.
+    internal static async Task<bool> RetryRemovalAsync(SemaphoreSlim mutationGate,
+        Func<bool> readPreference, Func<bool, Task> apply)
+    {
+        try
+        {
+            await ApplyExplicitAsync(mutationGate, false, readPreference, apply, CancellationToken.None);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            Logger.Warn($"Startup removal retry did not complete: {ex.Message}");
+            return false;
+        }
+    }
+
     internal static async Task ApplyExplicitAsync(SemaphoreSlim mutationGate, bool requested,
         Func<bool> readPreference, Func<bool, Task> apply, CancellationToken ct)
     {

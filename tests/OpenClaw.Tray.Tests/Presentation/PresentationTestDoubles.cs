@@ -139,7 +139,8 @@ internal sealed class SelfWritingAppCommands : IAppCommands
     private readonly ISettingsStore _store;
     public bool AutoStartResult { get; set; } = true;
     public Func<Task<bool>>? CheckAutoStartRemovalPending { get; set; }
-    public Task<bool>? PendingAutoStart { get; set; }
+    public Func<Task<bool>>? RetryRemoval { get; set; }
+    public Func<SettingsWriteOrigin, bool, Task<bool>>? ApplyToggle { get; set; }
     public event EventHandler? SettingsChanged;
 
     public SelfWritingAppCommands(ISettingsStore store)
@@ -163,9 +164,12 @@ internal sealed class SelfWritingAppCommands : IAppCommands
 
     public Task<bool> ApplyAutoStart(SettingsWriteOrigin origin, bool autoStart)
     {
+        if (ApplyToggle is not null) return ApplyToggle(origin, autoStart);
         _store.Update(origin, edit => edit.AutoStart = autoStart);
-        return PendingAutoStart ?? Task.FromResult(AutoStartResult);
+        return Task.FromResult(AutoStartResult);
     }
+
+    public Task<bool> RetryAutoStartRemovalAsync() => RetryRemoval?.Invoke() ?? Task.FromResult(AutoStartResult);
 
     public Task<bool> ResendOpenTelemetryProbeAsync() => Task.FromResult(true);
 }
