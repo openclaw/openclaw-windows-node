@@ -311,6 +311,35 @@ function Test-SafeRepositoryProjectBuildCommand {
     return $true
 }
 
+function Get-ConstantStringConcatenation {
+    param($Expression)
+
+    if ($null -eq $Expression) {
+        return $null
+    }
+    if ($Expression -is [System.Management.Automation.Language.ParenExpressionAst]) {
+        $elements = @($Expression.Pipeline.PipelineElements)
+        if ($elements.Count -ne 1 -or
+            $elements[0] -isnot [System.Management.Automation.Language.CommandExpressionAst]) {
+            return $null
+        }
+        return Get-ConstantStringConcatenation $elements[0].Expression
+    }
+    if ($Expression -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+        return [string]$Expression.Value
+    }
+    if ($Expression -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+        $Expression.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus) {
+        $left = Get-ConstantStringConcatenation $Expression.Left
+        $right = Get-ConstantStringConcatenation $Expression.Right
+        if ($null -eq $left -or $null -eq $right) {
+            return $null
+        }
+        return $left + $right
+    }
+    return $null
+}
+
 function Test-MentionsRawTestTool {
     param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$CommandText)
 
@@ -762,9 +791,27 @@ foreach ($pool in $inventory.pools) {
             $normalizedCommand -match "(?i)\brun-proof-tests\.ps1\b"
         $mentionsRawTestTool = Test-MentionsRawTestTool $normalizedCommand
         if (-not $mentionsRawTestTool -and $commandText.Contains('+')) {
-            # Join 'do' + 'tnet' before stripping quotes, but keep literal plus signs in paths.
-            $joinedCommand = $commandText -replace '[''"]\s*\+\s*[''"]', ''
-            $mentionsRawTestTool = Test-MentionsRawTestTool ($joinedCommand -replace '[''"]', '')
+            # Only a parsed string concatenation can hide a tool name. A plus sign
+            # inside one quoted path, including apostrophes around it, is literal text.
+            $tokens = $null
+            $parseErrors = $null
+            $commandAst = [System.Management.Automation.Language.Parser]::ParseInput(
+                $commandText,
+                [ref]$tokens,
+                [ref]$parseErrors)
+            if (@($parseErrors).Count -eq 0) {
+                foreach ($binary in @($commandAst.FindAll({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+                    $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus
+                }, $true))) {
+                    $joined = Get-ConstantStringConcatenation $binary
+                    if ($null -ne $joined -and (Test-MentionsRawTestTool $joined)) {
+                        $mentionsRawTestTool = $true
+                        break
+                    }
+                }
+            }
         }
         if ($command.kind -eq "proof-test" -or $invokesProofRunner) {
             if ($command.kind -ne "proof-test") {

@@ -471,6 +471,7 @@ try {
         "& (Get-Date)",
         "Write-Output ('file'+'name')",
         "Get-Item -LiteralPath 'C:\artifacts\MS+Build.log'",
+        'Get-Item -LiteralPath "C:\artifacts\VSTest''+''.console.log"',
         "''"
     )
     for ($index = 0; $index -lt $ordinaryHostCommands.Count; $index++) {
