@@ -655,7 +655,7 @@
     <value>📋 Сводка узла скопирована</value>
   </data>
   <data name="Toast_NodeSummaryCopiedDetail" xml:space="preserve">
-    <value>{0} узлов скопировано в буфер обмена</value>
+    <value>В буфер обмена скопировано узлов: {0}</value>
   </data>
   <!-- ==================== Toast: Session ==================== -->
   <data name="Toast_SessionActionFailed" xml:space="preserve">
@@ -5729,7 +5729,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Конфигурация Gateway изменена в другом месте</value>
   </data>
   <data name="ConfigPage_StatusStaleConfigMessageFormat" xml:space="preserve">
-    <value>Ваши изменения сохранены. Последняя конфигурация обновляется; проверьте форму и снова попробуйте сохранить. Подробности: {0}</value>
+    <value>Ваши правки остались в форме. Последняя конфигурация обновляется; проверьте форму и снова попробуйте сохранить. Подробности: {0}</value>
   </data>
   <data name="ConfigPage_StatusStaleConfigDefaultDetail" xml:space="preserve">
     <value>устаревший хеш конфигурации</value>
@@ -5762,10 +5762,10 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Не удалось сохранить</value>
   </data>
   <data name="ConfigPage_StatusSaveRejectedMessage" xml:space="preserve">
-    <value>Шлюз отклонил обновление конфигурации. Ваши изменения сохранены.</value>
+    <value>Шлюз отклонил обновление конфигурации. Ваши правки остались в форме.</value>
   </data>
   <data name="ConfigPage_StatusSaveExceptionMessageFormat" xml:space="preserve">
-    <value>{0} Ваши изменения сохранены.</value>
+    <value>{0} Ваши правки остались в форме.</value>
   </data>
   <data name="ConfigPage_SaveStatusCheckingConfigPermissions" xml:space="preserve">
     <value>Проверка разрешений конфигурации…</value>
@@ -5873,7 +5873,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>Неизвестный доступ</value>
   </data>
   <data name="ConfigPage_AccessChangesFormat" xml:space="preserve">
-    <value>{0} изменений</value>
+    <value>Изменений: {0}</value>
   </data>
   <data name="ConfigPage_AccessValidationClean" xml:space="preserve">
     <value>Локальная проверка не выявила ошибок</value>
@@ -8252,7 +8252,7 @@ Setup восстанавливает файлы установки. Миграц
   <data name="Inbox_NothingWaiting" xml:space="preserve"><value>Ничего не ожидает</value></data>
   <data name="Inbox_EmptyBody.Text" xml:space="preserve"><value>Здесь появляются новые запросы и оповещения.</value></data>
   <data name="Inbox_OpenPage.Content" xml:space="preserve"><value>Открыть входящие</value></data>
-  <data name="Inbox_CountFormat" xml:space="preserve"><value>{0} ожидает</value></data>
+  <data name="Inbox_CountFormat" xml:space="preserve"><value>В ожидании: {0}</value></data>
   <data name="Inbox_DismissItemFormat" xml:space="preserve"><value>Закрыть {0}</value></data>
   <data name="Inbox_RowAutomationNameFormat" xml:space="preserve"><value>{0}, {1}</value></data>
   <data name="Inbox_AgeNow" xml:space="preserve"><value>сейчас</value></data>
@@ -8472,7 +8472,7 @@ Setup восстанавливает файлы установки. Миграц
     <value>Введите допустимый часовой пояс IANA, например Europe/Paris.</value>
   </data>
   <data name="Automations_Error_TriggerIntervalTooShort" xml:space="preserve">
-    <value>Автоматизации с триггером условия должны запускаться не реже чем каждые 30 секунд.</value>
+    <value>Интервал между запусками должен составлять не менее 30 секунд.</value>
   </data>
   <data name="Automations_Error_TriggerScheduleUnsupported" xml:space="preserve">
     <value>Триггерам условий нужен интервал, расписание cron или поток.</value>
