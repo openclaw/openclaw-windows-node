@@ -1906,6 +1906,33 @@ Assert-NotContains `
     -Unexpected "fast-validation" `
     -Message "Release metadata must start independently of validation lanes."
 
+# Execute the workflow's own environment selection, not a second routing policy.
+$selection = [regex]::Match($metadataJob, '(?ms)^        \$signingEnvironment = if .*?^        } else \{.*?\}')
+if (-not $selection.Success) { throw 'Missing signing environment selection in release metadata.' }
+foreach ($case in @(
+    @{ Version = '2026.12.20-alpha.2'; Prerelease = $true; Expected = 'prerelease-signing' },
+    @{ Version = '2026.12.20-beta.1'; Prerelease = $true; Expected = 'prerelease-signing' },
+    @{ Version = '2026.12.20'; Prerelease = $false; Expected = 'release-signing' },
+    @{ Version = '2026.12.20-1'; Prerelease = $false; Expected = 'release-signing' },
+    @{ Version = '2026.12.20-rc.1'; Prerelease = $true; Expected = 'release-signing' },
+    @{ Version = '2026.12.20-alpha.2'; Prerelease = $false; Expected = 'release-signing' }
+)) {
+    $actual = & {
+        $semVer = $case.Version
+        $isPrerelease = $case.Prerelease
+        . ([scriptblock]::Create($selection.Value))
+        $signingEnvironment
+    }
+    if ($actual -cne $case.Expected) {
+        throw "Signing environment for $($case.Version) (prerelease=$($case.Prerelease)) was '$actual', expected '$($case.Expected)'."
+    }
+}
+Assert-Contains -Text $metadataJob -Expected 'signingEnvironment: ${{ steps.release_version.outputs.signingEnvironment }}' -Message 'Metadata must export the selected signing environment.'
+Assert-Contains -Text $metadataJob -Expected '"signingEnvironment=$signingEnvironment" >> $env:GITHUB_OUTPUT' -Message 'Metadata must record the selected signing environment.'
+foreach ($job in @('sign-cleanup-host', 'prepare-release-assets', 'release')) {
+    Assert-Contains -Text (Get-JobBlock $job) -Expected 'environment: ${{ needs.metadata.outputs.signingEnvironment }}' -Message "Job '$job' must use the metadata-selected signing environment."
+}
+
 $releaseBuilds = [ordered]@{
     "build-x64" = @{
         Output = "x64_release"

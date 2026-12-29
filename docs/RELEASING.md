@@ -943,7 +943,8 @@ unpublished `vX.Y.Z-alpha.N` tag and dispatches **Build and Test** on that tag
 with the release GitHub App token. A `GITHUB_TOKEN` dispatch would start no
 `workflow_run` follow-ups, so the completed alpha could not request its
 [Store Development flight](MICROSOFT_STORE.md#development-flight) publication.
-The full CI Gate and release-signing environment still gate publication.
+The full CI Gate still gates publication. Alpha and beta use the approval-free
+`prerelease-signing` environment; stable releases retain `release-signing`.
 The release stays a public pre-release with `make_latest: false`.
 Existing 30-day alpha retention applies to its submission assets too.
 
@@ -1042,7 +1043,9 @@ The current Azure Artifact Signing resource is:
   `CN=OpenClaw Foundation, O=OpenClaw Foundation, L=Mill Valley, S=California, C=US`
 
 GitHub Actions authenticates with Azure through OIDC, not a stored client
-secret. The release job runs in the `release-signing` environment and requires:
+secret. Signing and release jobs use `prerelease-signing` for alpha/beta only,
+and `release-signing` for every other version, including stable corrections and
+stable promotion builds. Both environments require:
 
 - `AZURE_CLIENT_ID`
 - `AZURE_TENANT_ID`
@@ -1052,11 +1055,21 @@ Do not add `AZURE_CLIENT_SECRET` back to the release workflow. The Entra app
 registration should have a federated credential for:
 `repo:openclaw/openclaw-windows-node:environment:release-signing`.
 
+Before enabling alpha/beta publication, a repository administrator must create
+`prerelease-signing` without required reviewers or wait timers. Restrict deployment
+tags to `v*-alpha.*` and `v*-beta.*`; do not allow branch deployments. Make the
+three Azure IDs above available to this environment and add an Entra federated
+credential with issuer `https://token.actions.githubusercontent.com`, audience
+`api://AzureADTokenExchange`, and subject
+`repo:openclaw/openclaw-windows-node:environment:prerelease-signing`.
+Keep the existing `release-signing` and `stable-release` protections and Azure
+credential unchanged. Without the new trust, alpha/beta Azure login fails.
+
 ## How CI signs payload binaries
 
 On release tags and alpha promotion builds, `sign-cleanup-host` first builds the
 AnyCPU .NET Framework cleanup executable and signs it through the existing
-protected `release-signing` environment. The x64, ARM64 and Store/Dev MSIX build
+channel-selected signing environment above. The x64, ARM64 and Store/Dev MSIX build
 jobs download that same signed artifact before compiling SetupEngine.
 `OpenClawSignedCleanupHostPath` selects those bytes instead of rebuilding the
 helper through its project reference. Non-dev Release builds default to
@@ -1116,7 +1129,7 @@ workflow-only.
 The release job should:
 
 1. Download x64/ARM64 tray payload artifacts.
-2. Authenticate to Azure with OIDC in the `release-signing` environment.
+2. Authenticate to Azure with OIDC in the channel-selected signing environment.
 3. Sign only the OpenClaw-owned EXEs and DLLs in both payloads.
 4. Verify binary signing policy.
 5. Create the portable x64 and ARM64 ZIPs.

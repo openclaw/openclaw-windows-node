@@ -377,6 +377,7 @@ jobs:
       semVer: ${{ steps.release_version.outputs.semVer }}
       majorMinorPatch: ${{ steps.release_version.outputs.majorMinorPatch }}
       isPrerelease: ${{ steps.release_version.outputs.isPrerelease }}
+      signingEnvironment: ${{ steps.release_version.outputs.signingEnvironment }}
       isStableCorrection: ${{ steps.release_version.outputs.isStableCorrection }}
       msixVersionInfo: ${{ steps.msix_preview.outputs.versionInfo }}
       msixSourceVersion: ${{ steps.msix_preview.outputs.sourceVersion }}
@@ -470,6 +471,13 @@ jobs:
           }
         }
 
+        # Only alpha/beta skip release-manager approval. Stable corrections and
+        # promotion builds retain the protected signing environment.
+        $signingEnvironment = if ($isPrerelease -and $semVer -cmatch '^\d+\.\d+\.\d+-(alpha|beta)\.\d+$') {
+          'prerelease-signing'
+        } else { 'release-signing' }
+
+        "signingEnvironment=$signingEnvironment" >> $env:GITHUB_OUTPUT
         "semVer=$semVer" >> $env:GITHUB_OUTPUT
         "majorMinorPatch=$majorMinorPatch" >> $env:GITHUB_OUTPUT
         "isPrerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
@@ -1851,7 +1859,7 @@ jobs:
     needs: [change-classification, metadata]
     if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.metadata.result == 'success'
     runs-on: windows-latest
-    environment: release-signing
+    environment: ${{ needs.metadata.outputs.signingEnvironment }}
     permissions:
       contents: read
       id-token: write
@@ -2467,7 +2475,7 @@ jobs:
     needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64]
     if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.change-classification.outputs.full == 'true' && needs.fast-validation.result == 'success' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.proof-pool-contracts.result == 'success' && needs.core-tests.result == 'success' && needs.tray-tests.result == 'success' && needs.build-x64.result == 'success' && needs.build-arm64.result == 'success' && !cancelled()
     runs-on: windows-latest
-    environment: release-signing
+    environment: ${{ needs.metadata.outputs.signingEnvironment }}
     permissions:
       actions: read
       contents: read
@@ -2692,7 +2700,7 @@ jobs:
     needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate]
     if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.ci-gate.result == 'success' && needs.change-classification.outputs.full == 'true' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.prepare-release-assets.result == 'success' && needs.build-msix-bundle.result == 'success' && !cancelled()
     runs-on: windows-latest
-    environment: release-signing
+    environment: ${{ needs.metadata.outputs.signingEnvironment }}
     permissions:
       actions: read
       contents: write

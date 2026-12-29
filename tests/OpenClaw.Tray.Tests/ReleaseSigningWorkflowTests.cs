@@ -52,7 +52,8 @@ public sealed class ReleaseSigningWorkflowTests
 
         Assert.DoesNotContain("azure/trusted-signing-action", workflow);
         Assert.DoesNotContain("AZURE_CLIENT_SECRET", workflow);
-        Assert.Contains("environment: release-signing", workflow);
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(workflow,
+            @"(?m)^    environment: \$\{\{ needs\.metadata\.outputs\.signingEnvironment \}\}$").Count);
         Assert.Contains("id-token: write", workflow);
         Assert.Contains("uses: azure/artifact-signing-action@v2", workflow);
         Assert.Contains("endpoint: https://eus.codesigning.azure.net/", workflow);
