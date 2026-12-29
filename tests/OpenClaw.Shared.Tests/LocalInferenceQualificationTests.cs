@@ -1,5 +1,7 @@
 using OpenClaw.Shared.Inference;
 using OpenClaw.Shared.Inference.Catalog;
+using OpenClaw.Shared.IO;
+using OpenClaw.TestSupport;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -316,7 +318,7 @@ public class LocalInferenceQualificationTests
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.Equal(expectedRuntimeId, result.Plan?.Runtime.Id);
         Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
-        Assert.Equal(LocalModelCatalog.ReducedContextTokens, result.Plan?.Profile.ContextTokens);
+        Assert.Equal(LocalModelCatalog.IntermediateContextTokens, result.Plan?.Profile.ContextTokens);
         Assert.Equal(KvCachePrecision.F16, result.Plan?.Profile.KeyCachePrecision);
     }
 
@@ -324,11 +326,13 @@ public class LocalInferenceQualificationTests
     // reads ~45.25 GiB (48,585,498,624 bytes) via cuMemGetInfo, matching the
     // "Gb48" case below almost exactly.
     [Theory]
-    [InlineData(16, null)] // below the smallest shipping SKU: no local AI recommended
+    [InlineData(14, null)] // too little for even the 65K Inkling profile: no local AI recommended
+    [InlineData(15, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-65536-q8_0")] // small carveout: 65K fallback
+    [InlineData(20, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-131072-q8_0")] // 32GB SKU, 12 GiB carveout (reads 22.19e9)
     [InlineData(30, LocalModelCatalog.Inkling2MiniIq3XxsModelId, "ctx-131072-q8_0")] // 32GB SKU -> Inkling 2 Mini (UD-IQ3_XXS)
-    [InlineData(45, LocalModelCatalog.Qwen4_35BModelId)] // 48GB SKU
-    [InlineData(62, LocalModelCatalog.Qwen4_35BModelId)] // 64GB SKU
-    [InlineData(120, LocalModelCatalog.Qwen4_35BModelId)] // 128GB SKU
+    [InlineData(45, LocalModelCatalog.Qwen4_35BModelId, "ctx-262144-f16")] // 48GB SKU: 763,904 needs 47.27 GiB
+    [InlineData(62, LocalModelCatalog.Qwen4_35BModelId, "ctx-763904-f16")] // 64GB SKU -> NVIDIA's RTX Spark recipe
+    [InlineData(120, LocalModelCatalog.Qwen4_35BModelId, "ctx-763904-f16")] // 128GB SKU
     public void Evaluate_RoutesRtxSparkByFixedSkuTable(long totalGiB, string? expectedModelId, string? expectedProfileId = null)
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
@@ -449,6 +453,40 @@ public class LocalInferenceQualificationTests
         Assert.Equal("GPU-spark", result.Plan?.BoundGpuStableId);
     }
 
+    // With separate volumes, the message must name the volume that is short and its own
+    // requirement, not ask for the cache's 34 GiB on a runtime volume that needs about 2 GiB.
+    [Theory]
+    [InlineData(1, 40, false, LocalAiDiskShortfall.RuntimeVolume, "LocalAi_Reason_InsufficientDiskSpace_Runtime")]
+    [InlineData(40, 10, false, LocalAiDiskShortfall.ModelCacheVolume, "LocalAi_Reason_InsufficientDiskSpace_ModelCache")]
+    [InlineData(1, 10, false, LocalAiDiskShortfall.BothVolumes, "LocalAi_Reason_InsufficientDiskSpace")]
+    [InlineData(20, 20, true, LocalAiDiskShortfall.SharedVolume, "LocalAi_Reason_InsufficientDiskSpace")]
+    public void Evaluate_SparkDiskShortfallNamesTheVolumeThatIsShort(
+        long runtimeFreeGiB, long cacheFreeGiB, bool sharesVolume, LocalAiDiskShortfall shortfall, string resourceKey)
+    {
+        LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
+            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark", totalGiB: 62, freeGiB: 62)) with
+            { LocalAiDiskSpace = new(runtimeFreeGiB * GiB, cacheFreeGiB * GiB, sharesVolume) });
+
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, result.FailureCode);
+        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+        Assert.Equal(shortfall, result.DiskShortfall);
+        LocalInferenceUnavailableReason reason = LocalInferenceEligibilityDiagnostics.GetUnavailableReason(result);
+        Assert.Equal(resourceKey, reason.InsufficientDiskSpaceResourceKey);
+
+        const long runtimeFloor = 10_948_032 + 2 * GiB;
+        (long required, long available) = shortfall switch
+        {
+            LocalAiDiskShortfall.RuntimeVolume => (runtimeFloor, runtimeFreeGiB * GiB),
+            LocalAiDiskShortfall.ModelCacheVolume => (34 * GiB, cacheFreeGiB * GiB),
+            LocalAiDiskShortfall.SharedVolume => (34 * GiB + runtimeFloor, runtimeFreeGiB * GiB),
+            _ => (34 * GiB, Math.Min(runtimeFreeGiB, cacheFreeGiB) * GiB),
+        };
+        Assert.Equal(required, result.RequiredDiskBytes);
+        Assert.Equal(available, result.AvailableDiskBytes);
+        if (shortfall == LocalAiDiskShortfall.BothVolumes)
+            Assert.Equal(new LocalAiDiskShortage(runtimeFloor, 34 * GiB), reason.DiskShortage);
+    }
+
     // An unreadable disk is not a shortfall. Keeping Qwen4 reports the missing fact instead.
     [Fact]
     public void Evaluate_SparkWithUnreadableDiskReportsIncompleteFactsForQwen4()
@@ -505,7 +543,7 @@ public class LocalInferenceQualificationTests
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
             Hardware(
                 RuntimeArchitecture.X64,
-                Gpu("NVIDIA RTX Spark N1X", "GPU-spark16", totalGiB: 16, freeGiB: 16),
+                Gpu("NVIDIA RTX Spark N1X", "GPU-spark12", totalGiB: 12, freeGiB: 12),
                 Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
@@ -518,7 +556,7 @@ public class LocalInferenceQualificationTests
     public void Evaluate_UnrecommendedSparkSkuAloneStillReportsNotRecommended()
     {
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
-            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark16", 16, 16)));
+            Hardware(RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark12", 12, 12)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Unsupported, result.Status);
         Assert.Equal(
@@ -527,6 +565,8 @@ public class LocalInferenceQualificationTests
     }
 
     [Theory]
+    [InlineData(15)]
+    [InlineData(20)]
     [InlineData(30)]
     [InlineData(45)]
     [InlineData(62)]
@@ -574,18 +614,18 @@ public class LocalInferenceQualificationTests
         // A Spark below the 32 GB SKU has no recommended default, but it still runs a model
         // that was already configured. Rerunning setup must not switch Local AI off there.
         HostHardwareInfo hardware = Hardware(
-            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark20", 20, 20));
+            RuntimeArchitecture.X64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark12", 12, 12));
 
         LocalInferenceEligibilityResult result =
             LocalInferenceEligibility.EvaluateForConfiguredAvailability(
                 hardware,
-                LocalModelCatalog.Inkling2MiniIq3XxsModelId);
+                LocalModelCatalog.Bonsai2ModelId);
 
         Assert.Equal(
             LocalInferenceSelectionFailureCode.NotRecommendedForSku,
             LocalInferenceEligibility.Evaluate(hardware).SelectionFailureCode);
         Assert.True(result.CanInstall);
-        Assert.Equal(LocalModelCatalog.Inkling2MiniIq3XxsModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, result.Plan?.Model.Id);
         Assert.NotNull(result.SelectedGpu);
     }
 
@@ -597,8 +637,8 @@ public class LocalInferenceQualificationTests
         // model and the same profile the explicit path resolves, so a recovery rerun does not
         // silently move an existing install to a different context or KV precision.
         HostHardwareInfo hardware = Hardware(
-            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark20", 20, 20));
-        const string pinnedModelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId;
+            RuntimeArchitecture.X64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark12", 12, 12));
+        const string pinnedModelId = LocalModelCatalog.Bonsai2ModelId;
 
         LocalInferenceEligibilityResult availability =
             LocalInferenceEligibility.EvaluateForConfiguredAvailability(hardware, pinnedModelId);
@@ -617,7 +657,7 @@ public class LocalInferenceQualificationTests
     public void EvaluateForConfiguredAvailability_WithNoSavedModelStillReportsNotRecommended()
     {
         HostHardwareInfo hardware = Hardware(
-            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark16", 16, 16));
+            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark12", 12, 12));
 
         LocalInferenceEligibilityResult result =
             LocalInferenceEligibility.EvaluateForConfiguredAvailability(hardware, configuredModelId: null);
@@ -634,7 +674,7 @@ public class LocalInferenceQualificationTests
         // The reason must name what is wrong with the saved selection, not fall back to the
         // SKU's generic no-recommendation message, or setup offers no path to recovery.
         HostHardwareInfo hardware = Hardware(
-            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark16", 16, 16));
+            RuntimeArchitecture.Arm64, Gpu("NVIDIA RTX Spark N1X", "GPU-spark12", 12, 12));
 
         LocalInferenceEligibilityResult result =
             LocalInferenceEligibility.EvaluateForConfiguredAvailability(hardware, "no-such-model-id");
@@ -689,12 +729,13 @@ public class LocalInferenceQualificationTests
     {
         // A priority-0, IsExplicitAlternative model must never win the generic
         // default/fallback pick regardless of available memory. The guard in
-        // SelectDefaultModelAndProfile keeps that true as the catalog grows.
+        // SelectDefaultModelAndProfile keeps that true as the catalog grows. An x64 GPU
+        // this large gets the unsloth Qwen4 recipe.
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(
             Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA arbitrary huge adapter", "GPU-huge", totalGiB: 200, freeGiB: 200)));
 
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
-        Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan?.Model.Id);
+        Assert.Equal(LocalModelCatalog.Qwen4_35B_UnslothModelId, result.Plan?.Model.Id);
         Assert.DoesNotContain(
             LocalModelCatalog.Models,
             m => m.RecommendationPriority == 0 && m.IsExplicitAlternative && m.Id == result.Plan!.Model.Id);
@@ -709,14 +750,14 @@ public class LocalInferenceQualificationTests
         {
             (TotalBytes: 34_190_458_880L, FreeBytes: 32_432_455_680L,
                 ModelId: LocalModelCatalog.Qwen4_35BModelId,
-                ContextTokens: LocalModelCatalog.ReducedContextTokens,
+                ContextTokens: LocalModelCatalog.IntermediateContextTokens,
                 Precision: KvCachePrecision.F16,
-                RequiredBytes: 31_246_338_144L),
+                RequiredBytes: 31_803_115_616L),
             (TotalBytes: 34_162_016_256L, FreeBytes: 32_499_564_544L,
                 ModelId: LocalModelCatalog.Qwen4_35BModelId,
-                ContextTokens: LocalModelCatalog.ReducedContextTokens,
+                ContextTokens: LocalModelCatalog.IntermediateContextTokens,
                 Precision: KvCachePrecision.F16,
-                RequiredBytes: 31_246_338_144L),
+                RequiredBytes: 31_803_115_616L),
             (TotalBytes: 24 * GiB, FreeBytes: 24 * GiB,
                 ModelId: LocalModelCatalog.Inkling2MiniQ4KXlModelId,
                 ContextTokens: LocalModelCatalog.ReducedContextTokens,
@@ -774,26 +815,169 @@ public class LocalInferenceQualificationTests
         Assert.True(result.Plan?.Model.SupportsVision);
     }
 
-    // A fresh install keeps the cached download and copies the single-file weights next to the
-    // runtime, so each destination needs the floor and a shared volume twice it. An installed
-    // receipt needs no free space.
     [Theory]
-    [InlineData(LocalModelCatalog.Inkling2MiniIq3XxsModelId, 12)]
-    [InlineData(LocalModelCatalog.Inkling2MiniQ4KXlModelId, 18)]
-    public void Evaluate_Inkling2MiniFreshInstallNeedsItsDiskFloorOnEachDestination(string modelId, long floorGiB)
+    [InlineData(RuntimeArchitecture.X64, LocalModelCatalog.Inkling2MiniIq3XxsModelId, 13, 12, 24)]
+    [InlineData(RuntimeArchitecture.Arm64, LocalModelCatalog.Inkling2MiniIq3XxsModelId, 12, 12, 24)]
+    [InlineData(RuntimeArchitecture.X64, LocalModelCatalog.Inkling2MiniQ4KXlModelId, 18, 18, 36)]
+    public void Evaluate_Inkling2MiniFreshInstallNeedsItsDiskFloorOnEachDestination(
+        RuntimeArchitecture architecture, string modelId, long runtimeGiB, long cacheGiB, long sharedGiB)
     {
         HostHardwareInfo hardware =
-            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32));
-        LocalInferenceEligibilityFailureCode FreshInstall(long freeBytes, bool sharesVolume) =>
+            Hardware(architecture, Gpu("NVIDIA GeForce RTX 5090", "GPU-5090", totalGiB: 32, freeGiB: 32));
+        LocalInferenceEligibilityResult FreshInstall(long runtime, long cache, bool shared = false) =>
             LocalInferenceEligibility.Evaluate(
-                hardware with { LocalAiDiskSpace = new(freeBytes, freeBytes, sharesVolume) }, modelId).FailureCode;
+                hardware with { LocalAiDiskSpace = new(runtime, cache, shared) }, modelId);
 
-        Assert.Equal(LocalInferenceEligibilityFailureCode.None, FreshInstall(floorGiB * GiB, sharesVolume: false));
-        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, FreshInstall(floorGiB * GiB - 1, sharesVolume: false));
-        Assert.Equal(LocalInferenceEligibilityFailureCode.None, FreshInstall(2 * floorGiB * GiB, sharesVolume: true));
-        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, FreshInstall(2 * floorGiB * GiB - 1, sharesVolume: true));
+        var admitted = FreshInstall(runtimeGiB * GiB, cacheGiB * GiB);
+        Assert.True(admitted.CanInstall);
+        // A runtime update must still fit at the advertised floor. RequiredFiles is a lower
+        // bound: setup also extracts the archive's optional tools and stages the VC++ DLLs.
+        var plan = admitted.Plan!;
+        long runtimePayload = plan.Runtime.TotalDownloadSizeBytes +
+            plan.Runtime.RequiredFiles.Sum(file => file.SizeBytes) + plan.Model.Weights.SizeBytes;
+        Assert.True(runtimePayload <= runtimeGiB * GiB);
+
+        var shortRuntime = FreshInstall(runtimeGiB * GiB - 1, cacheGiB * GiB);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, shortRuntime.FailureCode);
+        Assert.Equal(runtimeGiB * GiB, shortRuntime.RequiredDiskBytes);
+        var shortCache = FreshInstall(runtimeGiB * GiB, cacheGiB * GiB - 1);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace, shortCache.FailureCode);
+        Assert.Equal(LocalAiDiskShortfall.ModelCacheVolume, shortCache.DiskShortfall);
+        Assert.Equal(cacheGiB * GiB, shortCache.RequiredDiskBytes);
+        Assert.Equal(cacheGiB * GiB - 1, shortCache.AvailableDiskBytes);
+        long shared = sharedGiB * GiB;
+        Assert.True(FreshInstall(shared, shared, shared: true).CanInstall);
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace,
+            FreshInstall(shared - 1, shared - 1, shared: true).FailureCode);
         Assert.Equal(LocalInferenceEligibilityStatus.Eligible, LocalInferenceEligibility.EvaluateInstalled(
             hardware with { LocalAiDiskSpace = new(GiB, GiB, true) }, modelId).Status);
+    }
+
+    [Fact]
+    public void DiskProbe_UsesTheNearestExistingDirectoriesAndCombinesMountAliases()
+    {
+        using var temp = new TempDirectory();
+        string mount = Directory.CreateDirectory(temp.Combine("mounted")).FullName;
+        string alias = Directory.CreateDirectory(temp.Combine("alias")).FullName;
+        string runtime = Path.Combine(mount, "missing", "runtime");
+        string cache = temp.Combine("missing", "hub");
+        const string mounted = @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\models";
+        const string parent = @"\\?\Volume{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}\data";
+        string Resolve(string directory) => directory == mount || directory == alias ? mounted : parent;
+        static long Free(string path) => path == mounted ? 13 * GiB : 100 * GiB;
+
+        var split = LocalAiDiskSpaceProbe.ReadDestinations(runtime, cache, Resolve, Free);
+        Assert.Equal(new LocalAiDiskSpaceInfo(13 * GiB, 100 * GiB, false), split);
+        var reversed = LocalAiDiskSpaceProbe.ReadDestinations(cache, runtime, Resolve, Free);
+        Assert.Equal(new LocalAiDiskSpaceInfo(100 * GiB, 13 * GiB, false), reversed);
+        var shared = LocalAiDiskSpaceProbe.ReadDestinations(runtime, Path.Combine(alias, "hub"), Resolve, Free);
+        Assert.Equal(new LocalAiDiskSpaceInfo(13 * GiB, 13 * GiB, true), shared);
+        Assert.False(Directory.Exists(runtime));
+        Assert.False(Directory.Exists(cache));
+    }
+
+    [Fact]
+    public void DiskProbe_VolumeGuidAndDrivePathShareOneBudgetWithoutCreatingDirectories()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        string volumePath = WindowsExistingPathResolver.ResolveVolumePath(temp.Path);
+        Assert.StartsWith(@"\\?\Volume{", volumePath, StringComparison.OrdinalIgnoreCase);
+        var disk = LocalAiDiskSpaceProbe.ReadDestinations(
+            temp.Combine("missing", "runtime"), Path.Combine(volumePath, "cache", "hub"));
+
+        Assert.True(disk.SharesVolume);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(temp.Path));
+    }
+
+    [Theory]
+    [InlineData(3, @"\\?\UNC\storage\models\hub")] // ERROR_PATH_NOT_FOUND on SMB
+    [InlineData(50, @"\\?\Z:\models\hub")] // ERROR_NOT_SUPPORTED
+    public void DiskProbe_CacheWithoutVolumeGuidUsesTheFinalDirectory(int error, string finalPath)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        string runtime = Directory.CreateDirectory(temp.Combine("runtime")).FullName;
+        const string local = @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\runtime";
+        Microsoft.Win32.SafeHandles.SafeFileHandle? original = null;
+        string Resolve(string directory) => directory == runtime ? local :
+            WindowsExistingPathResolver.ResolveVolumePath(directory, (handle, buffer, _, flags) =>
+            {
+                if (flags == 0)
+                {
+                    Assert.Same(original, handle);
+                    return (uint)buffer.Append(finalPath).Length;
+                }
+                original = handle;
+                Marshal.SetLastPInvokeError(error);
+                return 0;
+            });
+        long Free(string path) => path switch
+        {
+            local => 100 * GiB,
+            _ when path == finalPath => 24 * GiB,
+            _ => throw new IOException("Expected the resolved directory, not a drive root."),
+        };
+        var disk = LocalAiDiskSpaceProbe.ReadDestinations(runtime, temp.Combine("missing", "cache"), Resolve, Free);
+        Assert.Equal(new LocalAiDiskSpaceInfo(100 * GiB, 24 * GiB, true), disk);
+        Assert.True(disk.Fits(12 * GiB, 12 * GiB));
+    }
+
+    [Theory]
+    [InlineData(@"\\?\UNC\storage\models\hub", @"\\?\UNC\STORAGE\models\runtime")]
+    [InlineData(@"\\?\UNC\storage\models\hub", @"\\?\UNC\alias\share\runtime")]
+    [InlineData(@"\\?\UNC\localhost\share\hub", @"\\?\Volume{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}\runtime")]
+    [InlineData(@"\\?\Z:\hub", @"\\?\Y:\runtime")]
+    public void DiskProbe_AmbiguousAliasesCannotSpendTheSameSpaceTwice(string cachePath, string runtimePath)
+    {
+        using var temp = new TempDirectory();
+        string cache = Directory.CreateDirectory(temp.Combine("cache")).FullName;
+        var disk = LocalAiDiskSpaceProbe.ReadDestinations(temp.Path, cache,
+            path => path == cache ? cachePath : runtimePath, _ => 13 * GiB);
+        Assert.True(disk.SharesVolume);
+        Assert.False(disk.Fits(12 * GiB, 12 * GiB));
+        var hardware = Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA RTX", "GPU-16", 16, 16)) with
+        {
+            LocalAiDiskSpace = disk,
+        };
+        var result = LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Inkling2MiniIq3XxsModelId);
+        Assert.Equal(new LocalAiDiskShortage(SharedBytes: 24 * GiB),
+            LocalInferenceEligibilityDiagnostics.GetUnavailableReason(result).DiskShortage);
+    }
+
+    [Fact]
+    public void DiskProbe_DoesNotRetryDeniedVolumeQueriesAsDrivePaths()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var temp = new TempDirectory();
+        Assert.Throws<IOException>(() => WindowsExistingPathResolver.ResolveVolumePath(temp.Path, (_, buffer, _, flags) =>
+        {
+            if (flags == 0)
+                return (uint)buffer.Append(@"\\?\Z:\hub").Length;
+            Marshal.SetLastPInvokeError(5); // ERROR_ACCESS_DENIED
+            return 0;
+        }));
+    }
+
+    [Fact]
+    public void Evaluate_SplitVolumesCannotUseSpareCacheSpaceForTheX64InklingRuntime()
+    {
+        var hardware = Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA RTX", "GPU-16", 16, 16)) with
+        {
+            LocalAiDiskSpace = new(12 * GiB, 100 * GiB, false),
+        };
+        const string modelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId;
+
+        Assert.Equal(LocalInferenceEligibilityFailureCode.InsufficientDiskSpace,
+            LocalInferenceEligibility.Evaluate(hardware, modelId).FailureCode);
+        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, LocalInferenceEligibility.Evaluate(hardware).Plan?.Model.Id);
+        Assert.True(LocalInferenceEligibility.EvaluateInstalled(hardware, modelId).CanInstall);
     }
 
     // Pickers list every qualifying model but only one Inkling 2 Mini quantization: UD-IQ3_XXS
@@ -803,6 +987,7 @@ public class LocalInferenceQualificationTests
     [InlineData(16, 0, null, null)]
     [InlineData(24, 0, null, LocalModelCatalog.Inkling2MiniIq3XxsModelId)]
     [InlineData(24, 0, LocalModelCatalog.Inkling2MiniIq3XxsModelId, null)]
+    [InlineData(0, 21, null, LocalModelCatalog.Inkling2MiniQ4KXlModelId)]
     [InlineData(0, 30, null, LocalModelCatalog.Inkling2MiniQ4KXlModelId)]
     [InlineData(0, 30, LocalModelCatalog.Inkling2MiniQ4KXlModelId, null)]
     [InlineData(32, 30, null, null)]
@@ -829,7 +1014,56 @@ public class LocalInferenceQualificationTests
 
         if (hiddenModelId is not null)
             Assert.Contains(hiddenModelId, qualifying);
-        Assert.Equal(qualifying.Where(id => id != hiddenModelId), offered);
+        // The 24 GB and 96 GB Qwen4 recipes have their own listing rules, covered separately.
+        string[] ownRule = [LocalModelCatalog.Qwen4_35B_Iq4XsModelId, LocalModelCatalog.Qwen4_35B_UnslothModelId];
+        Assert.Equal(
+            qualifying.Where(id => id != hiddenModelId && !ownRule.Contains(id)),
+            offered.Where(id => !ownRule.Contains(id)));
+    }
+
+    // Pickers list one Qwen4 quantization: UD-IQ4_XS where Q4_K_M does not qualify (24 GiB
+    // cards), never on a 32 GB Spark alone, and always when it is the configured model.
+    [Theory]
+    [InlineData(24, 0, null, true)]
+    [InlineData(32, 0, null, false)]
+    [InlineData(96, 0, null, false)]
+    [InlineData(32, 0, LocalModelCatalog.Qwen4_35B_Iq4XsModelId, true)]
+    [InlineData(0, 30, null, false)]
+    [InlineData(0, 45, null, false)]
+    [InlineData(16, 0, null, false)]
+    public void OfferedPlans_ListQwen4Iq4XsOnlyWhereQ4KMDoesNotQualify(
+        long discreteGiB, long sparkGiB, string? configuredModelId, bool listed)
+    {
+        var gpus = new List<GpuInfo>();
+        if (sparkGiB > 0)
+            gpus.Add(Gpu("NVIDIA RTX Spark N1X", "GPU-spark", sparkGiB, sparkGiB));
+        if (discreteGiB > 0)
+            gpus.Add(Gpu("NVIDIA GeForce RTX 5090", "GPU-discrete", discreteGiB, discreteGiB));
+        HostHardwareInfo hardware = Hardware(
+            sparkGiB > 0 ? RuntimeArchitecture.Arm64 : RuntimeArchitecture.X64, gpus.ToArray());
+
+        string[] offered = LocalInferenceEligibility
+            .OfferedPlans(hardware, id => LocalInferenceEligibility.Evaluate(hardware, id), configuredModelId)
+            .Select(plan => plan.Model.Id)
+            .ToArray();
+
+        Assert.Equal(listed, offered.Contains(LocalModelCatalog.Qwen4_35B_Iq4XsModelId));
+    }
+
+    // The option never displaces the 24 GiB default, and an explicit request for it qualifies.
+    [Fact]
+    public void Evaluate_Qwen4Iq4XsIsAnOptionOn24GiBCardsNotTheDefault()
+    {
+        HostHardwareInfo hardware =
+            Hardware(RuntimeArchitecture.X64, Gpu("NVIDIA GeForce RTX 4090", "GPU-4090", totalGiB: 24, freeGiB: 24));
+
+        Assert.Equal(LocalModelCatalog.Inkling2MiniQ4KXlModelId,
+            LocalInferenceEligibility.Evaluate(hardware).Plan?.Model.Id);
+        LocalInferenceEligibilityResult requested =
+            LocalInferenceEligibility.Evaluate(hardware, LocalModelCatalog.Qwen4_35B_Iq4XsModelId);
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, requested.Status);
+        Assert.Equal("ctx-93184-q8_0", requested.Plan?.Profile.Id);
+        Assert.Equal(LocalInferenceModelSelectionOrigin.Explicit, requested.Plan?.ModelSelectionOrigin);
     }
 
     [Fact]
@@ -1100,7 +1334,7 @@ public class LocalInferenceQualificationTests
 
         Assert.Equal(LocalModelCatalog.Qwen4_35BModelId, result.Plan!.Model.Id);
         Assert.Equal(LocalModelCatalog.NativeContextTokens, result.Plan.Profile.ContextTokens);
-        Assert.Equal(36_883_482_720L, result.RequiredTotalMemoryBytes);
+        Assert.Equal(35_963_865_184L, result.RequiredTotalMemoryBytes);
 
         // 45 GiB (48.32e9) under-states what a real 48GB-SKU Spark reports through
         // cuMemGetInfo (48.72e9 measured), so a fit here is the conservative check that

@@ -56,7 +56,7 @@ public sealed partial class GatewayFixtureUiTests(ITestOutputHelper output)
         {
             await run.InvokeAsync("app.navigate", new { page = "chat" });
             await SelectSessionAsync(run, GatewayScenario.LongTitle, GatewayScenario.LongSessionKey);
-            var window = FindHub(run);
+            var window = await WaitForHubAsync(run, "Home sidebar workspace after session selection");
             var scale = FindById(run, "WorkspaceTogglePane")!.Current.BoundingRectangle.Width / 40;
             var customize = FindById(run, "WorkspacePagesCustomize")!;
             var customizeBounds = customize.Current.BoundingRectangle;

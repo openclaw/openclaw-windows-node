@@ -830,6 +830,22 @@ public sealed class LocalAiPageViewModelTests
     }
 
     [Fact]
+    public async Task ModelSwitch_DiskWarningClearsWhenSelectionChanges()
+    {
+        var switcher = new FakeLocalAiModelSwitcher
+        {
+            SwitchFailure = new LocalAiModelSwitchException("Not enough space.") { DiskShortage = new(ModelCacheBytes: 1L << 30) },
+        };
+        using var viewModel = await CreateActivatedSwitchViewModelAsync(switcher);
+        viewModel.CustomModelReference = "owner/model-GGUF";
+        Assert.False(await viewModel.ApplyModelAsync());
+        Assert.Equal(1L << 30, viewModel.SwitchDiskShortage?.ModelCacheBytes);
+
+        viewModel.CustomModelReference = "owner/other-GGUF";
+        Assert.Null(viewModel.SwitchDiskShortage);
+    }
+
+    [Fact]
     public async Task CancelDuringDownload_ReportsCanceledAndReenablesApply()
     {
         var switcher = new FakeLocalAiModelSwitcher { BlockSwitch = true };
@@ -959,15 +975,17 @@ public sealed class LocalAiPageViewModelTests
     private static HostHardwareInfo Create32GbSparkHardware() => CreateSparkHardware(30, "GPU-spark32");
 
     /// <summary>
-    /// An RTX Spark below the 32 GB SKU. The fixed SKU table gives this device no recommended
-    /// default, which is a statement about fresh installs rather than about what the device can
-    /// run: it still holds Inkling 2 Mini (UD-IQ3_XXS) when that model is chosen explicitly.
+    /// An RTX Spark too small for the 65K Inkling profile. The SKU table gives this device no
+    /// recommended default, which is a statement about fresh installs rather than about what the
+    /// device can run: it still holds Bonsai 2 when that model is chosen explicitly.
     /// </summary>
-    private static HostHardwareInfo CreateUnrecommendedSparkHardware() => CreateSparkHardware(20, "GPU-spark20");
+    private static HostHardwareInfo CreateUnrecommendedSparkHardware() =>
+        CreateSparkHardware(12, "GPU-spark12", Architecture.X64);
 
-    private static HostHardwareInfo CreateSparkHardware(long gpuGiB, string stableId) =>
+    private static HostHardwareInfo CreateSparkHardware(
+        long gpuGiB, string stableId, Architecture architecture = Architecture.Arm64) =>
         new(
-            Architecture.Arm64,
+            architecture,
             TotalPhysicalMemoryBytes: 128_000_000_000,
             AvailablePhysicalMemoryBytes: 96_000_000_000,
             Gpus:
@@ -1017,7 +1035,7 @@ public sealed class LocalAiPageViewModelTests
     {
         LocalAiRuntimeSnapshot snapshot = CreateInstalledSnapshot() with
         {
-            ModelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId,
+            ModelId = LocalModelCatalog.Bonsai2ModelId,
             State = LocalAiRuntimeState.Failed,
             ModelEvidence = new LocalAiModelEvidence(
                 LocalAiModelAvailabilityState.Unknown,
@@ -1111,7 +1129,7 @@ public sealed class LocalAiPageViewModelTests
         var runtime = new FakeLocalAiRuntime(pending)
         {
             RefreshDelay = refreshGate.Task,
-            RefreshResult = pending with { ModelId = LocalModelCatalog.Inkling2MiniIq3XxsModelId },
+            RefreshResult = pending with { ModelId = LocalModelCatalog.Bonsai2ModelId },
         };
         using var gatewaySource = new PermissionsPageRuntimeSource(new FakePermissionsPageRuntimeHost());
         using var viewModel = new LocalAiPageViewModel(

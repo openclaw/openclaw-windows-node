@@ -964,15 +964,14 @@ public sealed class DiagnosticsPageContractTests
     {
         var page = Read("src", "OpenClaw.Tray.WinUI", "Pages", "DebugPage.xaml.cs");
         Assert.Contains("OnCreateDiagnosticsBundle", page);
-        Assert.Contains("DiagnosticsBundleBuilder.Build", page);
-        Assert.Contains("ShowBundlePreviewAsync", page);
+        var members = page.Split("\n    private ");
+        var preview = Assert.Single(members, m => m.StartsWith("async Task ShowDiagnosticsBundlePreviewAsync(", StringComparison.Ordinal));
+        Assert.Contains("ShowBundlePreviewAsync(", preview);
+        Assert.Contains("DiagnosticsBundleBuilder.Build", preview);
 
-        var handlerStart = page.IndexOf("private void OnCopyDebugBundle", StringComparison.Ordinal);
-        Assert.True(handlerStart >= 0, "OnCopyDebugBundle must exist.");
-        var handlerBody = page.Substring(handlerStart, Math.Min(260, page.Length - handlerStart));
-
-        Assert.Contains("CommandCenterTextHelper.BuildDebugBundle", handlerBody);
-        Assert.DoesNotContain("DiagnosticsBundleBuilder.BuildCached", handlerBody);
+        var copy = Assert.Single(members, m => m.StartsWith("void OnCopyDebugBundle(", StringComparison.Ordinal));
+        Assert.Contains("CommandCenterTextHelper.BuildDebugBundle", copy);
+        Assert.DoesNotContain("DiagnosticsBundleBuilder", copy);
     }
 
     [Fact]

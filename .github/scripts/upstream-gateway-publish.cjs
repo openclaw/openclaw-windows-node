@@ -420,10 +420,13 @@ async function notifyWelcomeChange({ github, context, reportOnly = true }) {
   const current = await readWelcomeContent(github, head.sha);
   const result = { trackerNumber: TRACKER_NUMBER, sourceCommit: current.commit,
     fingerprint: current.fingerprint, previousCommit: previous?.commit ?? null, changedKeys: [] };
-  if (previous?.fingerprint === current.fingerprint) return { ...result, action: "unchanged" };
   if (previous) {
-    const before = await readWelcomeContent(github, previous.commit);
-    if (before.fingerprint !== previous.fingerprint) fail("Welcome baseline no longer matches its immutable source");
+    const before = previous.commit === current.commit ? current : await readWelcomeContent(github, previous.commit);
+    // Verify the stored marker against its own source, then compare only corrected copy.
+    if (before.fingerprint !== previous.fingerprint && before.legacyFingerprint !== previous.fingerprint) {
+      fail("Welcome baseline no longer matches its immutable source");
+    }
+    if (before.fingerprint === current.fingerprint) return { ...result, action: "unchanged" };
     result.changedKeys = [...new Set([...Object.keys(before.values), ...Object.keys(current.values)])].sort()
       .filter((key) => before.values[key] !== current.values[key]);
   }

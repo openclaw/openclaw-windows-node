@@ -950,8 +950,12 @@ public sealed class LocalAiOnboardingTests
         public LocalAiRuntimeSnapshot? StartResult { get; init; }
         public LocalAiRuntimeSnapshot Snapshot { get; set; } = snapshot;
         public event EventHandler<LocalAiRuntimeSnapshotChangedEventArgs>? StateChanged { add { } remove { } }
-        public Task<LocalAiRuntimeSnapshot> ResumeAsync(CancellationToken cancellationToken = default) =>
-            EnsureStartedAsync(cancellationToken);
+        public Func<CancellationToken, Task>? OnResumeAsync { get; init; }
+        public async Task<LocalAiRuntimeSnapshot> ResumeAsync(CancellationToken cancellationToken = default)
+        {
+            if (OnResumeAsync is not null) await OnResumeAsync(cancellationToken);
+            return await EnsureStartedAsync(cancellationToken);
+        }
         public Task<LocalAiRuntimeSnapshot> ReconcileStoppedAsync(CancellationToken cancellationToken = default)
         { WithdrawOnlyCalls++; return Task.FromResult(Snapshot); }
         public Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken = default) =>

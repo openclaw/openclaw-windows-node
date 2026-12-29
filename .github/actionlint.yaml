@@ -1,6 +1,7 @@
 self-hosted-runner:
   labels:
     - openclaw-managed
-    - rtx-n1x-6144
-    - rtx-n1x-5120
+    - rtx-isv-n1x-3
+    - rtx-isv-n1x-6
+    - rtx-isv-n1x-2
     - azure

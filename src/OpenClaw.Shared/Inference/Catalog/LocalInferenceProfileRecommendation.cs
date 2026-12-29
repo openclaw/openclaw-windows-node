@@ -8,7 +8,11 @@ public sealed record LocalInferenceProfileRecommendation(string PreferredModelNa
         if (!eligibility.CanInstall || eligibility.Plan is not { } plan ||
             plan.ModelSelectionOrigin != LocalInferenceModelSelectionOrigin.Default)
             return null;
-        LocalModelInfo preferred = LocalModelCatalog.Default;
+        // A model ranked above the catalog default is the preferred choice here, not a step down.
+        LocalModelInfo catalogDefault = LocalModelCatalog.Default;
+        LocalModelInfo preferred = plan.Model.RecommendationPriority > catalogDefault.RecommendationPriority
+            ? plan.Model
+            : catalogDefault;
         if (plan.BoundGpuStableId is not null ||
             (plan.Model.Id == preferred.Id && plan.Profile.Id == LocalModelCatalog.GetProfiles(preferred)[0].Id))
             return null;

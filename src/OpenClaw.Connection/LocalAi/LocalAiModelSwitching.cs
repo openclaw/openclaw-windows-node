@@ -13,7 +13,10 @@ using OpenClaw.Shared.Inference.Catalog;
 namespace OpenClaw.Connection.LocalAi;
 
 /// <summary>Represents a user-facing refusal or failure while changing a managed Local AI model.</summary>
-public sealed class LocalAiModelSwitchException(string message) : InvalidOperationException(message);
+public sealed class LocalAiModelSwitchException(string message) : InvalidOperationException(message)
+{
+    public LocalAiDiskShortage? DiskShortage { get; init; }
+}
 
 /// <summary>Identifies the durable stages reported while a Local AI model is replaced.</summary>
 public enum LocalAiModelSwitchPhase

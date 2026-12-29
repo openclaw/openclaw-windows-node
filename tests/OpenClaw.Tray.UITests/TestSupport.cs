@@ -177,7 +177,9 @@ public static class TestSupport
         // Toolkit changes IsExpanded before its visibility/translation transition finishes.
         await WaitForRenderedConditionAsync(
             () => content.Visibility == (expanded ? Visibility.Visible : Visibility.Collapsed) &&
-                (!expanded || transform.TranslateY == 0), "SettingsExpander transition");
+                (!expanded || transform.TranslateY == 0), "SettingsExpander transition",
+            () => $"expected expanded={expanded}, actual={expander.IsExpanded}, size={expander.ActualSize}, " +
+                $"content={content.Visibility}, translateY={transform.TranslateY}");
         expander.UpdateLayout();
         await ui.YieldToRenderAsync();
     }
