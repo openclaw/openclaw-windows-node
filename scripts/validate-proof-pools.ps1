@@ -318,7 +318,13 @@ function Get-ConstantStringConcatenation {
         return $null
     }
     if ($Expression -is [System.Management.Automation.Language.ParenExpressionAst]) {
-        $elements = @($Expression.Pipeline.PipelineElements)
+        # An assignment or a pipeline chain is not a constant string. Read
+        # PipelineElements only for a plain expression pipeline.
+        $pipeline = $Expression.Pipeline
+        if ($pipeline -isnot [System.Management.Automation.Language.PipelineAst]) {
+            return $null
+        }
+        $elements = @($pipeline.PipelineElements)
         if ($elements.Count -ne 1 -or
             $elements[0] -isnot [System.Management.Automation.Language.CommandExpressionAst]) {
             return $null
@@ -338,6 +344,21 @@ function Get-ConstantStringConcatenation {
         return $left + $right
     }
     return $null
+}
+
+function Test-InsideLargerConstantConcatenation {
+    param($Expression)
+
+    $node = $Expression.Parent
+    while ($null -ne $node) {
+        if ($node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+            $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus -and
+            $null -ne (Get-ConstantStringConcatenation $node)) {
+            return $true
+        }
+        $node = $node.Parent
+    }
+    return $false
 }
 
 function Test-MentionsRawTestTool {
@@ -805,12 +826,9 @@ foreach ($pool in $inventory.pools) {
                     $node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
                     $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus
                 }, $true))) {
-                    # A nested plus such as 'ms' + 'build' is only the left side of
-                    # 'ms' + 'build' + 'Notes.log'. Judge the finished string.
-                    $parent = $binary.Parent
-                    if ($parent -is [System.Management.Automation.Language.BinaryExpressionAst] -and
-                        $parent.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus -and
-                        $null -ne (Get-ConstantStringConcatenation $parent)) {
+                    # Grouping parentheses sit between nested plus nodes. Skip a piece
+                    # when a larger constant concatenation contains it.
+                    if (Test-InsideLargerConstantConcatenation $binary) {
                         continue
                     }
                     $joined = Get-ConstantStringConcatenation $binary

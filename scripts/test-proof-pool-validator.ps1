@@ -473,6 +473,9 @@ try {
         "Get-Item -LiteralPath 'C:\artifacts\MS+Build.log'",
         'Get-Item -LiteralPath "C:\artifacts\VSTest''+''.console.log"',
         "Get-Item -LiteralPath ('C:\artifacts\ms' + 'build' + 'Notes.log')",
+        "Get-Item -LiteralPath (('C:\artifacts\ms' + 'build') + 'Notes.log')",
+        'Write-Output (''Status: '' + ($state = ''ready''))',
+        'Write-Output (''Status: '' + ($true && $false))',
         "''"
     )
     for ($index = 0; $index -lt $ordinaryHostCommands.Count; $index++) {
