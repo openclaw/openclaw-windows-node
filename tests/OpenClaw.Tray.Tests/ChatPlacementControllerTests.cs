@@ -915,22 +915,78 @@ public sealed class ChatPlacementControllerTests
     }
 
     [Theory]
-    [InlineData(null, """[{ "id": "shared", "provider": "openai", "thinkingLevels": [{ "id": "low", "label": "Low" }] }]""")]
-    [InlineData(null, """[{ "id": "shared", "provider": "openai" }]""")]
-    [InlineData("main", """[{ "id": "shared", "provider": "openai", "thinkingLevels": [{ "id": "high", "label": "High" }] }]""")]
-    public async Task LocalDraft_DefaultAgentChangingDropsAnEffortNoLongerKnownToBeSupported(string? agentId, string reloaded)
+    [InlineData(null, "research", """[{ "id": "shared", "provider": "openai", "thinkingLevels": [{ "id": "low", "label": "Low" }] }]""", null)]
+    [InlineData(null, "research", """[{ "id": "shared", "provider": "openai", "thinkingLevels": [] }]""", null)]
+    [InlineData("main", "main", """[{ "id": "shared", "provider": "openai", "thinkingLevels": [{ "id": "low", "label": "Low" }] }]""", null)]
+    [InlineData("main", "main", """[{ "id": "shared", "provider": "openai" }]""", "high")]
+    [InlineData("main", "research", """[{ "id": "shared", "provider": "openai", "thinkingLevels": [{ "id": "low", "label": "Low" }] }]""", "high")]
+    public async Task LocalDraft_ReloadedModelListDropsOnlyAnEffortKnownToBeUnsupported(
+        string? agentId, string defaultAgentId, string reloaded, string? expected)
     {
-        // The Gateway's default agent and its model list can change when the connection restarts.
+        // The Gateway's default agent and its model list can change when the connection restarts. The Gateway omits
+        // levels it does not know, and a list that describes another agent says nothing about this chat's agent.
         using var context = new Context();
         var draft = StartEffortDraft(context, ChatDraft.Create(agentId, useGatewayDefaultAgent: agentId is null));
         context.Composer.SetModel("openai/shared");
         context.Composer.SetThinkingLevel("high");
         Assert.Equal("high", draft.ThinkingLevel);
 
-        RenderDraft(context, draft, "research", ParseCatalog(reloaded));
+        RenderDraft(context, draft, defaultAgentId, ParseCatalog(reloaded));
         context.Vm.SetDraft("first");
         Assert.True(await context.Composer.SendAsync());
-        Assert.Null(context.Port.LastDraftOptionsCall!.Value.Patch.ThinkingLevel.Value);
+        Assert.Equal(expected, context.Port.LastDraftOptionsCall!.Value.Patch.ThinkingLevel.Value);
+    }
+
+    /// <summary>The model list between a disconnect and its reload: same models, levels cleared.</summary>
+    private static ChatModelChoice[] CatalogAfterDisconnect() =>
+        [.. EffortCatalog.Select(choice => choice with { ThinkingContext = null, Reasoning = null })];
+
+    [Fact]
+    public async Task LocalDraft_SendBeforeTheModelListReloadsKeepsTheChosenEffort()
+    {
+        using var context = new Context();
+        var draft = StartEffortDraft(context);
+        context.Composer.SetModel("openai/shared");
+        context.Composer.SetThinkingLevel("high");
+
+        RenderDraft(context, draft, catalog: CatalogAfterDisconnect());
+        context.Vm.SetDraft("first");
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal("high", context.Port.LastDraftOptionsCall!.Value.Patch.ThinkingLevel.Value);
+        Assert.Equal(1, context.Port.SendMessageCallCount);
+    }
+
+    [Fact]
+    public async Task LocalDraft_RetryBeforeTheModelListReloadsKeepsTheChosenEffort()
+    {
+        using var context = new Context();
+        context.Port.SendFailureOutcome = ChatSendOutcome.DefinitivelyRejected;
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(false);
+        var draft = new ChatDraft(Key, "main");
+        context.Composer.RegisterDraft(draft);
+        void RenderCreated(ThinkingContext? session, IReadOnlyList<ChatModelChoice> catalog) =>
+            context.Session.ApplyInputs(Inputs() with
+            {
+                CurrentThread = draft.Project(Inputs().CurrentThread with { ThinkingContext = session }, "main"),
+                ModelChoices = catalog,
+                PlacementDraft = draft
+            });
+
+        RenderCreated(null, EffortCatalog);
+        context.Vm.SetDraft("first");
+        Assert.False(await context.Composer.SendAsync());
+        // The session now exists and reports its own levels.
+        RenderCreated(new(new("openai", "shared"), new([new("high", "High")])), EffortCatalog);
+        context.Composer.SetThinkingLevel("high");
+        Assert.Equal("high", draft.ThinkingLevel);
+
+        RenderCreated(null, CatalogAfterDisconnect());
+        context.Port.SendMessageGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Port.SendMessageGate.SetResult(true);
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal("high", context.Port.LastDraftOptionsCall!.Value.Patch.ThinkingLevel.Value);
+        Assert.Equal(2, context.Port.SendMessageCallCount);
     }
 
     [Fact]
