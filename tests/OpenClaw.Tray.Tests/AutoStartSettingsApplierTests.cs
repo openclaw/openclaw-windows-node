@@ -6,34 +6,6 @@ namespace OpenClaw.Tray.Tests;
 
 public sealed class AutoStartSettingsApplierTests
 {
-    [Theory]
-    [InlineData("missing")]
-    [InlineData("invalid")]
-    [InlineData("locked")]
-    [InlineData("unsaved-off")]
-    public async Task RetryRemoval_RequiresReadableCommittedOff(string scenario)
-    {
-        using var temp = new TempDir();
-        var file = Path.Combine(temp.Path, "settings.json");
-        if (scenario == "invalid") File.WriteAllText(file, "{");
-        var settings = new SettingsManager(temp.Path);
-        if (scenario == "unsaved-off") settings.SaveOrThrow();
-        settings.AutoStart = false;
-        if (scenario == "locked") settings.SaveOrThrow();
-        var before = File.Exists(file) ? File.ReadAllBytes(file) : null;
-        using var gate = new SemaphoreSlim(1, 1);
-        var calls = 0;
-        using (scenario == "locked" ? File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None) : null)
-        {
-            Assert.False(await AutoStartSettingsApplier.RetryRemovalAsync(gate, settings.ReadAutoStartForRetry,
-                _ => { calls++; return Task.CompletedTask; }));
-        }
-        Assert.Equal(0, calls);
-        Assert.False(settings.HasPersistenceConflict);
-        Assert.Equal(before, File.Exists(file) ? File.ReadAllBytes(file) : null);
-        Assert.Equal(1, gate.CurrentCount);
-    }
-
     [Fact]
     public async Task PersistenceConflict_LeavesThePreviousPreferenceAndDoesNotApplyWindows()
     {
@@ -99,51 +71,20 @@ public sealed class AutoStartSettingsApplierTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Recovery_DoesNotOverwriteAChangedPreferenceWhileQueryingWindows(bool firstSaveFails)
-    {
-        var preference = false;
-        var recovery = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var writes = 0;
-        var toggle = AutoStartSettingsApplier.ApplyToggleAsync(true, () => preference,
-            enabled =>
-            {
-                if (++writes == 1 && firstSaveFails) throw new IOException("Save failed");
-                preference = enabled;
-            },
-            _ => throw new IOException("Windows unavailable"), _ => recovery.Task);
-        Assert.False(toggle.IsCompleted);
-        var newer = !preference;
-        preference = newer;
-        recovery.SetResult(!newer);
-        Assert.False(await toggle);
-        Assert.Equal(newer, preference);
-        Assert.Equal(1, writes);
-    }
-
-    [Theory]
-    [InlineData(false, true, false)] // No committed Off to keep.
-    [InlineData(false, false, true)]  // Packaged Windows state remains authoritative.
-    [InlineData(true, false, false)] // Failed unpackaged On.
-    public async Task FailedToggle_StillPersistsRequiredRecovery(
-        bool requested, bool firstSaveFails, bool recovered)
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task FailedToggle_StillPersistsRequiredRecovery(bool requested, bool recovered)
     {
         var writes = new List<bool>();
         var applied = false;
         var preference = !requested;
         var result = await AutoStartSettingsApplier.ApplyToggleAsync(requested, () => preference,
-            value =>
-            {
-                writes.Add(value);
-                if (firstSaveFails && writes.Count == 1) throw new IOException("Save failed");
-                preference = value;
-            },
+            value => { writes.Add(value); preference = value; },
             _ => { applied = true; throw new InvalidOperationException("Windows refused"); },
             _ => Task.FromResult(recovered));
 
         Assert.False(result);
-        Assert.Equal(!firstSaveFails, applied);
+        Assert.True(applied);
         Assert.Equal([requested, recovered], writes);
     }
 

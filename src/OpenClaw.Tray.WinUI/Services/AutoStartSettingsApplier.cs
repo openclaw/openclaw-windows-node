@@ -12,12 +12,9 @@ internal static class AutoStartSettingsApplier
     internal static async Task<bool> ApplyToggleAsync(bool requested, Func<bool> readPreference,
         Action<bool> persist, Func<bool, Task> apply, Func<Exception, Task<bool>> resolveFailure)
     {
-        var previous = readPreference();
-        var persisted = false;
         try
         {
             persist(requested);
-            persisted = true;
             await apply(requested);
             return readPreference() == requested;
         }
@@ -25,13 +22,8 @@ internal static class AutoStartSettingsApplier
         {
             Logger.Error($"ApplyAutoStart failed: {ex.Message}");
             var recovered = await resolveFailure(ex);
-            // Only write a real correction. In particular, unpackaged removal
-            // keeps the committed Off and must not replay it over a newer On.
-            var current = readPreference();
-            var shouldPersist = persisted
-                ? AutoStartReconciliation.ShouldPersistReconciledValue(requested, current, recovered)
-                : current == previous;
-            if (!shouldPersist)
+            // Replaying Off could overwrite a newer On while Windows was busy.
+            if (recovered == requested)
                 return false;
 
             try { persist(recovered); }
@@ -57,23 +49,6 @@ internal static class AutoStartSettingsApplier
         }
 
         InstallerStartupShortcut.RemoveAfter(RemoveRegistration, startupDirectory, displayName);
-    }
-
-    // Retry is not a new preference. Recheck Off after waiting for the gate
-    // and after the OS write, without saving or triggering a settings refresh.
-    internal static async Task<bool> RetryRemovalAsync(SemaphoreSlim mutationGate,
-        Func<bool> readPreference, Func<bool, Task> apply)
-    {
-        try
-        {
-            await ApplyExplicitAsync(mutationGate, false, readPreference, apply, CancellationToken.None);
-            return true;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
-        {
-            Logger.Warn($"Startup removal retry did not complete: {ex.Message}");
-            return false;
-        }
     }
 
     internal static async Task ApplyExplicitAsync(SemaphoreSlim mutationGate, bool requested,

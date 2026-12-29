@@ -49,11 +49,8 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
     private bool _followGatewayTheme;
 
     private bool _autoStart;
-    private bool _committedAutoStart;
     private bool _autoStartRemovalFailed;
-    private int _autoStartRevision;
     private int _removalCheckRevision;
-    private bool _retryingRemoval;
     private bool _globalHotkeyEnabled;
     private bool _useLegacyWebChat;
     private bool _showNotifications;
@@ -123,37 +120,12 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         private set => SetField(ref _autoStartRemovalFailed, value);
     }
 
-    public async Task RetryAutoStartRemovalAsync()
-    {
-        if (!AutoStartRemovalFailed || _retryingRemoval || AutoStart) return;
-        if (_store.Current.AutoStart)
-        {
-            LoadCurrentFromStore();
-            return;
-        }
-        _retryingRemoval = true;
-        var revision = ++_autoStartRevision;
-        try
-        {
-            var removed = await _appCommands.RetryAutoStartRemovalAsync();
-            if (revision != _autoStartRevision || !IsActive) return;
-            if (_store.Current.AutoStart)
-                LoadCurrentFromStore();
-            else if (!removed)
-                await CheckAutoStartRemovalAsync();
-            else
-                AutoStartRemovalFailed = false;
-        }
-        finally { _retryingRemoval = false; }
-    }
-
     private async Task CheckAutoStartRemovalAsync()
     {
         if (AutoStart || _appCommands.CheckAutoStartRemovalPending is not { } check) return;
-        var revision = _autoStartRevision;
         var checkRevision = ++_removalCheckRevision;
         var pending = await check();
-        if (IsActive && revision == _autoStartRevision && checkRevision == _removalCheckRevision
+        if (IsActive && checkRevision == _removalCheckRevision
             && !AutoStart && !_store.Current.AutoStart)
             AutoStartRemovalFailed = pending;
     }
@@ -164,12 +136,10 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
 
     private async Task ApplyAutoStartAsync(bool value)
     {
-        var revision = ++_autoStartRevision;
+        _removalCheckRevision++;
         var applied = await _appCommands.ApplyAutoStart(_origin, value);
-        if (revision != _autoStartRevision || IsDisposed) return;
-        // The store may already have a newer On whose UI notification is queued.
-        var removal = !value && _appCommands.CheckAutoStartRemovalPending is not null;
-        if (applied && !(removal && _store.Current.AutoStart))
+        if (IsDisposed) return;
+        if (applied)
         {
             AutoStartRemovalFailed = false;
             RaiseSaved();
@@ -177,7 +147,7 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         }
 
         LoadCurrentFromStore();
-        if (removal && !AutoStart)
+        if (!value && !AutoStart && _appCommands.CheckAutoStartRemovalPending is not null)
             AutoStartRemovalFailed = true;
         else if (value && !AutoStart)
             await CheckAutoStartRemovalAsync();
@@ -579,7 +549,7 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
     public void Deactivate()
     {
         IsActive = false;
-        _autoStartRevision++;
+        _removalCheckRevision++;
         if (_subscribed)
         {
             _store.Changed -= OnStoreChanged;
@@ -605,18 +575,13 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
             return;
         }
 
-        // AutoStart is optimistic while a toggle waits for the Windows gate.
-        // An unrelated save carrying the previous value is not a newer toggle.
-        var autoStartChanged = _committedAutoStart != e.Snapshot.AutoStart;
+        var autoStartChanged = AutoStart != e.Snapshot.AutoStart;
         if (ApplySettingsSnapshotIfCurrent(e.Snapshot))
         {
             if (!ReferenceEquals(e.Origin, _origin))
             {
                 if (autoStartChanged)
-                {
-                    _autoStartRevision++;
                     _ = CheckAutoStartRemovalAsync();
-                }
                 ExternalChanged?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -663,7 +628,6 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         _loading = true;
         try
         {
-            _committedAutoStart = s.AutoStart;
             SetField(ref _autoStart, s.AutoStart, nameof(AutoStart));
             if (s.AutoStart)
                 AutoStartRemovalFailed = false;

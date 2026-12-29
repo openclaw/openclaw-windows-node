@@ -12,10 +12,6 @@ namespace OpenClaw.Tray.Tests.Presentation;
 /// </summary>
 public sealed class SettingsPageViewModelTests
 {
-    private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(
-        int.TryParse(Environment.GetEnvironmentVariable("OPENCLAW_STARTUP_TEST_TIMEOUT_SECONDS"), out var seconds)
-            && seconds > 0 ? seconds : 30);
-
     private static SettingsPageViewModel NewVm(
         out SettingsManager settings,
         out FakeAppCommands appCommands,
@@ -188,14 +184,13 @@ public sealed class SettingsPageViewModelTests
         settings.SaveOrThrow();
         using var store = new SettingsStore(settings, dispatcher);
         var checks = 0;
-        var attempts = 0;
         var writes = 0;
         var commands = new SelfWritingAppCommands(store)
         {
             CheckAutoStartRemovalPending = () => Task.FromResult(++checks == 1 || stillRegistered),
             ApplyToggle = (origin, requested) => AutoStartSettingsApplier.ApplyToggleAsync(
                 requested, () => settings.AutoStart,
-                enabled => { attempts++; store.Update(origin, edit => edit.AutoStart = enabled); },
+                enabled => store.Update(origin, edit => edit.AutoStart = enabled),
                 _ => { writes++; return Task.CompletedTask; }, _ => Task.FromResult(true)),
         };
         using var vm = new SettingsPageViewModel(store, commands);
@@ -206,7 +201,6 @@ public sealed class SettingsPageViewModelTests
         var other = new SettingsManager(temp.Path) { NotifyBuild = !settings.NotifyBuild };
         other.SaveOrThrow();
         vm.AutoStart = true;
-        Assert.Equal(2, attempts);
         Assert.True(settings.HasPersistenceConflict);
         Assert.False(new SettingsManager(temp.Path).AutoStart);
         Assert.False(vm.AutoStart);
@@ -217,7 +211,7 @@ public sealed class SettingsPageViewModelTests
     }
 
     [Fact]
-    public async Task AutoStart_UnconfirmedOffSurfacesRetryEvenWhenOffWasSaved()
+    public void AutoStart_UnconfirmedOffWarnsWithoutFlashingSavedOnReopen()
     {
         using var temp = new TempDir();
         using var dispatcher = new RecordingUiDispatcher();
@@ -247,245 +241,8 @@ public sealed class SettingsPageViewModelTests
         using var reopened = new SettingsPageViewModel(store, commands);
         reopened.Activate(null);
         Assert.True(reopened.AutoStartRemovalFailed);
-        reopened.SavedIndicated += (_, _) => saved++;
-
-        await reopened.RetryAutoStartRemovalAsync();
-        Assert.True(reopened.AutoStartRemovalFailed);
-        Assert.Equal(0, saved);
-
-        commands.AutoStartResult = true;
-        await reopened.RetryAutoStartRemovalAsync();
-        Assert.False(reopened.AutoStartRemovalFailed);
-        Assert.False(new SettingsManager(temp.Path).AutoStart);
-        Assert.Equal(1, store.Current.Version); // Only the original toggle saved.
-        Assert.Equal(0, saved);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AutoStart_RetryChecksDiskAfterAdmissionWithoutSaving(bool otherWriterEnabled)
-    {
-        using var temp = new TempDir();
-        using var dispatcher = new RecordingUiDispatcher();
-        var settings = new SettingsManager(temp.Path) { AutoStart = false };
-        settings.SaveOrThrow();
-        using var store = new SettingsStore(settings, dispatcher);
-        using var gate = new SemaphoreSlim(0, 1);
-        var removals = 0;
-        var commands = new SelfWritingAppCommands(store)
-        {
-            CheckAutoStartRemovalPending = () => Task.FromResult(true),
-            RetryRemoval = () => AutoStartSettingsApplier.RetryRemovalAsync(gate, settings.ReadAutoStartForRetry,
-                _ => { removals++; return Task.CompletedTask; }),
-        };
-        using var vm = new SettingsPageViewModel(store, commands);
-        vm.Activate(null);
-        Assert.True(vm.AutoStartRemovalFailed);
-        var retry = vm.RetryAutoStartRemovalAsync();
-        Assert.False(retry.IsCompleted);
-        if (otherWriterEnabled)
-            new SettingsManager(temp.Path) { AutoStart = true }.SaveOrThrow();
-        var file = Path.Combine(temp.Path, "settings.json");
-        var before = File.ReadAllBytes(file);
-        gate.Release();
-        await retry.WaitAsync(StartupTimeout);
-        Assert.Equal(otherWriterEnabled ? 0 : 1, removals);
-        Assert.Equal(otherWriterEnabled, settings.HasPersistenceConflict);
-        Assert.Equal(otherWriterEnabled, vm.AutoStartRemovalFailed);
-        Assert.Equal(before, File.ReadAllBytes(file));
         Assert.Equal(1, store.Current.Version);
-        Assert.Equal(1, gate.CurrentCount);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AutoStart_ConcurrentWriterDuringRemovalIsNotBlockedAndWarningTracksWindows(bool stillRegistered)
-    {
-        using var temp = new TempDir();
-        using var dispatcher = new RecordingUiDispatcher();
-        var settings = new SettingsManager(temp.Path) { AutoStart = false };
-        settings.SaveOrThrow();
-        using var store = new SettingsStore(settings, dispatcher);
-        using var gate = new SemaphoreSlim(1, 1);
-        var registered = true;
-        var commands = new SelfWritingAppCommands(store)
-        {
-            CheckAutoStartRemovalPending = () => Task.FromResult(registered),
-            RetryRemoval = () => AutoStartSettingsApplier.RetryRemovalAsync(gate, settings.ReadAutoStartForRetry,
-                async _ =>
-                {
-                    // An independent thread must be able to take the file lease
-                    // before this simulated Windows operation can finish.
-                    await Task.Run(() =>
-                    {
-                        var other = new SettingsManager(temp.Path) { NotifyBuild = !settings.NotifyBuild };
-                        other.SaveOrThrow();
-                    }).WaitAsync(StartupTimeout);
-                    registered = stillRegistered;
-                }),
-        };
-        using var vm = new SettingsPageViewModel(store, commands);
-        vm.Activate(null);
-        Assert.True(vm.AutoStartRemovalFailed);
-        await vm.RetryAutoStartRemovalAsync().WaitAsync(StartupTimeout);
-        Assert.True(settings.HasPersistenceConflict);
-        Assert.Equal(stillRegistered, vm.AutoStartRemovalFailed);
-        Assert.Equal(1, store.Current.Version);
-        Assert.NotEqual(settings.NotifyBuild, new SettingsManager(temp.Path).NotifyBuild);
-        Assert.Equal(1, gate.CurrentCount);
-    }
-
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task AutoStart_RetryQueuedBehindRefreshOnlyRemovesWhileOff(bool newerOn, bool queueNotification)
-    {
-        using var temp = new TempDir();
-        using var dispatcher = new RecordingUiDispatcher();
-        var settings = new SettingsManager(temp.Path) { AutoStart = false };
-        settings.SaveOrThrow();
-        using var store = new SettingsStore(settings, dispatcher);
-        using var gate = new SemaphoreSlim(1, 1);
-        var removals = new List<bool>();
-        var commands = new SelfWritingAppCommands(store)
-        {
-            CheckAutoStartRemovalPending = () => Task.FromResult(true),
-            RetryRemoval = () => AutoStartSettingsApplier.RetryRemovalAsync(gate, settings.ReadAutoStartForRetry,
-                enabled => { removals.Add(enabled); return Task.CompletedTask; }),
-        };
-        using var vm = new SettingsPageViewModel(store, commands);
-        vm.Activate(null);
-        var saved = 0;
-        vm.SavedIndicated += (_, _) => saved++;
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var refresh = AutoStartSettingsApplier.ApplyLatestAsync(gate, () => settings.AutoStart, _ => release.Task);
-        var retry = vm.RetryAutoStartRemovalAsync();
-        try
-        {
-            Assert.False(retry.IsCompleted);
-            if (newerOn)
-            {
-                dispatcher.HasThreadAccess = !queueNotification;
-                dispatcher.RunEnqueuedImmediately = false;
-                settings.AutoStart = true;
-                settings.Save();
-            }
-        }
-        finally { release.SetResult(); }
-        await Task.WhenAll(refresh, retry).WaitAsync(StartupTimeout);
-
-        if (newerOn) Assert.Empty(removals);
-        else Assert.False(Assert.Single(removals));
-        Assert.Equal(1, gate.CurrentCount);
-        Assert.Equal(newerOn, new SettingsManager(temp.Path).AutoStart);
-        Assert.Equal(newerOn, vm.AutoStart);
-        Assert.Equal(newerOn ? 2 : 1, store.Current.Version);
-        Assert.False(vm.AutoStartRemovalFailed);
         Assert.Equal(0, saved);
-    }
-
-    [Fact]
-    public async Task AutoStart_RetryDoesNotSupersedeAnExplicitOnWaitingToSave()
-    {
-        using var temp = new TempDir();
-        using var dispatcher = new RecordingUiDispatcher();
-        var settings = new SettingsManager(temp.Path) { AutoStart = false };
-        using var store = new SettingsStore(settings, dispatcher);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var saved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var commands = new SelfWritingAppCommands(store)
-        {
-            CheckAutoStartRemovalPending = () => Task.FromResult(true),
-            ApplyToggle = async (origin, value) =>
-            {
-                await release.Task;
-                store.Update(origin, edit => edit.AutoStart = value);
-                return true;
-            },
-            RetryRemoval = () => throw new InvalidOperationException("Retry must not override the pending On"),
-        };
-        using var vm = new SettingsPageViewModel(store, commands);
-        vm.Activate(null);
-        vm.SavedIndicated += (_, _) => saved.SetResult();
-        Assert.True(vm.AutoStartRemovalFailed);
-        vm.AutoStart = true;
-        Assert.False(store.Current.AutoStart);
-        try { await vm.RetryAutoStartRemovalAsync(); }
-        finally { release.SetResult(); }
-        await saved.Task.WaitAsync(StartupTimeout);
-        Assert.True(new SettingsManager(temp.Path).AutoStart);
-        Assert.False(vm.AutoStartRemovalFailed);
-    }
-
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task AutoStart_NewerOnSuppressesLateRemovalWarningAndRetry(bool queueNotification, bool succeeds)
-    {
-        using var temp = new TempDir();
-        using var dispatcher = new RecordingUiDispatcher();
-        var settings = new SettingsManager(temp.Path) { AutoStart = false };
-        settings.SaveOrThrow();
-        using var store = new SettingsStore(settings, dispatcher);
-        using var gate = new SemaphoreSlim(1, 1);
-        var removal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var calls = 0;
-        var commands = new SelfWritingAppCommands(store)
-        {
-            RetryRemoval = () => AutoStartSettingsApplier.RetryRemovalAsync(gate, settings.ReadAutoStartForRetry,
-                _ => { calls++; return removal.Task; }),
-            CheckAutoStartRemovalPending = () => Task.FromResult(true),
-        };
-        using var vm = new SettingsPageViewModel(store, commands);
-        vm.Activate(null);
-        var saved = 0;
-        vm.SavedIndicated += (_, _) => saved++;
-        Assert.True(vm.AutoStartRemovalFailed);
-        var retry = vm.RetryAutoStartRemovalAsync();
-        Assert.False(retry.IsCompleted);
-        Assert.Equal(1, calls);
-        dispatcher.HasThreadAccess = !queueNotification;
-        dispatcher.RunEnqueuedImmediately = false;
-        settings.AutoStart = true;
-        settings.Save();
-        if (succeeds) removal.SetResult();
-        else removal.SetException(new AutoStartRefusedException("Task survived"));
-        await retry;
-        Assert.True(vm.AutoStart);
-        Assert.False(vm.AutoStartRemovalFailed);
-        Assert.Equal(0, saved);
-        dispatcher.FlushPending();
-        await vm.RetryAutoStartRemovalAsync();
-        Assert.Equal(1, calls);
-        Assert.True(new SettingsManager(temp.Path).AutoStart);
-        Assert.Equal(2, store.Current.Version);
-    }
-
-    [Fact]
-    public async Task AutoStart_QueuedOnMakesTheExistingRetryInert()
-    {
-        using var temp = new TempDir();
-        using var dispatcher = new RecordingUiDispatcher { HasThreadAccess = false, RunEnqueuedImmediately = false };
-        var settings = new SettingsManager(temp.Path) { AutoStart = false };
-        using var store = new SettingsStore(settings, dispatcher);
-        var commands = new SelfWritingAppCommands(store) { CheckAutoStartRemovalPending = () => Task.FromResult(true) };
-        using var vm = new SettingsPageViewModel(store, commands);
-        vm.Activate(null);
-        Assert.True(vm.AutoStartRemovalFailed);
-        settings.AutoStart = true;
-        settings.Save();
-        await vm.RetryAutoStartRemovalAsync();
-        Assert.True(vm.AutoStart);
-        Assert.False(vm.AutoStartRemovalFailed);
-        dispatcher.FlushPending();
-        Assert.True(vm.AutoStart);
-        Assert.False(vm.AutoStartRemovalFailed);
-        Assert.True(new SettingsManager(temp.Path).AutoStart);
-        Assert.Equal(1, store.Current.Version);
     }
 
     [Fact]

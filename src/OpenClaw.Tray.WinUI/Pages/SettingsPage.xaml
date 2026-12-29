@@ -58,13 +58,7 @@
 
                 <InfoBar x:Uid="SettingsPage_AutoStartRemovalFailed"
                          IsOpen="{Binding AutoStartRemovalFailed, Mode=OneWay}"
-                         Severity="Warning" IsClosable="False">
-                    <InfoBar.ActionButton>
-                        <Button x:Uid="SettingsPage_RetryAutoStartRemoval"
-                                AutomationProperties.AutomationId="SettingsPageRetryAutoStartRemoval"
-                                Click="RetryAutoStartRemoval_Click"/>
-                    </InfoBar.ActionButton>
-                </InfoBar>
+                         Severity="Warning" IsClosable="False"/>
 
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"

@@ -69,15 +69,6 @@ public sealed partial class SettingsPage : Page
 
     private void OnViewModelSavedIndicated(object? sender, EventArgs e) => ShowSavedIndicator();
 
-    private void RetryAutoStartRemoval_Click(object sender, RoutedEventArgs e)
-    {
-        if (_viewModel is { } viewModel)
-            AsyncEventHandlerGuard.Run(
-                viewModel.RetryAutoStartRemovalAsync,
-                new OpenClawTray.AppLogger(),
-                nameof(RetryAutoStartRemoval_Click));
-    }
-
     /// <summary>
     /// The gateway management section is view-owned (not settings-bound), so it must be refreshed
     /// when settings change from another source, matching the page's previous live-refresh behavior.

@@ -3715,7 +3715,6 @@ MXC n'a pas pu être vérifié. Les commandes sont bloquées. Réparez l'install
     <value>Outils de développement</value>
   </data>
   <data name="SettingsPage_AutoStartRemovalFailed.Message" xml:space="preserve"><value>Windows n’a pas pu confirmer la désactivation du démarrage automatique. OpenClaw peut encore démarrer à l’ouverture de session.</value></data>
-  <data name="SettingsPage_RetryAutoStartRemoval.Content" xml:space="preserve"><value>Réessayer de désactiver</value></data>
   <data name="SettingsRow_AutoStart_Header.Text" xml:space="preserve">
     <value>Démarrer avec Windows</value>
   </data>

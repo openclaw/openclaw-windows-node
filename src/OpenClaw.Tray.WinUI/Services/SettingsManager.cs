@@ -808,37 +808,13 @@ public class SettingsManager
         }
     }
 
-    // Retry has no save, so it must independently reject stale removal intent.
-    // Release both locks before notifying the UI or calling Windows.
-    internal bool ReadAutoStartForRetry()
-    {
-        lock (_saveLock)
-        {
-            using var lease = PersistenceFileLease.Acquire(_settingsFilePath);
-            var current = ReadCurrentSettingsJson();
-            if (current == _persistedJson)
-            {
-                if (AutoStart) return true;
-                if (SettingsData.FromJson(current)?.AutoStart == false) return false;
-                throw new InvalidOperationException("The saved startup preference could not be confirmed as Off.");
-            }
-            _hasPersistenceConflict = true;
-        }
-
-        NotifyPersistenceStateChanged();
-        throw new SettingsPersistenceConflictException();
-    }
-
-    private string? ReadCurrentSettingsJson() =>
-        File.Exists(_settingsFilePath) ? File.ReadAllText(_settingsFilePath) : null;
-
     private SettingsSnapshot SaveCore()
     {
         lock (_saveLock)
         {
             using (PersistenceFileLease.Acquire(_settingsFilePath))
             {
-            var current = ReadCurrentSettingsJson();
+            var current = File.Exists(_settingsFilePath) ? File.ReadAllText(_settingsFilePath) : null;
             if (current != _persistedJson)
                 throw new SettingsPersistenceConflictException();
             Directory.CreateDirectory(_settingsDirectory);
