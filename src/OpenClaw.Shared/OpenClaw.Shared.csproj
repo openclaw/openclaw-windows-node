@@ -27,7 +27,7 @@
 
   <!-- Audio / Speech-to-Text (platform-agnostic components) -->
   <ItemGroup>
-    <PackageReference Include="Whisper.net" Version="1.9.1" />
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
   </ItemGroup>
