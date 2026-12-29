@@ -476,6 +476,13 @@ internal sealed partial class ChatComposerController : IDisposable
             return result.Succeeded;
         }
 
+        // The default agent or its model list may have changed since this effort was chosen. A rejected effort blocks the send.
+        if (draft?.ThinkingLevel is { } level && _vm.ThinkingProfile?.Levels?.Any(option => option.Id == level) != true)
+        {
+            draft.SetThinkingLevel(null);
+            DraftChanged?.Invoke();
+        }
+
         using var placementSend = _placement?.BeginSend(threadId);
         if (_placement is not null && placementSend is null)
             return false;

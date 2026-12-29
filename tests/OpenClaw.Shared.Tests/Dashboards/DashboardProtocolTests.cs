@@ -113,6 +113,17 @@ public class DashboardProtocolTests
         Assert.Equal(s_workMainDefaults, BoardSessionDefaults.FromHello(hello.RootElement));
     }
 
+    [Fact]
+    public void SessionDefaults_KeepTheGatewaysSelectionRequiredFlag()
+    {
+        // The Gateway then reports its first configured agent, which is not a default.
+        using var hello = JsonDocument.Parse("""
+            {"snapshot":{"sessionDefaults":{"defaultAgentId":"main","mainKey":"work","mainSessionKey":"agent:main:work","selectionRequired":true}}}
+            """);
+
+        Assert.Equal(s_workMainDefaults with { SelectionRequired = true }, BoardSessionDefaults.FromHello(hello.RootElement));
+    }
+
     [Theory]
     [InlineData("AGENT:Main:Dashboard:Ops", "agent:main:dashboard:ops", true)]
     [InlineData("agent:main:matrix:channel:!RoomA", "agent:main:matrix:channel:!rooma", false)]

@@ -685,21 +685,22 @@ public sealed class ChatPlacementControllerTests
     }
 
     /// <summary>Repeats the chat root's draft projection, which runs on every render.</summary>
-    private static void RenderDraft(Context context, ChatDraft draft) =>
-        context.Session.ApplyInputs(Inputs() with
+    private static void RenderDraft(Context context, ChatDraft draft, string? defaultAgentId = "main",
+        IReadOnlyList<ChatModelChoice>? catalog = null) =>
+        context.Session.ApplyInputs(Inputs(draft.Key) with
         {
-            CurrentThread = draft.Project(Inputs().CurrentThread),
-            ModelChoices = EffortCatalog,
-            PlacementRequiresCreation = true,
+            CurrentThread = draft.Project(Inputs(draft.Key).CurrentThread, defaultAgentId),
+            ModelChoices = catalog ?? EffortCatalog,
+            PlacementRequiresCreation = !draft.UsesGatewayDefaultAgent,
             PlacementDraft = draft
         });
 
-    private static ChatDraft StartEffortDraft(Context context)
+    private static ChatDraft StartEffortDraft(Context context, ChatDraft? draft = null, string? defaultAgentId = "main")
     {
-        var draft = new ChatDraft(Key, "main");
+        draft ??= new ChatDraft(Key, "main");
         context.Composer.RegisterDraft(draft);
-        context.Composer.DraftChanged += () => RenderDraft(context, draft);
-        RenderDraft(context, draft);
+        context.Composer.DraftChanged += () => RenderDraft(context, draft, defaultAgentId);
+        RenderDraft(context, draft, defaultAgentId);
         return draft;
     }
 
@@ -802,7 +803,7 @@ public sealed class ChatPlacementControllerTests
         {
             context.Session.ApplyInputs(Inputs() with
             {
-                CurrentThread = draft.Project(Inputs().CurrentThread with { ThinkingContext = session }),
+                CurrentThread = draft.Project(Inputs().CurrentThread with { ThinkingContext = session }, "main"),
                 ModelChoices = EffortCatalog,
                 SessionModelCatalogEligible = true,
                 PlacementDraft = draft
@@ -820,6 +821,116 @@ public sealed class ChatPlacementControllerTests
 
         await RenderCreated(new(new("openai", "scoped"), new([new("low", "Low")])));
         Assert.Equal(["low"], OfferedEfforts(context));
+    }
+
+    [Theory]
+    [InlineData("research", "main")]
+    [InlineData("main", "research")]
+    [InlineData("main", null)]
+    public async Task LocalDraft_ForAnAgentTheModelListDoesNotDescribeOffersNoEffortAndStillSends(
+        string agentId, string? defaultAgentId)
+    {
+        using var context = new Context();
+        StartEffortDraft(context, ChatDraft.Create(agentId), defaultAgentId);
+        context.Composer.SetModel("anthropic/claude-fable-5-2");
+        context.Composer.SetThinkingLevel("ultra");
+        var offered = OfferedEfforts(context);
+
+        // The Gateway checks the level against this agent's own runtime, which does not support it.
+        if (context.Vm.Inputs!.CurrentThread.ThinkingLevel is not null)
+        {
+            context.Port.PatchDraftOptionsGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            context.Port.PatchDraftOptionsGate.SetException(new InvalidOperationException("thinkingLevel is not supported"));
+        }
+        context.Vm.SetDraft("first");
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal(1, context.Port.SendMessageCallCount);
+        Assert.Empty(offered);
+        var patch = context.Port.LastDraftOptionsCall!.Value.Patch;
+        Assert.Equal("anthropic/claude-fable-5-2", patch.Model.Value);
+        Assert.False(patch.ThinkingLevel.IsSpecified);
+    }
+
+    [Theory]
+    [InlineData("""{"defaultId":"main","agents":[{"id":"main"}]}""", "main")]
+    [InlineData("""{"defaultId":"ops","agents":[{"id":"ops"},{"id":"main"}]}""", "ops")]
+    [InlineData(null, null)]
+    public async Task LocalDraft_ForTheWorkspacesOrdinaryAgentAppliesTheChosenEffort(string? roster, string? expectedAgentId)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(roster ?? "null");
+        System.Text.Json.JsonElement? data = roster is null ? null : document.RootElement;
+        var agentId = WorkspaceProjection.SelectedAgentId(data, WorkspaceProjection.Agents(data, []), null);
+        Assert.Equal(expectedAgentId, agentId);
+
+        using var context = new Context();
+        StartEffortDraft(context, ChatDraft.Create(agentId, useGatewayDefaultAgent: agentId is null), agentId);
+        context.Composer.SetModel("anthropic/claude-fable-5-2");
+        context.Composer.SetThinkingLevel("ultra");
+        context.Vm.SetDraft("first");
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal("ultra", context.Port.LastDraftOptionsCall!.Value.Patch.ThinkingLevel.Value);
+    }
+
+    [Fact]
+    public async Task LocalDraft_ChangingAgentStartsWithoutThePreviousAgentsEffort()
+    {
+        using var context = new Context();
+        var main = ChatDraft.Create("main");
+        var research = ChatDraft.Create("research");
+        context.Composer.RegisterDraft(main);
+        context.Composer.RegisterDraft(research);
+        RenderDraft(context, main);
+        context.Composer.SetModel("anthropic/claude-fable-5-2");
+        RenderDraft(context, main);
+        context.Composer.SetThinkingLevel("ultra");
+
+        RenderDraft(context, research);
+        context.Composer.SetModel("anthropic/claude-fable-5-2");
+        RenderDraft(context, research);
+        context.Composer.SetThinkingLevel("ultra");
+        context.Vm.SetDraft("for research");
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal(research.Key, context.Port.LastDraftOptionsCall!.Value.ThreadId);
+        Assert.False(context.Port.LastDraftOptionsCall.Value.Patch.ThinkingLevel.IsSpecified);
+
+        RenderDraft(context, main);
+        context.Vm.SetDraft("for main");
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Equal(main.Key, context.Port.LastDraftOptionsCall!.Value.ThreadId);
+        Assert.Equal("ultra", context.Port.LastDraftOptionsCall.Value.Patch.ThinkingLevel.Value);
+    }
+
+    [Theory]
+    [InlineData("main", "medium,ultra")]
+    [InlineData("research", "")]
+    public void LocalDraft_DefaultAgentArrivingLaterEnablesEffortOnlyForThatAgent(string agentId, string offered)
+    {
+        using var context = new Context();
+        var draft = StartEffortDraft(context, ChatDraft.Create(agentId), defaultAgentId: null);
+        context.Composer.SetModel("anthropic/claude-fable-5-2");
+        Assert.Empty(OfferedEfforts(context));
+
+        RenderDraft(context, draft, "main");
+        Assert.Equal(offered, string.Join(',', OfferedEfforts(context)));
+    }
+
+    [Theory]
+    [InlineData(null, """[{ "id": "shared", "provider": "openai", "thinkingLevels": [{ "id": "low", "label": "Low" }] }]""")]
+    [InlineData(null, """[{ "id": "shared", "provider": "openai" }]""")]
+    [InlineData("main", """[{ "id": "shared", "provider": "openai", "thinkingLevels": [{ "id": "high", "label": "High" }] }]""")]
+    public async Task LocalDraft_DefaultAgentChangingDropsAnEffortNoLongerKnownToBeSupported(string? agentId, string reloaded)
+    {
+        // The Gateway's default agent and its model list can change when the connection restarts.
+        using var context = new Context();
+        var draft = StartEffortDraft(context, ChatDraft.Create(agentId, useGatewayDefaultAgent: agentId is null));
+        context.Composer.SetModel("openai/shared");
+        context.Composer.SetThinkingLevel("high");
+        Assert.Equal("high", draft.ThinkingLevel);
+
+        RenderDraft(context, draft, "research", ParseCatalog(reloaded));
+        context.Vm.SetDraft("first");
+        Assert.True(await context.Composer.SendAsync());
+        Assert.Null(context.Port.LastDraftOptionsCall!.Value.Patch.ThinkingLevel.Value);
     }
 
     [Fact]
@@ -1804,14 +1915,14 @@ public sealed class ChatPlacementControllerTests
         };
         var draft = new ChatDraft(Key, "main");
 
-        var untouched = draft.Project(thread);
+        var untouched = draft.Project(thread, "main");
         Assert.Null(untouched.Model);
         Assert.Null(untouched.ModelProvider);
         Assert.Null(untouched.ThinkingLevel);
 
         draft.SetModel("selected-model");
         draft.SetThinkingLevel("selected-level");
-        var selected = draft.Project(thread);
+        var selected = draft.Project(thread, "main");
         Assert.Equal("selected-model", selected.Model);
         Assert.Null(selected.ModelProvider);
         Assert.Equal("selected-level", selected.ThinkingLevel);

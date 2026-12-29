@@ -1823,6 +1823,61 @@ public sealed class InteractiveGatewayChatTests
     private static ChatTimelineState? Latest(ConcurrentQueue<ChatDataSnapshot> snapshots, string key) =>
         snapshots.LastOrDefault()?.Timelines.GetValueOrDefault(key);
 
+    [Theory]
+    [InlineData("main", "ultra")]
+    [InlineData("research", null)]
+    public async Task NewChatEffort_ReachesTheGatewayBeforeTheFirstMessageOnlyForItsDefaultAgent(string agentId, string? expected)
+    {
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateInteractive(), token);
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        using var bridge = new GatewayClientChatBridge(client);
+        await using var provider = new OpenClawChatDataProvider(bridge, null, temp.Combine("tools.json"),
+            temp.Combine("attachments.json"), temp.Combine("last-chat.json"));
+        Assert.Null(provider.DefaultAgentId);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionsUpdated += (_, sessions) => { if (sessions.Length == 5) ready.TrySetResult(); };
+        await client.ConnectAsync();
+        await ready.Task.WaitAsync(HistoryMergeTimeout);
+
+        IReadOnlyList<ChatModelChoice> catalog = [new("browse", "Fixture Browse", "fixture",
+            ThinkingContext: new(new("fixture", "browse"), new([new("ultra", "Ultra")])))];
+        var dispatcher = new Presentation.RecordingUiDispatcher();
+        using var settings = new SettingsStore(
+            new OpenClawTray.Services.SettingsManager(temp.Combine("settings")), dispatcher);
+        var actions = new ChatComposerHostActions(null, null, null, null, null);
+        var vm = new ChatComposerViewModel(dispatcher, false);
+        var placement = new ChatPlacementController(bridge.PlacementGateway!, dispatcher);
+        var composer = new ChatComposerController(vm, new ChatComposerRuntimePort(provider), actions, placement);
+        using var session = new ChatComposerSession(vm, composer, actions, settings,
+            new SandboxStatusStore(), placement);
+        var draft = ChatDraft.Create(agentId);
+        composer.RegisterDraft(draft);
+        void Render() => session.ApplyInputs(new ChatComposerInputs("connected", false,
+            draft.Project(new ChatThread { Id = draft.Key, Title = "New chat" }, provider.DefaultAgentId),
+            [], catalog, false, [], null, false)
+        {
+            PlacementTargetIsEmpty = true, PlacementHistoryReady = true, PlacementTargetIsNew = true,
+            PlacementRequiresCreation = true, PlacementDraft = draft,
+        });
+        composer.DraftChanged += Render;
+        Render();
+        composer.SetModel("fixture/browse");
+        composer.SetThinkingLevel("ultra");
+        vm.SetDraft("first");
+        Assert.True(await composer.SendAsync());
+
+        Assert.Equal(["sessions.create", "sessions.patch", "chat.send"], server.Requests.Select(request => request.Method)
+            .Where(method => method is "sessions.create" or "sessions.patch" or "chat.send"));
+        SessionInfo? Created() => client.GetSessionList().FirstOrDefault(row => row.Key == draft.TargetKey);
+        await WaitAsync(() => Created()?.Model == "fixture/browse");
+        Assert.StartsWith($"agent:{agentId}:", Created()!.Key);
+        Assert.Equal(expected, Created()!.ThinkingLevel);
+        await client.DisconnectAsync();
+    }
+
     private static Task WaitAsync(Func<bool> predicate) => WaitAsync(predicate, TimeSpan.FromSeconds(15));
 
     private static async Task WaitAsync(Func<bool> predicate, TimeSpan timeout)

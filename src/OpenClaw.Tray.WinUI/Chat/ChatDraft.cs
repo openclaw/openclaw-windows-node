@@ -288,15 +288,20 @@ internal sealed class ChatDraft(string key, string? agentId, bool useGatewayDefa
     }
 
     /// <summary>Projects locally chosen options without patching an uncreated session.</summary>
-    internal ChatThread Project(ChatThread thread) => thread with
+    internal ChatThread Project(ChatThread thread, string? defaultAgentId)
     {
-        AgentId = AgentId ?? thread.AgentId,
         // Model is a provider-qualified selection ID; effort lookup needs the catalog's separate provider and model.
-        Model = _modelChoice?.Id ?? Model,
-        ModelProvider = _modelChoice?.Provider,
-        ThinkingContext = ModelChanged && !IsForChosenModel(thread.ThinkingContext) ? null : thread.ThinkingContext,
-        ThinkingLevel = ThinkingChanged ? ThinkingLevel : null
-    };
+        // The shared catalog's efforts apply only to the default agent, so other agents get no effort choices.
+        var choice = UsesGatewayDefaultAgent || AgentId == defaultAgentId ? _modelChoice : null;
+        return thread with
+        {
+            AgentId = AgentId ?? thread.AgentId,
+            Model = choice?.Id ?? Model,
+            ModelProvider = choice?.Provider,
+            ThinkingContext = ModelChanged && !IsForChosenModel(thread.ThinkingContext) ? null : thread.ThinkingContext,
+            ThinkingLevel = ThinkingChanged ? ThinkingLevel : null
+        };
+    }
 
     private bool IsForChosenModel(ThinkingContext? context) =>
         context?.Identity is { Model: { } model } identity
