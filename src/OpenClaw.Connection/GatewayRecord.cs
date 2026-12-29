@@ -250,6 +250,17 @@ public static class GatewayRecordEditing
              OpenClaw.Shared.LocalGatewayUrlClassifier.IsLocalGatewayUrl(record.Url));
     }
 
+    /// <summary>
+    /// True for an app-owned WSL gateway saved as its canonical Tailscale Serve address
+    /// (<c>wss://name.tailnet.ts.net</c>). That address does not reveal the gateway listener port.
+    /// </summary>
+    public static bool IsManagedTailscaleServeRecord(GatewayRecord record) =>
+        record.IsLocal &&
+        IsSetupManagedLocalRecord(record) &&
+        Uri.TryCreate(record.Url, UriKind.Absolute, out var uri) &&
+        uri is { Scheme: "wss", IsDefaultPort: true, AbsolutePath: "/", UserInfo: "", Query: "", Fragment: "" } &&
+        uri.Host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase);
+
     private static string? ParseLegacyManagedDistroName(string? friendlyName)
     {
         const string prefix = "Local (";
