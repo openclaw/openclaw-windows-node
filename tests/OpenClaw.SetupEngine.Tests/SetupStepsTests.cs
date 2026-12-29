@@ -2170,6 +2170,41 @@ public class SetupStepsTests : IDisposable
     }
 
     [Fact]
+    public async Task CleanupStaleDistro_WaitsWhileWslHoldsPortAfterRecentChat()
+    {
+        // WSL can hold the port for 60 seconds after the distro is gone.
+        var holder = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
+        holder.Start();
+        var port = ((IPEndPoint)holder.LocalEndpoint).Port;
+        var clock = new OpenClaw.TestSupport.ManualTimeProvider();
+        clock.TimerScheduled += delay =>
+        {
+            clock.Advance(delay);
+            if (clock.GetElapsedTime(0) >= TimeSpan.FromSeconds(60))
+                holder.Stop();
+        };
+        var commands = new FakeCommandRunner(args => Ok(args.Contains("--list") ? "OpenClawGateway\n" : ""));
+        var ctx = CreateContext(
+            new SetupConfig { DistroName = "OpenClawGateway", GatewayPort = port, ConfirmDestructive = true },
+            commands);
+
+        try
+        {
+            var result = await new CleanupStaleDistroStep(
+                new FakeWslRegistrationInspector(new(WslRegistrationInspectionStatus.Unavailable)),
+                clock).ExecuteAsync(ctx, CancellationToken.None);
+
+            Assert.True(result.IsSuccess, result.Message);
+            Assert.True(PreflightPortStep.CanBind(IPAddress.Loopback, port, out _));
+            Assert.InRange(clock.GetElapsedTime(0).TotalSeconds, 60, 61);
+        }
+        finally
+        {
+            holder.Stop();
+        }
+    }
+
+    [Fact]
     public async Task InstallCli_RejectsHttpUrl()
     {
         var ctx = CreateContext(new SetupConfig
