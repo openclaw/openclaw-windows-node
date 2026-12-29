@@ -7251,7 +7251,7 @@ A Setup kijavítja a telepítési fájlokat. A migrálásnak továbbra is meg ke
   <data name="Onboarding_Native_SupportAvailable" xml:space="preserve"><value>A natív Gateway-támogatás elérhető ezen az eszközön.</value></data>
   <data name="Onboarding_Native_SupportUnavailable" xml:space="preserve"><value>A Windows jelentése szerint a natív Gateway által igényelt elkülönítési munkamenet képesség nem érhető el. Egy újabb Windows-verzió önmagában nem garantálja az elérhetőséget. Helyette telepíthetsz egy helyi WSL Gatewayt, vagy csatlakozhatsz egy meglévő Gatewayhez.
 
-Ha frissítened kell a Windowst, csatlakozhatsz a Windows Insider Programhoz, válaszd a Beta vagy az Experimental csatornát, majd a regisztráció során a Speciális beállítások alatt válaszd a Windows 11, version 26H1 verziót. A Windows 11, version 25H2/26H2 verzióra való visszatéréshez tiszta újratelepítés szükséges.
+Ha frissítened kell a Windowst, csatlakozhatsz a Windows Insider programhoz, válaszd a Beta vagy Experimental csatornát, majd a regisztráció során a Speciális beállítások alatt válaszd a Windows 11, 26H1-es verziót. A Windows 11, 25H2/26H2-es verzióra való visszatéréshez tiszta újratelepítés szükséges.
 
 A regisztráció után térj vissza a Gépház &gt; Windows Update menüpontra, és keress frissítéseket. Eltarthat néhány percig, amíg a frissítés megjelenik. A funkciók elérhetősége eszközönként eltérhet. Az oldal újbóli megnyitásával újra ellenőrizheted a támogatást.</value></data>
   <data name="Onboarding_Native_SupportUnavailableLead" xml:space="preserve"><value>A Windows jelentése szerint a natív Gateway által igényelt elkülönítési munkamenet képesség nem érhető el.</value></data>
