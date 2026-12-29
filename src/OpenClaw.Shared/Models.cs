@@ -2011,8 +2011,8 @@ public class ChatMessageContentPartInfo
     public string? TextSignatureId { get; set; }
 
     /// <summary>
-    /// Assistant text from an <c>input_text</c> block. A reply's own text uses <c>text</c> blocks; Gateway history
-    /// appends a speech supplement's other blocks, such as its caption, to the reply it voices.
+    /// Assistant text from an <c>input_text</c> block that follows the reply's own text in a message with a Gateway
+    /// id. Gateway history appends a speech supplement's other blocks, such as its caption, to the reply it voices.
     /// </summary>
     public bool IsInputText { get; set; }
 }

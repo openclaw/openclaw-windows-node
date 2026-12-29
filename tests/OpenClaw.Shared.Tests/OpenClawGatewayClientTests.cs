@@ -5010,22 +5010,30 @@ public class OpenClawGatewayClientTests
         Assert.Equal("envelope", live.RunId);
     }
 
-    // Gateway history appends a speech supplement's input_text caption to the assistant reply it voices.
+    // Gateway history appends a speech supplement's input_text caption after the text of the assistant reply it voices.
     [Fact]
     public void ChatHistory_KeepsAnAssistantInputTextCaptionApartFromItsReply()
     {
         var helper = new GatewayClientTestHelper();
         var messages = helper.ParseChatHistoryPayload("""
             {"messages":[
-              {"role":"assistant","content":[
+              {"role":"assistant","__openclaw":{"id":"reply"},"content":[
                 {"type":"text","text":"same"},{"type":"input_text","text":"caption"},{"type":"text","text":"more"}]},
-              {"role":"user","content":[{"type":"input_text","text":"ask"},{"type":"text","text":"again"}]}]}
+              {"role":"user","__openclaw":{"id":"ask"},"content":[
+                {"type":"input_text","text":"ask"},{"type":"text","text":"again"}]},
+              {"role":"assistant","content":[{"type":"text","text":"same"},{"type":"input_text","text":"same"}]},
+              {"role":"assistant","__openclaw":{"id":"only"},"content":[
+                {"type":"input_text","text":"only"},{"type":"text","text":"after"}]}]}
             """).Messages;
 
         Assert.Equal(["same", "caption", "more"], messages[0].ContentParts.Select(part => part.Text));
         Assert.Equal([false, true, false], messages[0].ContentParts.Select(part => part.IsInputText));
-        Assert.Equal("ask\nagain", Assert.Single(messages[1].ContentParts).Text);
-        Assert.False(messages[1].ContentParts[0].IsInputText);
+        // Without the reply's own text first, or an id to keep replayed rows apart, the text stays together.
+        foreach (var (message, text) in new[] { (messages[1], "ask\nagain"), (messages[2], "same\nsame"), (messages[3], "only\nafter") })
+        {
+            Assert.Equal(text, Assert.Single(message.ContentParts).Text);
+            Assert.False(message.ContentParts[0].IsInputText);
+        }
     }
 
     [Fact]

@@ -1739,6 +1739,52 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
+    // Replay keeps a reply's rows apart only by its message id, so a caption equal to the reply stays its own row only
+    // when the message has one; without it both lines stay in the reply.
+    [Theory]
+    [InlineData(null, new[] { "Question", "same\nsame" })]
+    [InlineData("reply", new[] { "Question", "same", "same" })]
+    public async Task HistoryKeepsAReplyCaptionEqualToItsText(string? replyId, string[] expected)
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string sessionId = "caption-session";
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(), token);
+        server.OverrideSessionListRead(_ => new { sessions = new[] { new { key, sessionId, status = "done", hasActiveRun = false } } });
+        server.OverrideChatRead("chat.history", _ => new
+        {
+            sessionKey = key, sessionId, messages = new object[]
+            {
+                new { role = "user", content = "Question", timestamp = 1795800000001L, __openclaw = new { id = "question", seq = 1 } },
+                new
+                {
+                    role = "assistant", timestamp = 1795800000002L,
+                    content = new object[] { new { type = "text", text = "same" }, new { type = "input_text", text = "same" } },
+                    __openclaw = replyId is null ? (object)new { seq = 2 } : new { id = replyId, seq = 2 },
+                },
+            },
+        });
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        using var bridge = new GatewayClientChatBridge(client);
+        await using var provider = new OpenClawChatDataProvider(bridge, null, temp.Combine("tools.json"),
+            temp.Combine("attachments.json"), temp.Combine("last-chat.json"));
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionsUpdated += (_, _) => { if (provider.GetSessionId(key) == sessionId) ready.TrySetResult(); };
+        await client.ConnectAsync();
+        await ready.Task.WaitAsync(HistoryMergeTimeout);
+        await provider.LoadAsync();
+        async Task<string[]> Rows() => (await provider.LoadAsync()).Timelines[key].Entries.Select(row => row.Text).ToArray();
+
+        await provider.LoadHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(expected, await Rows());
+        await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(expected, await Rows());
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
     [Fact]
     public async Task PhysicalSessionAcknowledgment_RetainsUnresolvedOptimisticSend()
     {

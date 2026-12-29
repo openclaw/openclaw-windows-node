@@ -1641,6 +1641,11 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         string? textPhase = null;
         string? textId = null;
         var textInput = false;
+        // Gateway history appends a speech supplement's non-text blocks, such as an input_text caption, after the
+        // text of the assistant reply it voices. Keep that caption apart only when replay can tell its row from the
+        // reply's by the message id; otherwise an equal caption would merge into the reply and lose a line.
+        var splitsCaption = role == "assistant" && !string.IsNullOrWhiteSpace(ExtractOpenClawMetadata(message).Id);
+        var hasOwnText = false;
         var hasExplicitPhases = content.EnumerateArray().Any(item => ReadTextSignature(item).Phase is not null);
         var messagePhase = hasExplicitPhases ? null : NormalizeAssistantPhase(ReadFirstString(message, "phase"));
         var toolIndex = 0;
@@ -1654,6 +1659,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             textPhase = phase;
             textId = id;
             textInput = input;
+            hasOwnText |= !input;
             if (textRun.Length > 0)
                 textRun.Append('\n');
             textRun.Append(value);
@@ -1698,10 +1704,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                     && textElement.ValueKind == JsonValueKind.String)
                 {
                     var signature = ReadTextSignature(item);
-                    // Gateway history appends a speech supplement's non-text blocks, such as an input_text caption, to
-                    // the assistant reply it voices; keep that caption apart from the reply's own text.
                     AppendTextBlock(textElement.GetString(), signature.Phase, signature.Id,
-                        role == "assistant" && normalizedType == "inputtext");
+                        splitsCaption && hasOwnText && normalizedType == "inputtext");
                 }
                 continue;
             }
