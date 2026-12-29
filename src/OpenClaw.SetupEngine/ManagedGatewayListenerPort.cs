@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 
@@ -13,7 +14,7 @@ namespace OpenClaw.SetupEngine;
 /// chat URL is not rewritten.
 ///
 /// <example>
-/// int? port = await ManagedGatewayListenerPort.TryReadAsync(distroName, cancellationToken);
+/// int? port = await ManagedGatewayListenerPort.TryReadAsync(distroName, config.Wsl.User, false, cancellationToken);
 /// </example>
 /// </summary>
 public static class ManagedGatewayListenerPort
@@ -25,21 +26,41 @@ public static class ManagedGatewayListenerPort
     internal const string ReadCommand =
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin openclaw config get gateway.port --json";
 
-    public static async Task<int?> TryReadAsync(string distroName, CancellationToken cancellationToken)
+    /// <summary>Reads the same Linux profile that setup uses for Gateway configuration writes.</summary>
+    public static async Task<int?> TryReadAsync(
+        string distroName, string user, bool requireDefaultUser, CancellationToken cancellationToken)
     {
-        if (!IsSafeDistroName(distroName))
+        using var logger = new SetupLogger(filePath: null, LogLevel.Warn);
+        return await TryReadAsync(new CommandRunner(logger), distroName, user, requireDefaultUser, cancellationToken);
+    }
+
+    internal static async Task<int?> TryReadAsync(
+        ICommandRunner runner, string distroName, string user, bool requireDefaultUser, CancellationToken cancellationToken)
+    {
+        if (!IsSafeDistroName(distroName) || !WslConfig.IsValidLinuxUserName(user))
             return null;
 
-        using var logger = new SetupLogger(filePath: null, LogLevel.Warn);
-        var runner = new CommandRunner(logger);
         CommandResult result;
         try
         {
+            var remaining = ReadTimeout;
+            if (requireDefaultUser)
+            {
+                // In-window Use publishes through the tray's default-user WSL transport.
+                var start = Stopwatch.GetTimestamp();
+                var identity = await runner.RunInWslAsync(
+                    distroName, "/usr/bin/id -un", remaining, ct: cancellationToken).WaitAsync(cancellationToken);
+                remaining -= Stopwatch.GetElapsedTime(start);
+                if (identity.TimedOut || identity.ExitCode != 0 || identity.Stdout.Trim() != user ||
+                    remaining <= TimeSpan.Zero)
+                    return null;
+            }
             result = await runner.RunInWslAsync(
                 distroName,
                 ReadCommand,
-                ReadTimeout,
-                ct: cancellationToken).WaitAsync(cancellationToken);
+                remaining,
+                ct: cancellationToken,
+                user: user).WaitAsync(cancellationToken);
         }
         catch (OperationCanceledException)
         {

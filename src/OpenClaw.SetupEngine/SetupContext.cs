@@ -224,6 +224,16 @@ public sealed class WslConfig
     public static bool IsValidLinuxUserName(string? value)
         => !string.IsNullOrWhiteSpace(value)
             && s_linuxUserNamePattern.IsMatch(value);
+
+    /// <summary>Resolves the managed account before Settings opens the setup window.</summary>
+    public static string? ResolveSetupUser(string[] setupArguments)
+    {
+        if (!SetupWindowCommandLine.TryParse(setupArguments, out var parsed, out _))
+            return null;
+        var path = parsed.ConfigPath ?? SetupWindowCommandLine.FindBundledConfig();
+        return path is not null && SetupConfig.TryLoadFromFile(path, out var config, out _)
+            ? config.Wsl?.User : null;
+    }
 }
 
 // ─── Gateway Configuration ───

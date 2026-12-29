@@ -32,7 +32,8 @@ internal sealed record LocalAiRecoveryTarget(
     string DistroName,
     int GatewayPort,
     string? ModelCatalogId,
-    int? RequestedLocalAiPort);
+    int? RequestedLocalAiPort,
+    string? EndpointBinding = null);
 
 internal sealed record LocalAiSetupResolution(
     LocalAiSetupRoute Route,
@@ -78,7 +79,9 @@ internal static class LocalAiSetupRoutePolicy
                         GatewayRecordEditing.ResolveManagedDistroName(owner)!.Trim(),
                         uri.Port,
                         installedModelCatalogId,
-                        installedRequestedLocalAiPort));
+                        installedRequestedLocalAiPort,
+                        GatewayRecordEditing.IsManagedTailscaleServeRecord(owner)
+                            ? GatewayDashboardBinding.Capture(owner) : null));
             }
 
             return new(LocalAiSetupRoute.Blocked);

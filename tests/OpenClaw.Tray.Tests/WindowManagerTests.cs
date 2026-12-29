@@ -82,6 +82,8 @@ public sealed class WindowManagerTests
             StringComparison.Ordinal);
         var routeEnd = manager.IndexOf("private ISetupLocalAiHost CreateLocalAiSetupHost()", routeStart, StringComparison.Ordinal);
         Assert.DoesNotContain("SetupGatewayUrl", manager[routeStart..routeEnd]);
+        Assert.Contains("activeSetup: _setupWindow?.AccessDraft?.Config", manager[routeStart..routeEnd]);
+        Assert.Contains("setupArguments: SetupWindowArgumentProjection.Project(", manager[routeStart..routeEnd]);
         AssertInOrder(
             manager,
             "if (resolution.Route == LocalAiSetupRoute.Provision)",

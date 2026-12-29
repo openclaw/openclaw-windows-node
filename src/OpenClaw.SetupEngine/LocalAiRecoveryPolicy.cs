@@ -82,29 +82,24 @@ internal sealed record LocalAiRecoveryConfigurationBaseline(
 public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
 {
     private readonly Func<string, string, string?, string?, ExistingConfigDetector.ExistingConfig> _detect;
-    private readonly Func<string, IReadOnlyList<GatewayRecord>> _loadGatewayRecords;
+    private readonly Func<string, GatewayRegistrySnapshot> _loadRegistry;
     private readonly Func<string, CancellationToken, Task<int?>>? _readManagedListenerPort;
-    private readonly Func<string, string?>? _readActiveGatewayId;
     private readonly bool _finalCheck;
 
     public ValidateLocalAiRecoveryGatewayStep(bool finalCheck = false)
-        : this(ExistingConfigDetector.Detect, LoadGatewayRecords, finalCheck,
-            ManagedGatewayListenerPort.TryReadAsync, ReadActiveGatewayId)
+        : this(ExistingConfigDetector.Detect, finalCheck: finalCheck)
     {
     }
 
     internal ValidateLocalAiRecoveryGatewayStep(
         Func<string, string, string?, string?, ExistingConfigDetector.ExistingConfig> detect,
-        Func<string, IReadOnlyList<GatewayRecord>> loadGatewayRecords,
+        Func<string, GatewayRegistrySnapshot>? loadRegistry = null,
         bool finalCheck = false,
-        Func<string, CancellationToken, Task<int?>>? readManagedListenerPort = null,
-        Func<string, string?>? readActiveGatewayId = null)
+        Func<string, CancellationToken, Task<int?>>? readManagedListenerPort = null)
     {
         _detect = detect ?? throw new ArgumentNullException(nameof(detect));
-        _loadGatewayRecords =
-            loadGatewayRecords ?? throw new ArgumentNullException(nameof(loadGatewayRecords));
+        _loadRegistry = loadRegistry ?? LoadRegistry;
         _readManagedListenerPort = readManagedListenerPort;
-        _readActiveGatewayId = readActiveGatewayId;
         _finalCheck = finalCheck;
     }
 
@@ -127,14 +122,16 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
                 "Local AI recovery is missing its managed gateway identity. Close recovery and retry.");
         }
 
-        var owners = _loadGatewayRecords(ctx.DataDir)
+        var registry = _loadRegistry(ctx.DataDir);
+        var owners = registry.Records
             .Where(record =>
                 GatewayRecordEditing.IsSetupManagedLocalRecord(record) &&
                 !string.IsNullOrWhiteSpace(record.Id) &&
                 !string.IsNullOrWhiteSpace(
                     GatewayRecordEditing.ResolveManagedDistroName(record)))
             .ToArray();
-        if (owners.Length != 1 ||
+        if ((ctx.ExpectedGatewayRegistry is { } expected && !GatewayRegistry.HasSameSetupAuthority(expected, registry)) ||
+            owners.Length != 1 ||
             !string.Equals(owners[0].Id, expectedGatewayId, StringComparison.Ordinal) ||
             !string.Equals(
                 GatewayRecordEditing.ResolveManagedDistroName(owners[0])?.Trim(),
@@ -145,8 +142,7 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
                 "The managed gateway owner changed before Local AI recovery. Close recovery and review Connection settings.");
         }
 
-        if (_readActiveGatewayId is null ||
-            !string.Equals(_readActiveGatewayId(ctx.DataDir), expectedGatewayId, StringComparison.Ordinal))
+        if (!string.Equals(registry.ActiveId, expectedGatewayId, StringComparison.Ordinal))
         {
             return StepResult.Terminal(
                 "The selected gateway is not the managed WSL gateway. Close recovery and review Connection settings.");
@@ -203,6 +199,12 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
             };
         }
 
+        // Inspection can outlive a selection or ownership change. Read both from one fresh snapshot.
+        ct.ThrowIfCancellationRequested();
+        if (!GatewayRegistry.HasSameSetupAuthority(registry, _loadRegistry(ctx.DataDir)))
+            return StepResult.Terminal(
+                "The managed gateway owner or selection changed during inspection. Close recovery and review Connection settings.");
+
         return LocalAiRecoveryPolicy.CanRecoverExistingGateway(
                 existing,
                 expectedGatewayId,
@@ -215,11 +217,12 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
 
     private async Task<int?> ReadProvenListenerPortAsync(string distroName, SetupContext ctx, CancellationToken ct)
     {
-        if (_readManagedListenerPort is null)
-            return null;
         try
         {
-            return await _readManagedListenerPort(distroName, ct).WaitAsync(ct);
+            return _readManagedListenerPort is null
+                ? await ManagedGatewayListenerPort.TryReadAsync(
+                    ctx.Commands, distroName, ctx.Config.Wsl.User, requireDefaultUser: false, ct)
+                : await _readManagedListenerPort(distroName, ct).WaitAsync(ct);
         }
         catch (OperationCanceledException)
         {
@@ -232,18 +235,11 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
         }
     }
 
-    private static string? ReadActiveGatewayId(string dataDir)
+    private static GatewayRegistrySnapshot LoadRegistry(string dataDir)
     {
         var registry = new GatewayRegistry(dataDir);
         registry.Load();
-        return registry.ActiveGatewayId;
-    }
-
-    private static IReadOnlyList<GatewayRecord> LoadGatewayRecords(string dataDir)
-    {
-        var registry = new GatewayRegistry(dataDir);
-        registry.Load();
-        return registry.GetAll();
+        return registry.GetSnapshot();
     }
 }
 

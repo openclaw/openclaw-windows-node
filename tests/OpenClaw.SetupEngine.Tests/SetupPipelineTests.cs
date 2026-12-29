@@ -225,8 +225,7 @@ public class SetupPipelineTests
         var context = CreateContext(LocalAiRecoveryConfig());
         var step = new ValidateLocalAiRecoveryGatewayStep(
             (_, _, _, _) => ExistingLocalAiGateway(hasDistro: false, appOwned: false),
-            _ => [ManagedGatewayRecord()],
-            readActiveGatewayId: _ => "gateway-id");
+            _ => new([ManagedGatewayRecord()], "gateway-id"));
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
@@ -240,8 +239,7 @@ public class SetupPipelineTests
         var context = CreateContext(LocalAiRecoveryConfig());
         var step = new ValidateLocalAiRecoveryGatewayStep(
             (_, _, _, _) => ExistingLocalAiGateway(hasDistro: true, appOwned: true),
-            _ => [ManagedGatewayRecord()],
-            readActiveGatewayId: _ => "gateway-id");
+            _ => new([ManagedGatewayRecord()], "gateway-id"));
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
@@ -254,10 +252,26 @@ public class SetupPipelineTests
         var context = CreateContext(LocalAiRecoveryConfig());
         var step = new ValidateLocalAiRecoveryGatewayStep(
             (_, _, _, _) => ExistingLocalAiGateway(hasDistro: true, appOwned: true),
-            _ => [ManagedGatewayRecord() with { Id = "replacement-gateway" }],
-            readActiveGatewayId: _ => "gateway-id");
+            _ => new([ManagedGatewayRecord() with { Id = "replacement-gateway" }], "gateway-id"));
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
+        Assert.Contains("owner changed", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ValidateLocalAiRecoveryGateway_PreviousOwnerChanged_BlocksBeforeDistroInspection()
+    {
+        var context = CreateContext(LocalAiRecoveryConfig());
+        var owner = ManagedGatewayRecord() with { Url = "wss://gateway.tailnet.ts.net" };
+        context.ExpectedGatewayRegistry = new([owner], owner.Id);
+        var validation = new ValidateLocalAiRecoveryGatewayStep(
+            (_, _, _, _) => throw new InvalidOperationException("Should not inspect a replaced gateway."),
+            _ => new([owner with { Url = "wss://replacement.tailnet.ts.net" }], owner.Id),
+            finalCheck: true);
+
+        var result = await validation.ExecuteAsync(context, CancellationToken.None);
 
         Assert.Equal(StepOutcome.FailedTerminal, result.Outcome);
         Assert.Contains("owner changed", result.Message, StringComparison.OrdinalIgnoreCase);
@@ -274,13 +288,12 @@ public class SetupPipelineTests
             {
                 LocalGatewayUrl = owner.Url,
             },
-            _ => [owner],
+            _ => new([owner], "gateway-id"),
             readManagedListenerPort: (_, _) =>
             {
                 reads++;
                 return Task.FromResult<int?>(18789);
-            },
-            readActiveGatewayId: _ => "gateway-id");
+            });
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
@@ -301,9 +314,8 @@ public class SetupPipelineTests
                 inspected++;
                 return ExistingLocalAiGateway(hasDistro: true, appOwned: true);
             },
-            _ => [owner],
-            readManagedListenerPort: (_, _) => Task.FromResult<int?>(18889),
-            readActiveGatewayId: _ => "gateway-id");
+            _ => new([owner], "gateway-id"),
+            readManagedListenerPort: (_, _) => Task.FromResult<int?>(18889));
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
@@ -330,13 +342,12 @@ public class SetupPipelineTests
         };
         var step = new ValidateLocalAiRecoveryGatewayStep(
             (_, _, _, _) => existing,
-            _ => [owner],
+            _ => new([owner], "gateway-id"),
             readManagedListenerPort: (_, _) =>
             {
                 reads++;
                 return Task.FromResult<int?>(18789);
-            },
-            readActiveGatewayId: _ => "gateway-id");
+            });
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
@@ -357,9 +368,8 @@ public class SetupPipelineTests
             {
                 LocalGatewayUrl = owner.Url,
             },
-            _ => [owner],
-            readManagedListenerPort: (_, _) => Task.FromResult<int?>(18889),
-            readActiveGatewayId: _ => "gateway-id");
+            _ => new([owner], "gateway-id"),
+            readManagedListenerPort: (_, _) => Task.FromResult<int?>(18889));
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
@@ -381,13 +391,12 @@ public class SetupPipelineTests
                 inspected++;
                 return ExistingLocalAiGateway(hasDistro: true, appOwned: true);
             },
-            _ => [owner],
+            _ => new([owner], "other-gateway"),
             readManagedListenerPort: (_, _) =>
             {
                 reads++;
                 return Task.FromResult<int?>(18889);
-            },
-            readActiveGatewayId: _ => "other-gateway");
+            });
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
@@ -396,6 +405,60 @@ public class SetupPipelineTests
         Assert.Equal(0, reads);
         Assert.Equal(0, inspected);
         Assert.Equal("wss://gateway.tailnet.ts.net", owner.Url);
+    }
+
+    [Theory]
+    [InlineData("selected")]
+    [InlineData("switched")]
+    [InlineData("owner-changed")]
+    public async Task ValidateLocalAiRecoveryGateway_FinalReadRequiresSameSelectedOwner(string change)
+    {
+        using var directory = new TempDirectory();
+        using var logger = CreateLogger();
+        using var journal = new TransactionJournal(null);
+        var context = new SetupContext(LocalAiRecoveryConfig(), logger, journal,
+            new CommandRunner(logger), CancellationToken.None, directory.Path, directory.Path);
+        var registry = new OpenClaw.Connection.GatewayRegistry(directory.Path);
+        var owner = ManagedGatewayRecord() with { Url = "wss://gateway.tailnet.ts.net" };
+        registry.AddOrUpdate(owner);
+        registry.AddOrUpdate(new() { Id = "remote", Url = "wss://other.example" });
+        registry.SetActive(owner.Id);
+        registry.Save();
+        context.ExpectedGatewayRegistry = registry.GetSnapshot();
+        var listener = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var validation = new ValidateLocalAiRecoveryGatewayStep(
+            (_, _, _, _) => ExistingLocalAiGateway(hasDistro: true, appOwned: true) with { LocalGatewayUrl = owner.Url },
+            finalCheck: true,
+            readManagedListenerPort: (_, _) =>
+            {
+                reading.SetResult();
+                return listener.Task;
+            });
+        var started = false;
+        var pipeline = new SetupPipeline([
+            validation,
+            new MockStep("networking", (_, _) =>
+            {
+                started = true;
+                return Task.FromResult(StepResult.Ok());
+            }),
+        ]);
+
+        var run = pipeline.RunAsync(context);
+        Assert.Same(reading.Task, await Task.WhenAny(reading.Task, run));
+        if (change == "switched")
+            registry.SetActive("remote");
+        if (change == "owner-changed")
+            registry.AddOrUpdate(owner with { SetupManagedDistroName = "OtherDistro" });
+        registry.Save();
+        listener.SetResult(18789);
+        var result = await run;
+
+        Assert.Equal(change == "selected", started);
+        Assert.Equal(change == "selected" ? PipelineOutcome.Success : PipelineOutcome.Failed, result.Outcome);
+        if (!started)
+            Assert.Equal("revalidate-local-ai-recovery-gateway", result.FailedStepId);
     }
 
     [Fact]
@@ -408,8 +471,7 @@ public class SetupPipelineTests
             {
                 LocalGatewayUrl = owner.Url,
             },
-            _ => [owner],
-            readActiveGatewayId: _ => "gateway-id");
+            _ => new([owner], "gateway-id"));
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
@@ -423,8 +485,7 @@ public class SetupPipelineTests
         var context = CreateContext(LocalAiRecoveryConfig());
         var step = new ValidateLocalAiRecoveryGatewayStep(
             (_, _, _, _) => ExistingLocalAiGateway(hasDistro: true, appOwned: true),
-            _ => [ManagedGatewayRecord() with { SetupManagedDistroName = " OpenClawGateway " }],
-            readActiveGatewayId: _ => "gateway-id");
+            _ => new([ManagedGatewayRecord() with { SetupManagedDistroName = " OpenClawGateway " }], "gateway-id"));
 
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 

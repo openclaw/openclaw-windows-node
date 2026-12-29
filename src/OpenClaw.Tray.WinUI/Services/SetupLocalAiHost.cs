@@ -251,7 +251,7 @@ internal sealed class SetupLocalAiHost(
         LocalAiRuntimeSnapshot started;
         try
         {
-            RequireActiveTarget(selected.Target!, mutationStarted: false);
+            await RequireCurrentTargetAsync(selected.Target!, mutationStarted: false, ct);
             if (selected.Target.IsNative)
                 started = await runtime.EnsureStartedAsync(ct, runtimeProgress);
             else
@@ -281,6 +281,7 @@ internal sealed class SetupLocalAiHost(
         if (!selected.Target.IsNative)
         {
             progress?.Report(LocalAiSetupStage.PublishingProvider);
+            await RequireCurrentTargetAsync(selected.Target, mutationStarted: true, ct);
             var published = await provider!.PublishAsync(install, ct);
             if (!published.Success)
                 throw new InvalidOperationException(published.Detail);
@@ -301,6 +302,19 @@ internal sealed class SetupLocalAiHost(
         return new(selected.Target!.GatewayId, selected.ModelRef!);
     }
 
+    private async Task RequireCurrentTargetAsync(SetupLocalAiTarget target, bool mutationStarted, CancellationToken ct)
+    {
+        // A Serve URL does not identify the listener. Reinspect after admission and again before publication.
+        if (!target.IsNative && target.EndpointBinding is not null)
+        {
+            var current = await resolveRoute().WaitAsync(ct);
+            if (current.Route != LocalAiSetupRoute.Recovery || current.RecoveryTarget is not { } recovery ||
+                ToTarget(recovery) != target)
+                RejectChangedTarget(mutationStarted);
+        }
+        RequireActiveTarget(target, mutationStarted);
+    }
+
     private void RequireActiveTarget(SetupLocalAiTarget target, bool mutationStarted)
     {
         if (target.IsNative)
@@ -316,15 +330,18 @@ internal sealed class SetupLocalAiHost(
         var owners = snapshot is null ? [] : LocalAiGatewayDistroResolver.FindOwners(snapshot.Records);
         if (owners.Count != 1 || owners[0].Id != target.GatewayId || snapshot?.ActiveId != target.GatewayId ||
             GatewayRecordEditing.ResolveManagedDistroName(owners[0])?.Trim() != target.DistroName ||
-            !GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
-                GatewayRecordEditing.RecoveryAdministrationUrl(owners[0], target.GatewayPort),
-                $"ws://127.0.0.1:{target.GatewayPort}"))
-        {
-            const string message = "The managed Gateway changed. Refresh before using Local AI.";
-            if (!mutationStarted)
-                throw new LocalAiSelectionRejectedException(message);
-            throw new InvalidOperationException(message);
-        }
+            (target.EndpointBinding is not null
+                ? GatewayDashboardBinding.Capture(owners[0]) != target.EndpointBinding
+                : !GatewayRecordEditing.AreEquivalentLoopbackEndpoints(owners[0].Url, $"ws://127.0.0.1:{target.GatewayPort}")))
+            RejectChangedTarget(mutationStarted);
+    }
+
+    private static void RejectChangedTarget(bool mutationStarted)
+    {
+        const string message = "The managed Gateway changed. Refresh before using Local AI.";
+        if (!mutationStarted)
+            throw new LocalAiSelectionRejectedException(message);
+        throw new InvalidOperationException(message);
     }
 
     private sealed class RuntimeStartProgress(IProgress<LocalAiSetupStage> progress, CancellationToken ct)
@@ -352,7 +369,8 @@ internal sealed class SetupLocalAiHost(
     }
 
     private static SetupLocalAiTarget ToTarget(LocalAiRecoveryTarget target) =>
-        new(target.GatewayId, target.DistroName, target.GatewayPort, target.ModelCatalogId, target.RequestedLocalAiPort);
+        new(target.GatewayId, target.DistroName, target.GatewayPort, target.ModelCatalogId, target.RequestedLocalAiPort,
+            EndpointBinding: target.EndpointBinding);
 
     private static string? Identity(LocalAiResolvedInstall? install) => install is null ? null :
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(install.Manifest with { Endpoint = null })));

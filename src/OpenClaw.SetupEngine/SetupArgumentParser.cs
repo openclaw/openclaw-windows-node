@@ -97,6 +97,15 @@ internal static class SetupWindowCommandLine
     private static readonly string[] s_valueOptionNames = [ConfigOption];
     private static readonly string[] s_flagOptionNames = [NoRollbackFlag];
 
+    internal static string? FindBundledConfig()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "default-config.json");
+        if (File.Exists(path))
+            return path;
+        path = Path.Combine(AppContext.BaseDirectory, "OpenClaw.SetupEngine.UI", "default-config.json");
+        return File.Exists(path) ? path : null;
+    }
+
     internal static bool TryParse(
         string[] args,
         out SetupWindowCommandLineArguments parsedArguments,

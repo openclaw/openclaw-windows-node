@@ -3,6 +3,17 @@ namespace OpenClaw.SetupEngine.Tests;
 public sealed class ManagedGatewayListenerPortTests
 {
     [Fact]
+    public void MissingOrMalformedSetupConfig_DoesNotSubstituteTheDefaultAccount()
+    {
+        using var directory = new OpenClaw.TestSupport.TempDirectory();
+        var path = directory.Combine("setup.json");
+        Assert.Null(WslConfig.ResolveSetupUser(["--config"]));
+        Assert.Null(WslConfig.ResolveSetupUser(["--config", path]));
+        File.WriteAllText(path, "{");
+        Assert.Null(WslConfig.ResolveSetupUser(["--config", path]));
+    }
+
+    [Fact]
     public void ReadCommand_HasNoShellVariables()
     {
         Assert.Equal(

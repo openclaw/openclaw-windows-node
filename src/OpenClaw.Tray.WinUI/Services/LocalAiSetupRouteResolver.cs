@@ -8,14 +8,17 @@ namespace OpenClawTray.Services;
 internal sealed class LocalAiSetupRouteResolver(
     Func<GatewayRegistry?> getRegistry, string dataDir, string localDataDir, string defaultDistroName,
     Func<string, string?, ExistingConfigDetector.ExistingConfig>? detectExisting = null,
-    Func<string, CancellationToken, Task<int?>>? readManagedListenerPort = null)
+    Func<string, string, bool, CancellationToken, Task<int?>>? readManagedListenerPort = null,
+    SetupConfig? activeSetup = null,
+    string[]? setupArguments = null)
 {
     public async Task<LocalAiSetupResolution> ResolveAsync(CancellationToken ct = default)
     {
         var registry = getRegistry();
         if (registry is null)
             return new(LocalAiSetupRoute.Blocked);
-        var owners = LocalAiGatewayDistroResolver.FindOwners(registry.GetAll());
+        var initial = registry.GetSnapshot();
+        var owners = LocalAiGatewayDistroResolver.FindOwners(initial.Records);
         // Settings and onboarding share this route. A saved managed gateway is not
         // recovered while a different gateway is selected. Stop before distro inspection.
         if (owners.Count == 1 &&
@@ -34,9 +37,13 @@ internal sealed class LocalAiSetupRouteResolver(
             // Run nothing inside the distro until it is proven app-owned for this gateway.
             if (!LocalAiRecoveryPolicy.OwnsExistingGateway(existing, ownerId!, distro))
                 return new(LocalAiSetupRoute.Blocked);
-            var proven = readManagedListenerPort is null
-                ? await ManagedGatewayListenerPort.TryReadAsync(distro, ct).WaitAsync(ct)
-                : await readManagedListenerPort(distro, ct).WaitAsync(ct);
+            var user = activeSetup is not null
+                ? activeSetup.Wsl?.User
+                : await Task.Run(() => WslConfig.ResolveSetupUser(setupArguments ?? []), ct).WaitAsync(ct);
+            if (user is null || !WslConfig.IsValidLinuxUserName(user) || !await StillSelectedAsync())
+                return new(LocalAiSetupRoute.Blocked);
+            var readPort = readManagedListenerPort ?? ManagedGatewayListenerPort.TryReadAsync;
+            var proven = await readPort(distro, user, activeSetup is not null, ct).WaitAsync(ct);
             if (proven is not int port)
                 return new(LocalAiSetupRoute.Blocked);
             managedTailscaleAdministrationUrl =
@@ -56,11 +63,23 @@ internal sealed class LocalAiSetupRouteResolver(
         }
         ct.ThrowIfCancellationRequested();
         // Connection can switch gateways while the distro, listener or receipt is being inspected.
-        if (ownerId is not null && getRegistry()?.GetActive()?.Id != ownerId)
+        if (ownerId is not null && !await StillSelectedAsync())
             return new(LocalAiSetupRoute.Blocked);
         return LocalAiSetupRoutePolicy.Decide(owners, existing.HasLocalGateway, existing.LocalGatewayId,
             existing.HasDistro, existing.HasDistroDataDirectory, existing.DistroIsAppOwned,
             install?.Manifest.ModelCatalogId, install?.Manifest.RequestedPort,
             managedTailscaleAdministrationUrl);
+
+        async Task<bool> StillSelectedAsync()
+        {
+            if (!GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]))
+                return getRegistry()?.GetActive()?.Id == ownerId;
+
+            // The detector checks the distro, but another instance can switch the persisted selection.
+            var saved = new GatewayRegistry(dataDir);
+            await Task.Run(saved.Load, ct).WaitAsync(ct);
+            return GatewayRegistry.HasSameSetupAuthority(initial, saved.GetSnapshot()) &&
+                getRegistry() is { } current && GatewayRegistry.HasSameSetupAuthority(initial, current.GetSnapshot());
+        }
     }
 }

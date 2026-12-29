@@ -583,7 +583,7 @@ public sealed class LocalAiOnboardingTests
         var registry = Registry(directory.Path);
         var resolver = new LocalAiSetupRouteResolver(() => registry, directory.Path, directory.Path, "Managed",
             (_, _) => new(true, "gateway", "ws://127.0.0.1:18789", true, true, true, "Managed", true, 0, []),
-            (_, _) => throw new InvalidOperationException("Loopback already identifies the listener."));
+            (_, _, _, _) => throw new InvalidOperationException("Loopback already identifies the listener."));
 
         var resolution = await resolver.ResolveAsync();
 
@@ -846,6 +846,68 @@ public sealed class LocalAiOnboardingTests
         Assert.Equal(0, runtime.Calls);
     }
 
+    [Theory]
+    [InlineData("stable")]
+    [InlineData("listener")]
+    [InlineData("selection")]
+    [InlineData("owner")]
+    [InlineData("after-start")]
+    public async Task Host_TailscaleUse_RechecksListenerAndPersistedSelectionBeforeMutation(string change)
+    {
+        using var directory = new TempDirectory();
+        var registry = TailscaleRegistry(directory.Path, "managed");
+        var port = 18889;
+        var resolver = TailscaleResolver(registry, directory.Path, (_, _) => Task.FromResult<int?>(port), out _);
+        var install = Install();
+        var runtime = new FakeRuntime(RuntimeSnapshot(install, LocalAiRuntimeState.Healthy))
+        {
+            OnStart = () => { if (change == "after-start") port = 18890; },
+        };
+        var commands = new ReadOnlyGateway(install, false)
+        {
+            ExpectedDistro = "OpenClawGateway",
+            AfterRead = reads =>
+            {
+                if (reads != 2) return Task.CompletedTask;
+                if (change == "listener") port = 18890;
+                if (change is "selection" or "owner")
+                {
+                    var disk = new GatewayRegistry(directory.Path);
+                    disk.Load();
+                    if (change == "selection") disk.SetActive("remote");
+                    else disk.AddOrUpdate(disk.GetActive()! with { SetupManagedDistroName = "Replacement" });
+                    disk.Save();
+                }
+                return Task.CompletedTask;
+            },
+        };
+        var host = new SetupLocalAiHost(() => resolver.ResolveAsync(), () => registry, () => runtime,
+            _ => Task.FromResult<LocalAiResolvedInstall?>(install), (_, _) => Task.FromResult(true),
+            _ => Task.FromResult(Hardware),
+            () => new(commands, new LocalAiGatewayDistroResolver(registry), NullLogger.Instance));
+        var selected = await host.ObserveAsync(default);
+        Assert.True(selected.CanUse);
+        var use = new LocalAiOnboardingUse(host);
+        if (change == "stable")
+        {
+            await use.UseAsync(selected, default);
+            Assert.Equal(1, runtime.Calls);
+            Assert.Equal("managed", use.Expected?.GatewayId);
+            return;
+        }
+        if (change == "after-start")
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => use.UseAsync(selected, default));
+            Assert.Equal(1, runtime.Calls);
+            Assert.Equal(2, commands.Reads);
+            Assert.Equal("managed", use.Expected?.GatewayId);
+            return;
+        }
+        await Assert.ThrowsAsync<LocalAiSelectionRejectedException>(() => use.UseAsync(selected, default));
+        Assert.Equal(0, runtime.Calls);
+        Assert.Null(use.Expected);
+    }
+
     [Fact]
     public async Task Host_GatewaySwitchDuringAdmissionRejectsWithoutMutationOrUncertainBinding()
     {
@@ -1013,13 +1075,14 @@ public sealed class LocalAiOnboardingTests
 
     private sealed class ReadOnlyGateway(LocalAiResolvedInstall install, bool drifted) : IWslCommandRunner
     {
+        public string ExpectedDistro { get; init; } = "Managed";
         public int Reads { get; private set; }
         public Func<int, Task>? AfterRead { get; init; }
         public async Task<WslCommandResult> RunInDistroAsync(string name, IReadOnlyList<string> command,
             CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? environment = null,
             string? standardInput = null)
         {
-            Assert.Equal("Managed", name);
+            Assert.Equal(ExpectedDistro, name);
             Assert.Contains("get", command);
             Assert.Null(standardInput);
             Reads++;
@@ -1066,6 +1129,7 @@ public sealed class LocalAiOnboardingTests
             IsLocal = false,
         });
         registry.SetActive(activeId);
+        registry.Save();
         return registry;
     }
 
@@ -1084,7 +1148,7 @@ public sealed class LocalAiOnboardingTests
                 inspections++;
                 return existing ?? new(true, "managed", "wss://gateway.tailnet.ts.net", true, true, true, "OpenClawGateway", true, 0, []);
             },
-            readPort);
+            (distro, _, _, ct) => readPort(distro, ct), activeSetup: new SetupConfig());
     }
 
     internal static LocalAiResolvedInstall Install(string modelId = LocalModelCatalog.Qwen35BModelId)
