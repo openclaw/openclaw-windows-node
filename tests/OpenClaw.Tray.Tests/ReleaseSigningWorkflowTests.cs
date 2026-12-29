@@ -173,7 +173,7 @@ public sealed class ReleaseSigningWorkflowTests
         Assert.Contains("MSIX_BUNDLE_RESULT: ${{ needs.build-msix-bundle.result }}", workflow);
         Assert.Contains(@".\scripts\Build-StoreMsixBundle.ps1", workflow);
         Assert.Contains("name: openclaw-msix-store-unsigned-bundle", workflow);
-        Assert.Contains("needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate, approve-stable-publication]", workflow);
+        Assert.Contains("needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix, build-msix-bundle, ci-gate]", workflow);
         Assert.Contains("needs.prepare-release-assets.result == 'success'", workflow);
         Assert.Contains("needs.build-msix-bundle.result == 'success'", workflow);
         Assert.DoesNotContain("Download win-x64 MSIX artifact", workflow);
@@ -213,17 +213,17 @@ public sealed class ReleaseSigningWorkflowTests
         var nextJob = System.Text.RegularExpressions.Regex.Match(workflow[(preparationStart + 1)..], @"(?m)^  [a-z][a-z0-9-]+:");
         var preparationJob = workflow[preparationStart..(preparationStart + 1 + nextJob.Index)];
         var releaseJob = workflow[releaseStart..];
-        Assert.Contains("needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64, approve-stable-assets]", preparationJob);
+        Assert.Contains("needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64]", preparationJob);
         Assert.Contains("needs.fast-validation.result == 'success'", preparationJob);
         Assert.DoesNotContain("ci-gate", preparationJob);
         Assert.Contains("name: Sign Installers", preparationJob);
         Assert.Contains("name: Upload prepared release assets", preparationJob);
         Assert.Contains("name: openclaw-release-assets", preparationJob);
 
-        Assert.Contains("needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate, approve-stable-publication]", releaseJob);
+        Assert.Contains("needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix, build-msix-bundle, ci-gate]", releaseJob);
         Assert.Contains("needs.prepare-release-assets.result == 'success'", releaseJob);
         Assert.Contains("name: Download prepared release assets", releaseJob);
-        Assert.Contains("name: openclaw-release-assets", releaseJob);
+        Assert.Contains("artifact-ids: ${{ needs.prepare-release-assets.outputs.assets }}", releaseJob);
         Assert.Contains("name: Create Release", releaseJob);
         Assert.DoesNotContain("name: Sign Installers", releaseJob);
     }

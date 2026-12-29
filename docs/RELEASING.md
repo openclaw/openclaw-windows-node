@@ -502,17 +502,10 @@ gh workflow run promote-alpha-release.yml `
   -f alpha_tag=v2026.9.5-alpha.93 -f prepare=false
 ```
 
-Before preparing a release, a repository administrator must create the
-**stable-release** environment with required reviewers and administrator bypass
-disabled. Restrict its deployment branches to `main`. For normal reviewers,
-enable **Prevent self-review**. To let OpenClaw release managers publish without
-a separate reviewer, set the only required reviewer to
-`openclaw/release-managers-openclaw` (team ID `16590423`) and disable
-**Prevent self-review**. GitHub enforces team membership for approval; members
-may approve their own run, including through their authorized release agent.
-Other teams, individual reviewers, or additional reviewers cannot use this
-self-review exception. Missing or weaker protection fails before any tag is
-created.
+Keep **stable-release** restricted to `main` for promotion and the exact
+stable or correction tag for direct publication. Require only
+`openclaw/release-managers-openclaw` (team ID `16590423`) with administrator
+bypass disabled. Retire the exact tag policy after publication.
 The existing `release-signing` environment is still used for Azure OIDC signing;
 it is not a substitute for this final acceptance approval.
 
@@ -944,7 +937,7 @@ with the release GitHub App token. A `GITHUB_TOKEN` dispatch would start no
 `workflow_run` follow-ups, so the completed alpha could not request its
 [Store Development flight](MICROSOFT_STORE.md#development-flight) publication.
 The full CI Gate still gates publication. Alpha/beta skip release-manager
-approval; other releases require `stable-signing-approval` before signing.
+approval; stable publication requires `stable-release` on main (promotion) or the exact stable tag.
 The release stays a public pre-release with `make_latest: false`.
 Existing 30-day alpha retention applies to its submission assets too.
 
@@ -1043,7 +1036,7 @@ The current Azure Artifact Signing resource is:
   `CN=OpenClaw Foundation, O=OpenClaw Foundation, L=Mill Valley, S=California, C=US`
 
 GitHub Actions authenticates with Azure through OIDC, not a stored client
-secret. The release job runs in the `release-signing` environment and requires:
+secret. Signing runs in the `release-signing` environment and requires:
 
 - `AZURE_CLIENT_ID`
 - `AZURE_TENANT_ID`
