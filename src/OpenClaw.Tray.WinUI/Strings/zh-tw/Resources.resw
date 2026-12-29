@@ -3696,6 +3696,7 @@
   <data name="ChatPageDeveloperToolsToolTip.Content" xml:space="preserve">
     <value>開發人員工具</value>
   </data>
+  <data name="SettingsPage_AutoStartRemovalFailed.Message" xml:space="preserve"><value>Windows 無法確認是否已關閉自動啟動。登入時，OpenClaw 可能仍會啟動。</value></data>
   <data name="SettingsRow_AutoStart_Header.Text" xml:space="preserve">
     <value>隨 Windows 啟動</value>
   </data>

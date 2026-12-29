@@ -1,3 +1,4 @@
+using OpenClaw.Shared;
 using OpenClawTray.Presentation;
 using OpenClawTray.Services;
 
@@ -12,6 +13,81 @@ namespace OpenClaw.Tray.Tests.Presentation;
 /// </summary>
 public sealed class SettingsPageViewModelTests
 {
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, true)]
+    public async Task AutoStart_RefusedOffRefreshesOnceEvenAfterPageDisposal(
+        bool taskSurvives, bool permanent, bool leavePage)
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = true };
+        using var store = new SettingsStore(settings, dispatcher);
+        using var gate = new SemaphoreSlim(1, 1);
+        var task = taskSurvives ? StartupTaskInspection.ExpectedEnabled : StartupTaskInspection.Absent;
+        var run = taskSurvives ? 2 : 0;
+        var attempts = 0;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task Remove(bool enabled)
+        {
+            Assert.False(enabled);
+            if (++attempts == 1 && leavePage)
+                await release.Task;
+            if (attempts == 2 && !permanent)
+            {
+                task = StartupTaskInspection.Absent;
+                run = 2;
+            }
+            AutoStartSettingsApplier.DisableUnpackaged(() => { }, () => task, () => run, temp.Path, "Temporary");
+        }
+
+        Task? toggle = null;
+        Task? refresh = null;
+        var commands = new SelfWritingAppCommands(store)
+        {
+            CheckAutoStartRemovalPending = () => Task.FromResult(
+                SetupStartupPolicy.ReadUnpackagedRegistration(() => task, () => run) is not false),
+        };
+        commands.ApplyToggle = (origin, value) =>
+        {
+            var pending = AutoStartSettingsApplier.ApplyToggleAsync(value, () => settings.AutoStart,
+                enabled => store.Update(origin, edit => edit.AutoStart = enabled), Remove, _ => Task.FromResult(false),
+                commands.NotifySettingsSaved);
+            toggle = pending;
+            return pending;
+        };
+        commands.SettingsChanged += (_, _) =>
+            refresh = AutoStartSettingsApplier.ApplyLatestAsync(gate, () => settings.AutoStart, Remove);
+        using var vm = new SettingsPageViewModel(store, commands);
+        vm.Activate(null);
+        var saved = 0;
+        vm.SavedIndicated += (_, _) => saved++;
+        vm.AutoStart = false;
+        Assert.NotNull(toggle);
+        if (leavePage)
+        {
+            Assert.Equal(1, attempts);
+            Assert.False(toggle.IsCompleted);
+            vm.Dispose();
+            release.SetResult();
+        }
+        await toggle;
+
+        Assert.Equal(2, attempts);
+        Assert.NotNull(refresh);
+        if (permanent) await Assert.ThrowsAsync<AutoStartRefusedException>(() => refresh);
+        else await refresh;
+        Assert.Equal(permanent, task != StartupTaskInspection.Absent || run == 0);
+        Assert.Equal(permanent, vm.AutoStartRemovalFailed);
+        Assert.False(vm.AutoStart);
+        Assert.False(new SettingsManager(temp.Path).AutoStart);
+        Assert.Equal(1, store.Current.Version);
+        Assert.Equal(0, saved);
+    }
+
     private static SettingsPageViewModel NewVm(
         out SettingsManager settings,
         out FakeAppCommands appCommands,
@@ -135,6 +211,142 @@ public sealed class SettingsPageViewModelTests
             Assert.Equal(0, savedFlashes); // no confirmation when the apply reports failure
             Assert.Equal(effectiveValue, vm.AutoStart);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AutoStart_UnrelatedSaveBeforeOffCommitDoesNotHideRemovalFailure(bool queueNotification)
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = true };
+        settings.SaveOrThrow();
+        using var store = new SettingsStore(settings, dispatcher);
+        var commands = new SelfWritingAppCommands(store)
+        {
+            CheckAutoStartRemovalPending = () => Task.FromResult(true),
+            ApplyToggle = (origin, requested) =>
+            {
+                // The Windows gate has not yet admitted this toggle.
+                store.Update(null, edit => edit.ShowDesktopCompanion = !settings.ShowDesktopCompanion);
+                return AutoStartSettingsApplier.ApplyToggleAsync(requested, () => settings.AutoStart,
+                    enabled => store.Update(origin, edit => edit.AutoStart = enabled),
+                    _ => throw new AutoStartRefusedException("Task survived"), _ => Task.FromResult(false));
+            },
+        };
+        using var vm = new SettingsPageViewModel(store, commands);
+        vm.Activate(null);
+        var saved = 0;
+        vm.SavedIndicated += (_, _) => saved++;
+        dispatcher.HasThreadAccess = !queueNotification;
+        dispatcher.RunEnqueuedImmediately = false;
+        vm.AutoStart = false;
+        dispatcher.FlushPending();
+        Assert.False(new SettingsManager(temp.Path).AutoStart);
+        Assert.False(vm.AutoStart);
+        Assert.True(vm.AutoStartRemovalFailed);
+        Assert.Equal(0, saved);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AutoStart_ConflictingOnRechecksRemovalWhenOffRemains(bool stillRegistered)
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = false };
+        settings.SaveOrThrow();
+        using var store = new SettingsStore(settings, dispatcher);
+        var checks = 0;
+        var writes = 0;
+        var commands = new SelfWritingAppCommands(store)
+        {
+            CheckAutoStartRemovalPending = () => Task.FromResult(++checks == 1 || stillRegistered),
+            ApplyToggle = (origin, requested) => AutoStartSettingsApplier.ApplyToggleAsync(
+                requested, () => settings.AutoStart,
+                enabled => store.Update(origin, edit => edit.AutoStart = enabled),
+                _ => { writes++; return Task.CompletedTask; }, _ => Task.FromResult(true)),
+        };
+        using var vm = new SettingsPageViewModel(store, commands);
+        vm.Activate(null);
+        Assert.True(vm.AutoStartRemovalFailed);
+        var saved = 0;
+        vm.SavedIndicated += (_, _) => saved++;
+        var other = new SettingsManager(temp.Path) { NotifyBuild = !settings.NotifyBuild };
+        other.SaveOrThrow();
+        vm.AutoStart = true;
+        Assert.True(settings.HasPersistenceConflict);
+        Assert.False(new SettingsManager(temp.Path).AutoStart);
+        Assert.False(vm.AutoStart);
+        Assert.Equal(0, writes);
+        Assert.Equal(0, saved);
+        Assert.Equal(2, checks);
+        Assert.Equal(stillRegistered, vm.AutoStartRemovalFailed);
+    }
+
+    [Fact]
+    public void AutoStart_UnconfirmedOffWarnsWithoutFlashingSavedOnReopen()
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = true };
+        using var store = new SettingsStore(settings, dispatcher);
+        var commands = new SelfWritingAppCommands(store)
+        {
+            AutoStartResult = false,
+            CheckAutoStartRemovalPending = () => Task.FromResult(true),
+        };
+        using var vm = new SettingsPageViewModel(store, commands);
+        vm.Activate(null);
+        var changes = new List<string?>();
+        vm.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+        var saved = 0;
+        vm.SavedIndicated += (_, _) => saved++;
+
+        vm.AutoStart = false;
+
+        Assert.False(new SettingsManager(temp.Path).AutoStart);
+        Assert.Equal(0, saved);
+        Assert.Contains(nameof(vm.AutoStartRemovalFailed), changes);
+        Assert.True(vm.AutoStartRemovalFailed);
+        Assert.False(vm.AutoStart);
+
+        vm.Deactivate();
+        using var reopened = new SettingsPageViewModel(store, commands);
+        reopened.Activate(null);
+        Assert.True(reopened.AutoStartRemovalFailed);
+        Assert.Equal(1, store.Current.Version);
+        Assert.Equal(0, saved);
+    }
+
+    [Fact]
+    public void AutoStart_ExternalSaveRechecksAfterWindowsCleanupWithoutChangingThePreference()
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = true };
+        using var store = new SettingsStore(settings, dispatcher);
+        var registered = true;
+        var commands = new SelfWritingAppCommands(store) { CheckAutoStartRemovalPending = () => Task.FromResult(registered) };
+        using var vm = new SettingsPageViewModel(store, commands);
+        vm.Activate(null);
+        store.Update(null, edit => edit.AutoStart = false);
+        Assert.True(vm.AutoStartRemovalFailed);
+        registered = false;
+        commands.NotifySettingsSaved();
+        Assert.False(vm.AutoStartRemovalFailed);
+
+        var stale = new TaskCompletionSource<bool>();
+        commands.CheckAutoStartRemovalPending = () => stale.Task;
+        commands.NotifySettingsSaved();
+        commands.CheckAutoStartRemovalPending = () => Task.FromResult(true);
+        commands.NotifySettingsSaved();
+        stale.SetResult(false);
+        Assert.True(vm.AutoStartRemovalFailed);
+        Assert.Equal(1, store.Current.Version);
+        Assert.False(new SettingsManager(temp.Path).AutoStart);
     }
 
     [Fact]
