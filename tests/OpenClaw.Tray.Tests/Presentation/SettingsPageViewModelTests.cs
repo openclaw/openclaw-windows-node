@@ -14,11 +14,13 @@ namespace OpenClaw.Tray.Tests.Presentation;
 public sealed class SettingsPageViewModelTests
 {
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public void AutoStart_RefusedOffRefreshesOnceAndShowsOnlyRemainingRemovalFailure(
-        bool taskSurvives, bool permanent)
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, true)]
+    public async Task AutoStart_RefusedOffRefreshesOnceEvenAfterPageDisposal(
+        bool taskSurvives, bool permanent, bool leavePage)
     {
         using var temp = new TempDir();
         using var dispatcher = new RecordingUiDispatcher();
@@ -28,26 +30,35 @@ public sealed class SettingsPageViewModelTests
         var task = taskSurvives ? StartupTaskInspection.ExpectedEnabled : StartupTaskInspection.Absent;
         var run = taskSurvives ? 2 : 0;
         var attempts = 0;
-        Task Remove(bool enabled)
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task Remove(bool enabled)
         {
             Assert.False(enabled);
-            if (++attempts == 2 && !permanent)
+            if (++attempts == 1 && leavePage)
+                await release.Task;
+            if (attempts == 2 && !permanent)
             {
                 task = StartupTaskInspection.Absent;
                 run = 2;
             }
             AutoStartSettingsApplier.DisableUnpackaged(() => { }, () => task, () => run, temp.Path, "Temporary");
-            return Task.CompletedTask;
         }
 
+        Task? toggle = null;
+        Task? refresh = null;
         var commands = new SelfWritingAppCommands(store)
         {
             CheckAutoStartRemovalPending = () => Task.FromResult(
                 SetupStartupPolicy.ReadUnpackagedRegistration(() => task, () => run) is not false),
-            ApplyToggle = (origin, value) => AutoStartSettingsApplier.ApplyToggleAsync(value, () => settings.AutoStart,
-                enabled => store.Update(origin, edit => edit.AutoStart = enabled), Remove, _ => Task.FromResult(false)),
         };
-        Task? refresh = null;
+        commands.ApplyToggle = (origin, value) =>
+        {
+            var pending = AutoStartSettingsApplier.ApplyToggleAsync(value, () => settings.AutoStart,
+                enabled => store.Update(origin, edit => edit.AutoStart = enabled), Remove, _ => Task.FromResult(false),
+                commands.NotifySettingsSaved);
+            toggle = pending;
+            return pending;
+        };
         commands.SettingsChanged += (_, _) =>
             refresh = AutoStartSettingsApplier.ApplyLatestAsync(gate, () => settings.AutoStart, Remove);
         using var vm = new SettingsPageViewModel(store, commands);
@@ -55,11 +66,21 @@ public sealed class SettingsPageViewModelTests
         var saved = 0;
         vm.SavedIndicated += (_, _) => saved++;
         vm.AutoStart = false;
+        Assert.NotNull(toggle);
+        if (leavePage)
+        {
+            Assert.Equal(1, attempts);
+            Assert.False(toggle.IsCompleted);
+            vm.Dispose();
+            release.SetResult();
+        }
+        await toggle;
 
         Assert.Equal(2, attempts);
         Assert.NotNull(refresh);
-        if (permanent) Assert.IsType<AutoStartRefusedException>(refresh.Exception?.InnerException);
-        else Assert.True(refresh.IsCompletedSuccessfully);
+        if (permanent) await Assert.ThrowsAsync<AutoStartRefusedException>(() => refresh);
+        else await refresh;
+        Assert.Equal(permanent, task != StartupTaskInspection.Absent || run == 0);
         Assert.Equal(permanent, vm.AutoStartRemovalFailed);
         Assert.False(vm.AutoStart);
         Assert.False(new SettingsManager(temp.Path).AutoStart);

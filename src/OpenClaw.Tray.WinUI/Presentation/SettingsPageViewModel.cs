@@ -137,7 +137,6 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
     private async Task ApplyAutoStartAsync(bool value)
     {
         _removalCheckRevision++;
-        var before = _store.Current.Version;
         var applied = await _appCommands.ApplyAutoStart(_origin, value);
         if (IsDisposed) return;
         if (applied)
@@ -148,16 +147,7 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         }
 
         LoadCurrentFromStore();
-        if (!value && !AutoStart && _appCommands.CheckAutoStartRemovalPending is not null)
-        {
-            AutoStartRemovalFailed = true;
-            // Off was saved even though Windows refused it. Keep the normal
-            // post-save cleanup and its status check, without flashing Saved.
-            var current = _store.Current;
-            if (!current.AutoStart && current.Version > before)
-                _appCommands.NotifySettingsSaved();
-        }
-        else if (value && !AutoStart)
+        if (!AutoStart)
             await CheckAutoStartRemovalAsync();
     }
 

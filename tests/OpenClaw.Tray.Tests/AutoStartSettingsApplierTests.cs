@@ -17,12 +17,14 @@ public sealed class AutoStartSettingsApplierTests
         var other = new SettingsManager(temp.Path) { NotifyBuild = !settings.NotifyBuild };
         other.SaveOrThrow();
         var applied = false;
+        var refreshed = false;
         var result = await AutoStartSettingsApplier.ApplyToggleAsync(false, () => settings.AutoStart,
             enabled => store.Update(null, edit => edit.AutoStart = enabled),
-            _ => { applied = true; return Task.CompletedTask; }, _ => Task.FromResult(false));
+            _ => { applied = true; return Task.CompletedTask; }, _ => Task.FromResult(false), () => refreshed = true);
 
         Assert.False(result);
         Assert.False(applied);
+        Assert.False(refreshed);
         Assert.True(store.Current.AutoStart);
         Assert.True(new SettingsManager(temp.Path).AutoStart);
     }
@@ -43,11 +45,12 @@ public sealed class AutoStartSettingsApplierTests
         await gate.WaitAsync();
         Task queued;
         bool? applied = null;
+        var refreshed = false;
         try
         {
             var toggle = AutoStartSettingsApplier.ApplyToggleAsync(requested, () => settings.AutoStart,
                 enabled => store.Update(origin, edit => edit.AutoStart = enabled),
-                _ => removal.Task, _ => Task.FromResult(requested));
+                _ => removal.Task, _ => Task.FromResult(requested), () => refreshed = true);
             Assert.False(toggle.IsCompleted);
             Assert.Equal(requested, new SettingsManager(temp.Path).AutoStart);
 
@@ -65,6 +68,7 @@ public sealed class AutoStartSettingsApplierTests
         finally { gate.Release(); }
 
         await queued;
+        Assert.False(refreshed);
         Assert.Equal(!requested, applied);
         Assert.Equal(!requested, new SettingsManager(temp.Path).AutoStart);
         Assert.Equal(2, store.Current.Version);

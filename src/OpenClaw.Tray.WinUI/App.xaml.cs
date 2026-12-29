@@ -4650,10 +4650,7 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
             if (SettingsStore is { } store)
                 store.Update(origin, edit => edit.AutoStart = enabled);
             else
-            {
-                settings.AutoStart = enabled;
-                settings.Save();
-            }
+                settings.UpdateAndSave(() => settings.AutoStart = enabled);
         }
 
         await _autoStartMutationGate.WaitAsync();
@@ -4661,7 +4658,8 @@ public partial class App : Application, OpenClawTray.Services.IAppCommands, IPer
         {
             var applied = await AutoStartSettingsApplier.ApplyToggleAsync(
                 autoStart, () => settings.AutoStart, Persist, AutoStartManager.SetAutoStartAsync,
-                ex => AutoStartManager.ResolveAutoStartAfterFailedChangeAsync(autoStart, ex));
+                ex => AutoStartManager.ResolveAutoStartAfterFailedChangeAsync(autoStart, ex),
+                ((IAppCommands)this).CheckAutoStartRemovalPending is null ? null : () => OnSettingsSaved(this, EventArgs.Empty));
             if (!applied)
                 return false;
 

@@ -10,11 +10,14 @@ internal static class AutoStartSettingsApplier
     // The caller holds the Windows mutation gate, but other settings writers
     // can commit while Windows is applying the toggle.
     internal static async Task<bool> ApplyToggleAsync(bool requested, Func<bool> readPreference,
-        Action<bool> persist, Func<bool, Task> apply, Func<Exception, Task<bool>> resolveFailure)
+        Action<bool> persist, Func<bool, Task> apply, Func<Exception, Task<bool>> resolveFailure,
+        Action? refreshAfterFailedRemoval = null)
     {
+        var committed = false;
         try
         {
             persist(requested);
+            committed = true;
             await apply(requested);
             return readPreference() == requested;
         }
@@ -22,6 +25,9 @@ internal static class AutoStartSettingsApplier
         {
             Logger.Error($"ApplyAutoStart failed: {ex.Message}");
             var recovered = await resolveFailure(ex);
+            // Preserve the post-save refresh even if General has already closed.
+            if (committed && !requested && !recovered && !readPreference())
+                refreshAfterFailedRemoval?.Invoke();
             // Replaying Off could overwrite a newer On while Windows was busy.
             if (recovered == requested)
                 return false;
