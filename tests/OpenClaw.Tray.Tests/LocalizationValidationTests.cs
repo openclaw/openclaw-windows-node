@@ -612,7 +612,6 @@ public class LocalizationValidationTests
         "Update_OK",
         "Onboarding_IncompleteSetup_Close",
         "ChatPage_OK",
-        "ConnectionPage_ViaSSH",
     };
 
     // Locales whose translations are allowed to remain identical to en-us
@@ -629,6 +628,7 @@ public class LocalizationValidationTests
         "fr-fr",
         "nl-nl",
         "pt-br",
+        "hu-hu",
     };
 
     /// <summary>
@@ -639,9 +639,9 @@ public class LocalizationValidationTests
     private static readonly Dictionary<string, string[]> AutomationsIdenticalLocales = new(StringComparer.Ordinal)
     {
         ["Automations_AgentScope"] = ["nl-nl"],
-        ["Automations_DeliveryMode_Webhook"] = ["fr-fr", "pt-br", "zh-cn", "zh-tw"],
+        ["Automations_DeliveryMode_Webhook"] = ["fr-fr", "pt-br", "zh-cn", "zh-tw", "hu-hu"],
         ["Automations_Duration_Hours"] = ["fr-fr", "pt-br"],
-        ["Automations_Duration_Milliseconds"] = ["fr-fr", "nl-nl", "pt-br"],
+        ["Automations_Duration_Milliseconds"] = ["fr-fr", "nl-nl", "pt-br", "hu-hu"],
         ["Automations_Duration_Minutes"] = ["fr-fr", "nl-nl", "pt-br"],
         ["Automations_Duration_Seconds"] = ["fr-fr", "nl-nl", "pt-br"],
         ["Automations_Field_Agent"] = ["fr-fr", "nl-nl"],
@@ -651,18 +651,18 @@ public class LocalizationValidationTests
         ["Automations_Field_Model"] = ["nl-nl"],
         ["Automations_Field_Options"] = ["fr-fr"],
         ["Automations_Field_Payload"] = ["nl-nl"],
-        ["Automations_Field_Prompt"] = ["nl-nl", "pt-br"],
+        ["Automations_Field_Prompt"] = ["nl-nl", "pt-br", "hu-hu"],
         ["Automations_Field_RunDate"] = ["fr-fr"],
-        ["Automations_Field_WebhookUrl"] = ["zh-cn", "zh-tw"],
+        ["Automations_Field_WebhookUrl"] = ["zh-cn", "zh-tw", "hu-hu"],
         ["Automations_Kind_Every"] = ["nl-nl"],
-        ["Automations_Notice_JobMessage"] = ["nl-nl", "pt-br"],
+        ["Automations_Notice_JobMessage"] = ["nl-nl", "pt-br", "hu-hu"],
         ["Automations_Payload_Script"] = ["fr-fr", "nl-nl", "pt-br"],
         ["Automations_Relative_Days"] = ["nl-nl", "pt-br"],
         ["Automations_Relative_Hours"] = ["fr-fr", "pt-br"],
         ["Automations_Relative_Minutes"] = ["fr-fr", "nl-nl", "pt-br"],
-        ["Automations_Review_SummaryEnd"] = ["fr-fr", "nl-nl", "pt-br"],
-        ["Automations_Review_SummaryJoin"] = ["fr-fr", "nl-nl", "pt-br"],
-        ["Automations_Schedule_WithTimezone"] = ["fr-fr", "nl-nl", "pt-br", "zh-tw"],
+        ["Automations_Review_SummaryEnd"] = ["fr-fr", "nl-nl", "pt-br", "hu-hu"],
+        ["Automations_Review_SummaryJoin"] = ["fr-fr", "nl-nl", "pt-br", "hu-hu"],
+        ["Automations_Schedule_WithTimezone"] = ["fr-fr", "nl-nl", "pt-br", "zh-tw", "hu-hu"],
         ["Automations_Session_Named"] = ["fr-fr"],
         ["Automations_State_Active"] = ["fr-fr"],
         ["Automations_Unit_Minutes"] = ["fr-fr"],
@@ -892,7 +892,7 @@ public class LocalizationValidationTests
     public void AllSupportedLocaleDirectories_Exist()
     {
         var stringsDir = GetStringsDirectory();
-        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br"];
+        string[] expected = ["en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "hu-hu"];
 
         foreach (var locale in expected)
         {
@@ -1387,7 +1387,20 @@ public class LocalizationValidationTests
                     // Dutch uses the English loanword for the web's subagent count.
                     "Chat_Activity_SubagentOne" or "Chat_Activity_SubagentMany" => ["nl-nl"],
                     // Key-cap label printed on those locales' keyboards; French keyboards print "Échap".
-                    "SettingsShell_BackToAppKeyHint" => ["nl-nl", "pt-br", "zh-cn", "zh-tw"],
+                    "SettingsShell_BackToAppKeyHint" => ["nl-nl", "pt-br", "zh-cn", "zh-tw", "hu-hu"],
+                    "ConnectionPage_ViaSSH" => ["fr-fr", "nl-nl", "pt-br"],
+                    // Hungarian keeps these product terms (Gateway, Sandbox, Token, Platform, Worktree,
+                    // Workboard) as in the web Control UI, and these format-only strings need no change.
+                    "SettingsTokenTextBox.Header" or "ConnectionStatusWindow_SharedGatewayToken.Header" or
+                        "HubWindow_NavigationViewItemHeader_87.Content" or "NotificationsPage_MetadataGateway" or
+                        "Inbox_ApprovalHostGateway" or "NotificationsPage_MetadataSandbox" or
+                        "HubWindow_NavigationViewItem_Sandbox.Content" or "Inbox_ApprovalHostSandbox" or
+                        "ConnectionPage_PreviewGateway" or "ConnectionPage_PreviewToken" or
+                        "DebugPage_StatusGatewayFormat" or "Systems_Field_Platform" or
+                        "SessionsHub_FactWorktree" or "SessionsHub_WorktreeOwnerWorkboard" or
+                        "ConfigPage_StatusValidationErrorMessageFormat" or "Dashboards_Progress_StepAccessibleFormat" or
+                        "Usage_RangeCaptionFormat" or "Usage_Providers_CreditsFormat" or
+                        "Onboarding_Steps_ItemName" => ["hu-hu"],
                     _ => [],
                 };
                 if (AutomationsIdenticalLocales.TryGetValue(key, out var automationsLocales))
