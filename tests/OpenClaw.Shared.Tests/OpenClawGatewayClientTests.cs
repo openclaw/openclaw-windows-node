@@ -5011,7 +5011,7 @@ public class OpenClawGatewayClientTests
     }
 
     // Gateway history appends a speech supplement's input_text caption and audio after the text of the reply it voices.
-    // Only that shape splits the caption out; other input_text stays joined with the message's text as before.
+    // Only a caption after the reply's own text, with that audio, is split out; other input_text stays joined as before.
     [Fact]
     public void ChatHistory_KeepsAnAssistantSpeechCaptionApartFromItsReply()
     {
@@ -5027,28 +5027,32 @@ public class OpenClawGatewayClientTests
             {"messages":[
               {{Message("assistant", "reply", Text("text", "same"), Text("input_text", "caption"), audio)}},
               {{Message("assistant", "attached", Text("text", "same"), Text("input_text", "caption"), attachedAudio)}},
+              {{Message("assistant", "after", Text("text", "same"), audio, Text("input_text", "caption"))}},
               {{Message("user", "ask", Text("input_text", "ask"), Text("text", "again"))}},
               {{Message("assistant", null, Text("text", "same"), Text("input_text", "same"), audio)}},
               {{Message("assistant", "mixed", Text("text", "same"), Text("input_text", "caption"))}},
               {{Message("assistant", "image", Text("text", "same"), Text("input_text", "caption"), image)}},
               {{Message("assistant", "inputs", Text("input_text", "only"), Text("input_text", "more"), audio)}},
               {{Message("assistant", "first", Text("input_text", "only"), Text("text", "after"), audio)}},
-              {{Message("assistant", "blank", Text("text", ""), Text("input_text", "reply"), audio)}}]}
+              {{Message("assistant", "blank", Text("text", ""), Text("input_text", "reply"), audio)}},
+              {{Message("assistant", "string", "\"same\"", Text("input_text", "caption"), audio)}},
+              {{Message("assistant", "earlier", audio, Text("text", "same"), Text("input_text", "caption"))}}]}
             """).Messages;
         static IEnumerable<ChatMessageContentPartInfo> Texts(ChatMessageInfo message) =>
             message.ContentParts.Where(part => part.Kind == ChatMessageContentPartKind.Text);
 
-        foreach (var message in messages.Take(2))
+        foreach (var message in messages.Take(3))
         {
             Assert.Equal(["same", "caption"], Texts(message).Select(part => part.Text));
             Assert.Equal([false, true], Texts(message).Select(part => part.IsSpeechCaption));
             Assert.Single(message.ContentParts, part => part.Media?.Kind == ChatMediaContentKind.Audio);
         }
         // A user message, a message without an id to keep replayed rows apart, or one without the reply's own text
-        // before the caption and speech audio after it keeps its text together.
-        string[] joined = ["ask\nagain", "same\nsame", "same\ncaption", "same\ncaption", "only\nmore", "only\nafter", "reply"];
-        Assert.Equal(joined, messages.Skip(2).Select(message => Assert.Single(Texts(message)).Text));
-        Assert.DoesNotContain(messages.Skip(2).SelectMany(Texts), part => part.IsSpeechCaption);
+        // before the caption and speech audio after that text keeps its text together.
+        string[] joined = ["ask\nagain", "same\nsame", "same\ncaption", "same\ncaption", "only\nmore", "only\nafter", "reply",
+            "same\ncaption", "same\ncaption"];
+        Assert.Equal(joined, messages.Skip(3).Select(message => Assert.Single(Texts(message)).Text));
+        Assert.DoesNotContain(messages.Skip(3).SelectMany(Texts), part => part.IsSpeechCaption);
     }
 
     [Fact]

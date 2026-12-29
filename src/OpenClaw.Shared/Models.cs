@@ -2011,8 +2011,8 @@ public class ChatMessageContentPartInfo
     public string? TextSignatureId { get; set; }
 
     /// <summary>
-    /// The caption of speech Gateway history merged into an assistant reply: an <c>input_text</c> block between the
-    /// reply's own text and the speech audio, in a message with a Gateway id.
+    /// The caption of speech Gateway history merged into an assistant reply: an <c>input_text</c> block after the
+    /// reply's own text, in a message with a Gateway id and speech audio after that text.
     /// </summary>
     public bool IsSpeechCaption { get; set; }
 }
