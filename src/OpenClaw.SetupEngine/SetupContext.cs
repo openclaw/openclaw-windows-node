@@ -681,6 +681,11 @@ public sealed class SetupContext
     internal LocalAiGatewayPriorState? LocalAiGatewayPriorState { get; set; }
     internal bool IsUninstalling { get; set; }
     internal bool LocalAiRecoveryStoppedWsl { get; set; }
+    /// <summary>
+    /// Linux account for restarting a Tailscale Serve gateway during Local AI recovery.
+    /// Null keeps the distro default account that every other start and restart uses.
+    /// </summary>
+    internal string? LocalAiRecoveryUser { get; set; }
 
     // Data directory for gateway registry and identity files
     public string DataDir { get; }
