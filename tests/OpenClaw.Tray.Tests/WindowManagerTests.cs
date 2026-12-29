@@ -70,6 +70,7 @@ public sealed class WindowManagerTests
         var resolver = File.ReadAllText(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(), "src",
             "OpenClaw.Tray.WinUI", "Services", "LocalAiSetupRouteResolver.cs"));
         Assert.Contains("new LocalAiSetupRouteResolver(", manager);
+        Assert.Contains("() => ResolveLocalAiSetupRouteAsync(allowTailscaleServe: false)", manager);
         Assert.Contains("LocalAiGatewayDistroResolver.FindOwners(", resolver);
         Assert.Contains("ExistingConfigDetector.Detect(", resolver);
         Assert.Contains("new LocalAiManifestStore(", resolver);
@@ -90,7 +91,7 @@ public sealed class WindowManagerTests
         var start = manager.IndexOf("public async Task ShowLocalAiSetupAsync()", StringComparison.Ordinal);
         var end = manager.IndexOf("private async Task<LocalAiSetupResolution>", start, StringComparison.Ordinal);
         AssertInOrder(manager[start..end],
-            "await ResolveLocalAiSetupRouteAsync()",
+            "await ResolveLocalAiSetupRouteAsync(allowTailscaleServe: true)",
             "resolution.Route == LocalAiSetupRoute.Provision &&",
             "_callbacks.GetGatewayRegistry()?.GetActive() is not null",
             "_callbacks.GetAppNotificationService()?.Show(new AppNotification",
@@ -135,7 +136,7 @@ public sealed class WindowManagerTests
             "release its Gateway ownership before repairing it for WSL.",
             "ShowHub(\"local-ai\");",
             "return;",
-            "await ResolveLocalAiSetupRouteAsync()",
+            "await ResolveLocalAiSetupRouteAsync(allowTailscaleServe: true)",
             "await ShowLocalAiSetupRecoveryAsync(");
     }
 

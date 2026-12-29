@@ -1,9 +1,97 @@
+using OpenClaw.Tray.Tests.Presentation;
+using OpenClawTray.Presentation;
 using OpenClawTray.Services;
 
 namespace OpenClaw.Tray.Tests;
 
 public sealed class AutoStartSettingsApplierTests
 {
+    [Fact]
+    public async Task PersistenceConflict_LeavesThePreviousPreferenceAndDoesNotApplyWindows()
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = true };
+        settings.SaveOrThrow();
+        using var store = new SettingsStore(settings, dispatcher);
+        var other = new SettingsManager(temp.Path) { NotifyBuild = !settings.NotifyBuild };
+        other.SaveOrThrow();
+        var applied = false;
+        var refreshed = false;
+        var result = await AutoStartSettingsApplier.ApplyToggleAsync(false, () => settings.AutoStart,
+            enabled => store.Update(null, edit => edit.AutoStart = enabled),
+            _ => { applied = true; return Task.CompletedTask; }, _ => Task.FromResult(false), () => refreshed = true);
+
+        Assert.False(result);
+        Assert.False(applied);
+        Assert.False(refreshed);
+        Assert.True(store.Current.AutoStart);
+        Assert.True(new SettingsManager(temp.Path).AutoStart);
+    }
+
+    [Theory]
+    [InlineData(false, false)] // Failed unpackaged removal.
+    [InlineData(false, true)]  // Successful but superseded removal.
+    [InlineData(true, false)]  // Failed On with an inconclusive Windows query.
+    public async Task Toggle_DoesNotReplayItsRequestOverDirectSave(bool requested, bool succeeds)
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = !requested };
+        using var store = new SettingsStore(settings, dispatcher);
+        var origin = store.CreateOrigin();
+        using var gate = new SemaphoreSlim(1, 1);
+        var removal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await gate.WaitAsync();
+        Task queued;
+        bool? applied = null;
+        var refreshed = false;
+        try
+        {
+            var toggle = AutoStartSettingsApplier.ApplyToggleAsync(requested, () => settings.AutoStart,
+                enabled => store.Update(origin, edit => edit.AutoStart = enabled),
+                _ => removal.Task, _ => Task.FromResult(requested), () => refreshed = true);
+            Assert.False(toggle.IsCompleted);
+            Assert.Equal(requested, new SettingsManager(temp.Path).AutoStart);
+
+            // app.settings.set saves directly, then queues its Windows effect.
+            settings.AutoStart = !requested;
+            settings.Save();
+            Assert.Equal(!requested, new SettingsManager(temp.Path).AutoStart);
+            queued = AutoStartSettingsApplier.ApplyLatestAsync(gate, () => settings.AutoStart,
+                enabled => { applied = enabled; return Task.CompletedTask; });
+            Assert.False(queued.IsCompleted);
+            if (succeeds) removal.SetResult();
+            else removal.SetException(new IOException("Windows change failed"));
+            Assert.False(await toggle);
+        }
+        finally { gate.Release(); }
+
+        await queued;
+        Assert.False(refreshed);
+        Assert.Equal(!requested, applied);
+        Assert.Equal(!requested, new SettingsManager(temp.Path).AutoStart);
+        Assert.Equal(2, store.Current.Version);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task FailedToggle_StillPersistsRequiredRecovery(bool requested, bool recovered)
+    {
+        var writes = new List<bool>();
+        var applied = false;
+        var preference = !requested;
+        var result = await AutoStartSettingsApplier.ApplyToggleAsync(requested, () => preference,
+            value => { writes.Add(value); preference = value; },
+            _ => { applied = true; throw new InvalidOperationException("Windows refused"); },
+            _ => Task.FromResult(recovered));
+
+        Assert.False(result);
+        Assert.True(applied);
+        Assert.Equal([requested, recovered], writes);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

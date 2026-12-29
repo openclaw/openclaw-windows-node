@@ -40,8 +40,12 @@ internal interface IAppCommands
     void ShowGatewayWizard();
     void ShowConnectionStatus();
     void NotifySettingsSaved();
+    /// <summary>Raised after the app has queued the effects of a settings save.</summary>
+    event EventHandler? SettingsChanged { add { } remove { } }
     /// <summary>Applies the auto-start preference and reports whether it was saved.</summary>
     Task<bool> ApplyAutoStart(SettingsWriteOrigin origin, bool autoStart);
+    /// <summary>Checks for remaining or unverified startup entries when unpackaged registration is available.</summary>
+    Func<Task<bool>>? CheckAutoStartRemovalPending => null;
     /// <summary>Resends the OpenTelemetry probe and reports whether it completed.</summary>
     Task<bool> ResendOpenTelemetryProbeAsync();
 }

@@ -9,7 +9,8 @@ public sealed partial class GatewayScenario
 
     /// <summary>Canonical read-only Inbox inputs. Optional chat sends accept only the
     /// two synthetic explain prompts below; no scheduler, provider or approval is executed.</summary>
-    public static GatewayScenario CreateInboxFeed(bool seedApproval = false, bool allowExplainPrompts = false)
+    public static GatewayScenario CreateInboxFeed(bool seedApproval = false, bool allowExplainPrompts = false,
+        bool adminWithoutApprovalsScope = false)
     {
         var browse = CreateBrowse();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -22,7 +23,8 @@ public sealed partial class GatewayScenario
         job["createdAtMs"] = now - 120_000;
         job["updatedAtMs"] = now - 60_000;
         return new(browse._sessions, browse._reads, allowChatSend: allowExplainPrompts,
-            cronJobs: [job], inboxFeed: new InboxFeedData(seedApproval));
+            cronJobs: [job], inboxFeed: new InboxFeedData(seedApproval),
+            operatorScopes: adminWithoutApprovalsScope ? ["operator.admin", "operator.pairing"] : null);
     }
 
     /// <summary>Changes the fixture's authoritative inventory without sending an event.
@@ -59,6 +61,7 @@ public sealed partial class GatewayScenario
         throw new InvalidOperationException("Inbox feed inputs require the inbox-feed scenario.");
 
     internal JsonElement CreateInboxLiveApproval() => InboxFeed.PublishLive();
+    internal JsonElement CreateInboxDashboardApproval(string prefix) => InboxFeed.PublishDashboardApproval(prefix);
 
     private static void ValidateInboxQuestion(JsonElement parameters)
     {
@@ -82,6 +85,7 @@ public sealed partial class GatewayScenario
         private readonly object _sync = new();
         private readonly long _snapshotAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         private JsonElement? _approval;
+        private readonly Dictionary<string, JsonElement> _dashboardApprovals = [];
         private DateTimeOffset _expires;
         private bool _livePublished;
         private int _pagedReadCount;
@@ -111,6 +115,28 @@ public sealed partial class GatewayScenario
                 return SetApproval("fixture-inbox-live",
                     "curl https://example.test/run?token=fixture-secret ; echo fixture-end", LiveLifetime);
             }
+        }
+
+        public JsonElement PublishDashboardApproval(string prefix)
+        {
+            var createdAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var approval = JsonSerializer.SerializeToElement(new
+            {
+                id = $"fixture-{prefix}", createdAtMs, expiresAtMs = createdAtMs + (long)HydratedLifetime.TotalMilliseconds,
+                request = prefix switch
+                {
+                    "openclaw" => (object)new
+                    {
+                        title = "Fixture configuration", description = "Change fixture speech preferences",
+                        command = "Change fixture speech preferences", proposalHash = "fixture-hash",
+                        sessionKey = MainSessionKey, allowedDecisions = new[] { "allow-once", "deny" }
+                    },
+                    "plugin" => new { title = "Fixture plugin", description = "Review fixture action", sessionKey = MainSessionKey },
+                    _ => throw new ArgumentOutOfRangeException(nameof(prefix))
+                }
+            });
+            lock (_sync) _dashboardApprovals.Add($"{prefix}.approval.list", approval);
+            return approval;
         }
 
         private JsonElement SetApproval(string id, string command, TimeSpan lifetime)
@@ -148,6 +174,10 @@ public sealed partial class GatewayScenario
                 if (method == "exec.approval.list")
                     return _approval is { } approval && DateTimeOffset.UtcNow < _expires
                         ? new[] { approval } : Array.Empty<JsonElement>();
+                if (method is "plugin.approval.list" or "openclaw.approval.list")
+                    return _dashboardApprovals.TryGetValue(method, out var pending) &&
+                        pending.GetProperty("expiresAtMs").GetInt64() > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                        ? new[] { pending } : Array.Empty<JsonElement>();
                 // Repeated account reads describe the same credential expiry episode.
                 var now = _snapshotAtMs;
                 if (method == "models.authStatus")
