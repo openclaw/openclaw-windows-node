@@ -49,6 +49,7 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
     private bool _followGatewayTheme;
 
     private bool _autoStart;
+    private bool _committedAutoStart;
     private bool _autoStartRemovalFailed;
     private int _autoStartRevision;
     private int _removalCheckRevision;
@@ -138,8 +139,10 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
             if (revision != _autoStartRevision || !IsActive) return;
             if (_store.Current.AutoStart)
                 LoadCurrentFromStore();
+            else if (!removed)
+                await CheckAutoStartRemovalAsync();
             else
-                AutoStartRemovalFailed = !removed;
+                AutoStartRemovalFailed = false;
         }
         finally { _retryingRemoval = false; }
     }
@@ -173,16 +176,11 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
             return;
         }
 
-        _loading = true;
-        try
-        {
-            SetField(ref _autoStart, _store.Current.AutoStart, nameof(AutoStart));
-            AutoStartRemovalFailed = removal && !AutoStart;
-        }
-        finally
-        {
-            _loading = false;
-        }
+        LoadCurrentFromStore();
+        if (removal && !AutoStart)
+            AutoStartRemovalFailed = true;
+        else if (value && !AutoStart)
+            await CheckAutoStartRemovalAsync();
     }
 
     public bool GlobalHotkeyEnabled
@@ -607,7 +605,9 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
             return;
         }
 
-        var autoStartChanged = AutoStart != e.Snapshot.AutoStart;
+        // AutoStart is optimistic while a toggle waits for the Windows gate.
+        // An unrelated save carrying the previous value is not a newer toggle.
+        var autoStartChanged = _committedAutoStart != e.Snapshot.AutoStart;
         if (ApplySettingsSnapshotIfCurrent(e.Snapshot))
         {
             if (!ReferenceEquals(e.Origin, _origin))
@@ -663,7 +663,9 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         _loading = true;
         try
         {
-            if (SetField(ref _autoStart, s.AutoStart, nameof(AutoStart)))
+            _committedAutoStart = s.AutoStart;
+            SetField(ref _autoStart, s.AutoStart, nameof(AutoStart));
+            if (s.AutoStart)
                 AutoStartRemovalFailed = false;
             SetField(ref _globalHotkeyEnabled, s.GlobalHotkeyEnabled, nameof(GlobalHotkeyEnabled));
             SetField(ref _useLegacyWebChat, s.UseLegacyWebChat, nameof(UseLegacyWebChat));

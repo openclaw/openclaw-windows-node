@@ -6,6 +6,34 @@ namespace OpenClaw.Tray.Tests;
 
 public sealed class AutoStartSettingsApplierTests
 {
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("invalid")]
+    [InlineData("locked")]
+    [InlineData("unsaved-off")]
+    public async Task RetryRemoval_RequiresReadableCommittedOff(string scenario)
+    {
+        using var temp = new TempDir();
+        var file = Path.Combine(temp.Path, "settings.json");
+        if (scenario == "invalid") File.WriteAllText(file, "{");
+        var settings = new SettingsManager(temp.Path);
+        if (scenario == "unsaved-off") settings.SaveOrThrow();
+        settings.AutoStart = false;
+        if (scenario == "locked") settings.SaveOrThrow();
+        var before = File.Exists(file) ? File.ReadAllBytes(file) : null;
+        using var gate = new SemaphoreSlim(1, 1);
+        var calls = 0;
+        using (scenario == "locked" ? File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+        {
+            Assert.False(await AutoStartSettingsApplier.RetryRemovalAsync(gate, settings.ReadAutoStartForRetry,
+                _ => { calls++; return Task.CompletedTask; }));
+        }
+        Assert.Equal(0, calls);
+        Assert.False(settings.HasPersistenceConflict);
+        Assert.Equal(before, File.Exists(file) ? File.ReadAllBytes(file) : null);
+        Assert.Equal(1, gate.CurrentCount);
+    }
+
     [Fact]
     public async Task PersistenceConflict_LeavesThePreviousPreferenceAndDoesNotApplyWindows()
     {
