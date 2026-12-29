@@ -72,7 +72,7 @@ internal sealed class LocalAiSetupRouteResolver(
 
         async Task<bool> StillSelectedAsync()
         {
-            if (!GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]))
+            if (activeSetup is null && !GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]))
                 return getRegistry()?.GetActive()?.Id == ownerId;
 
             // The detector checks the distro, but another instance can switch the persisted selection.

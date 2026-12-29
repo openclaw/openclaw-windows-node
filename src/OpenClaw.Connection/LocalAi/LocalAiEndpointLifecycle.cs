@@ -123,6 +123,12 @@ public interface ILocalAiEndpointLifecycle
         LocalAiResolvedInstall install,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Checks foreground authority before each publication mutation, never for automatic recovery or teardown.</summary>
+    Task<LocalAiEndpointLifecycleResult> PublishForGatewayAsync(LocalAiResolvedInstall install,
+        Func<LocalAiResolvedInstall, CancellationToken, Task<bool>> canPublish, CancellationToken cancellationToken) =>
+        Task.FromResult(new LocalAiEndpointLifecycleResult(false, "Cannot verify the selected Gateway for publication.")
+            { PreserveEndpoint = true });
+
     /// <summary>Publishes managed routing and reports the publication startup stage.</summary>
     Task<LocalAiEndpointLifecycleResult> PublishAsync(LocalAiResolvedInstall install, CancellationToken cancellationToken,
         IProgress<LocalAiRuntimeStartStage>? progress)

@@ -182,6 +182,10 @@ public interface ILocalAiRuntime : IAsyncDisposable
     event EventHandler<LocalAiRuntimeSnapshotChangedEventArgs>? StateChanged;
     /// <summary>Starts the managed runtime and publishes its Gateway route when healthy.</summary>
     Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken = default);
+    /// <summary>Starts for an explicit Gateway choice whose authority must be rechecked at publication.</summary>
+    Task<LocalAiRuntimeSnapshot> EnsureStartedForGatewayAsync(
+        Func<LocalAiResolvedInstall, CancellationToken, Task<bool>> canPublish, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This runtime cannot verify the selected Gateway before publication.");
     /// <summary>Starts the managed runtime while reporting observable startup stages.</summary>
     Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
         IProgress<LocalAiRuntimeStartStage>? progress)

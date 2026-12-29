@@ -4,6 +4,44 @@ namespace OpenClaw.SetupEngine.Tests;
 
 public class GatewayRestartLifecycleTests
 {
+    [Fact]
+    public async Task Recovery_RestartResetRetryAndRollbackUseTheConfiguredLinuxAccount()
+    {
+        int attempts = 0;
+        var commands = new Commands((command, _) => command switch
+        {
+            ManagedGatewayListenerPort.ReadCommand => Ok("18789"),
+            _ when command.Contains("gateway restart") && ++attempts == 1 =>
+                new CommandResult(1, "", "start-limit-hit", TimeSpan.Zero, false),
+            _ => Ok(),
+        });
+        var ctx = Context(commands);
+        ctx.Config.LocalAiRecoveryGatewayId = "managed";
+        ctx.Config.Wsl.User = "gatewayuser";
+        ctx.Config.DistroName = "test-distro";
+        var owner = new GatewayRecord { Id = "managed", IsLocal = true,
+            SetupManagedDistroName = "test-distro", Url = "wss://gateway.tailnet.ts.net" };
+        var validation = new ValidateLocalAiRecoveryGatewayStep(
+            (_, _, _, _) => new(true, owner.Id, owner.Url, true, true, true, "test-distro", true, 0, []),
+            _ => new([owner], owner.Id), finalCheck: true);
+
+        Assert.True((await validation.ExecuteAsync(ctx, default)).IsSuccess);
+        var result = await new RestartGatewayStep().ExecuteAsync(ctx, default);
+        Assert.True(result.IsSuccess, result.Message);
+        ctx.LocalAiRecoveryStoppedWsl = true;
+        await new PreserveLocalAiRecoveryGatewayStep().RollbackAsync(ctx, default);
+
+        Assert.Collection(commands.Calls,
+            call => Assert.Equal(ManagedGatewayListenerPort.ReadCommand, call.Command),
+            call => Assert.Contains("gateway restart", call.Command),
+            call => Assert.Contains("systemctl --user reset-failed", call.Command),
+            call => Assert.Contains("gateway restart", call.Command),
+            call => Assert.Contains("/startupz", call.Command),
+            call => Assert.Contains("gateway restart", call.Command),
+            call => Assert.Contains("/startupz", call.Command));
+        Assert.All(commands.Users, user => Assert.Equal("gatewayuser", user));
+    }
+
     [Theory]
     [InlineData("200")]
     [InlineData("401")]
@@ -19,6 +57,7 @@ public class GatewayRestartLifecycleTests
         Assert.Equal(TimeSpan.FromSeconds(420), commands.Calls[0].Timeout);
         Assert.Contains("/startupz", commands.Calls[1].Command);
         Assert.Contains(commands.Calls, c => c.Command.Contains("127.0.0.1:18789/ --max-time"));
+        Assert.All(commands.Users, user => Assert.Null(user));
     }
 
     [Fact]
@@ -521,6 +560,7 @@ public class GatewayRestartLifecycleTests
 
     private sealed class Commands(Func<string, TimeSpan, CommandResult> execute) : ICommandRunner
     {
+        public List<string?> Users { get; } = [];
         public List<(string Command, TimeSpan Timeout)> Calls { get; } = [];
         public Task<CommandResult> RunAsync(string executable, string[] arguments, TimeSpan timeout,
             IReadOnlyDictionary<string, string>? environment = null, string? workingDirectory = null,
@@ -532,6 +572,7 @@ public class GatewayRestartLifecycleTests
             string? user = null, bool inputViaStdin = false)
         {
             ct.ThrowIfCancellationRequested();
+            Users.Add(user);
             Calls.Add((command, timeout));
             return Task.FromResult(execute(command, timeout));
         }

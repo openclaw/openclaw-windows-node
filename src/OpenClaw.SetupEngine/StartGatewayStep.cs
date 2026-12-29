@@ -35,6 +35,7 @@ public sealed class StartGatewayStep : SetupStep
         var distro = ctx.DistroName!;
         var pathCmd = ctx.WslPathPrefix;
         var action = restart ? "restart" : "start";
+        var user = RecoveryUser(ctx);
 
         if (!restart)
         {
@@ -108,7 +109,7 @@ public sealed class StartGatewayStep : SetupStep
         var timeout = commandTimeout ?? (restart ? RestartCommandTimeout : StartCommandTimeout);
         ct.ThrowIfCancellationRequested();
         var start = await ctx.Commands.RunInWslAsync(
-            distro, $"{pathCmd} && openclaw gateway {action}", timeout, ct: ct, inputViaStdin: true);
+            distro, $"{pathCmd} && openclaw gateway {action}", timeout, ct: ct, user: user, inputViaStdin: true);
 
         if (start.TimedOut)
             return CommandFailure(action, start, timeout);
@@ -123,13 +124,14 @@ public sealed class StartGatewayStep : SetupStep
                     distro,
                     "systemctl --user reset-failed openclaw-gateway.service",
                     TimeSpan.FromSeconds(10),
-                    ct: ct);
+                    ct: ct, user: user);
                 await Task.Delay(2000, ct);
                 start = await ctx.Commands.RunInWslAsync(
                     distro,
                     $"{pathCmd} && openclaw gateway {action}",
                     timeout,
                     ct: ct,
+                    user: user,
                     inputViaStdin: true);
                 if (start.TimedOut || start.ExitCode != 0)
                     return CommandFailure(action, start, timeout, afterReset: true);
@@ -142,6 +144,10 @@ public sealed class StartGatewayStep : SetupStep
 
         return await WaitForHealthAsync(ctx, ct);
     }
+
+    // Recovery, including its rollback restart, must target the account that owns gateway.port.
+    private static string? RecoveryUser(SetupContext ctx) =>
+        string.IsNullOrWhiteSpace(ctx.Config.LocalAiRecoveryGatewayId) ? null : ctx.Config.Wsl.User;
 
     private static StepResult CommandFailure(
         string action, CommandResult result, TimeSpan timeout, bool afterReset = false)
@@ -228,6 +234,7 @@ public sealed class StartGatewayStep : SetupStep
     {
         var distro = ctx.DistroName!;
         var port = ctx.Config.GatewayPort;
+        var user = RecoveryUser(ctx);
         ctx.Logger.Info("Waiting for gateway startup probe (/startupz)...");
         var healthDeadline = DateTimeOffset.UtcNow.Add(TimeSpan.FromSeconds(ctx.Config.Gateway.HealthTimeoutSeconds));
         string? lastObservation = null;
@@ -239,7 +246,7 @@ public sealed class StartGatewayStep : SetupStep
             // The -w format contains \n, which wsl.exe argv rewriting can mangle.
             var probe = ClassifyStartupProbe(await ctx.Commands.RunInWslAsync(
                 distro, BuildStartupProbeCommand(port),
-                TimeSpan.FromSeconds(10), ct: ct, inputViaStdin: true));
+                TimeSpan.FromSeconds(10), ct: ct, user: user, inputViaStdin: true));
 
             switch (probe.State)
             {
@@ -259,7 +266,7 @@ public sealed class StartGatewayStep : SetupStep
                     // Re-probe /startupz every poll so an early non-probe reply never pins the legacy path.
                     var legacy = await ctx.Commands.RunInWslAsync(
                         distro, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:" + port + "/ --max-time 3",
-                        TimeSpan.FromSeconds(10), ct: ct);
+                        TimeSpan.FromSeconds(10), ct: ct, user: user);
                     var legacyCode = legacy.Stdout.Trim();
                     if (legacy.ExitCode == 0 && legacyCode is "200" or "401" or "403")
                     {
@@ -282,13 +289,13 @@ public sealed class StartGatewayStep : SetupStep
             distro,
             "systemctl --user status openclaw-gateway.service 2>&1 || true",
             TimeSpan.FromSeconds(10),
-            ct: ct);
+            ct: ct, user: user);
 
         var journal = await ctx.Commands.RunInWslAsync(
             distro,
             "journalctl --user-unit openclaw-gateway.service --no-pager -n 30 2>&1 || true",
             TimeSpan.FromSeconds(10),
-            ct: ct);
+            ct: ct, user: user);
 
         var redactedStatus = RedactTokens(statusResult.Stdout);
         var redactedJournal = RedactTokens(journal.Stdout);

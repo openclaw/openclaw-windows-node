@@ -1191,6 +1191,9 @@ public sealed class LocalAiOnboardingTests
         { WithdrawOnlyCalls++; return Task.FromResult(Snapshot); }
         public Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken = default) =>
             EnsureStartedAsync(cancellationToken, null);
+        public Task<LocalAiRuntimeSnapshot> EnsureStartedForGatewayAsync(
+            Func<LocalAiResolvedInstall, CancellationToken, Task<bool>> canPublish, CancellationToken cancellationToken) =>
+            EnsureStartedAsync(cancellationToken);
         public async Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
             IProgress<LocalAiRuntimeStartStage>? progress)
         {

@@ -249,15 +249,20 @@ internal sealed class SetupLocalAiHost(
                 throw new LocalAiSelectionRejectedException(admitted.Detail ?? "Local AI route publication was not admitted.");
         }
         LocalAiRuntimeSnapshot started;
+        async Task<bool> CanPublishAsync(LocalAiResolvedInstall candidate, CancellationToken token) =>
+            Identity(candidate) == selected.ReceiptIdentity && await IsCurrentRouteAsync(selected.Target, token);
         try
         {
-            await RequireCurrentTargetAsync(selected.Target!, mutationStarted: false, ct);
+            if (!selected.Target.IsNative && selected.Target.EndpointBinding is not null &&
+                !await IsCurrentRouteAsync(selected.Target, ct))
+                RejectChangedTarget(mutationStarted: false);
+            RequireActiveTarget(selected.Target, mutationStarted: false);
             if (selected.Target.IsNative)
                 started = await runtime.EnsureStartedAsync(ct, runtimeProgress);
             else
             {
                 progress?.Report(LocalAiSetupStage.StartingRuntime);
-                started = await runtime.EnsureStartedAsync(ct);
+                started = await runtime.EnsureStartedForGatewayAsync(CanPublishAsync, ct);
             }
         }
         finally
@@ -281,8 +286,8 @@ internal sealed class SetupLocalAiHost(
         if (!selected.Target.IsNative)
         {
             progress?.Report(LocalAiSetupStage.PublishingProvider);
-            await RequireCurrentTargetAsync(selected.Target, mutationStarted: true, ct);
-            var published = await provider!.PublishAsync(install, ct);
+            RequireActiveTarget(selected.Target, mutationStarted: true);
+            var published = await provider!.PublishForGatewayAsync(install, CanPublishAsync, ct);
             if (!published.Success)
                 throw new InvalidOperationException(published.Detail);
         }
@@ -302,17 +307,13 @@ internal sealed class SetupLocalAiHost(
         return new(selected.Target!.GatewayId, selected.ModelRef!);
     }
 
-    private async Task RequireCurrentTargetAsync(SetupLocalAiTarget target, bool mutationStarted, CancellationToken ct)
+    private async Task<bool> IsCurrentRouteAsync(SetupLocalAiTarget target, CancellationToken ct)
     {
-        // A Serve URL does not identify the listener. Reinspect after admission and again before publication.
-        if (!target.IsNative && target.EndpointBinding is not null)
-        {
-            var current = await resolveRoute().WaitAsync(ct);
-            if (current.Route != LocalAiSetupRoute.Recovery || current.RecoveryTarget is not { } recovery ||
-                ToTarget(recovery) != target)
-                RejectChangedTarget(mutationStarted);
-        }
-        RequireActiveTarget(target, mutationStarted);
+        if (nativeLifecycle?.IsNativeMode == true)
+            return false;
+        var current = await resolveRoute().WaitAsync(ct);
+        return current.Route == LocalAiSetupRoute.Recovery && current.RecoveryTarget is { } recovery &&
+            ToTarget(recovery) == target && nativeLifecycle?.IsNativeMode != true && IsActiveWslTarget(target);
     }
 
     private void RequireActiveTarget(SetupLocalAiTarget target, bool mutationStarted)
@@ -325,15 +326,19 @@ internal sealed class SetupLocalAiHost(
             _nativeTarget.RequireCurrent(_nativeTransport.Route);
             return;
         }
-        var registry = getRegistry();
-        var snapshot = registry?.GetSnapshot();
-        var owners = snapshot is null ? [] : LocalAiGatewayDistroResolver.FindOwners(snapshot.Records);
-        if (owners.Count != 1 || owners[0].Id != target.GatewayId || snapshot?.ActiveId != target.GatewayId ||
-            GatewayRecordEditing.ResolveManagedDistroName(owners[0])?.Trim() != target.DistroName ||
-            (target.EndpointBinding is not null
-                ? GatewayDashboardBinding.Capture(owners[0]) != target.EndpointBinding
-                : !GatewayRecordEditing.AreEquivalentLoopbackEndpoints(owners[0].Url, $"ws://127.0.0.1:{target.GatewayPort}")))
+        if (!IsActiveWslTarget(target))
             RejectChangedTarget(mutationStarted);
+    }
+
+    private bool IsActiveWslTarget(SetupLocalAiTarget target)
+    {
+        var snapshot = getRegistry()?.GetSnapshot();
+        var owners = snapshot is null ? [] : LocalAiGatewayDistroResolver.FindOwners(snapshot.Records);
+        return owners.Count == 1 && owners[0].Id == target.GatewayId && snapshot?.ActiveId == target.GatewayId &&
+            GatewayRecordEditing.ResolveManagedDistroName(owners[0])?.Trim() == target.DistroName &&
+            (target.EndpointBinding is not null
+                ? GatewayDashboardBinding.Capture(owners[0]) == target.EndpointBinding
+                : GatewayRecordEditing.AreEquivalentLoopbackEndpoints(owners[0].Url, $"ws://127.0.0.1:{target.GatewayPort}"));
     }
 
     private static void RejectChangedTarget(bool mutationStarted)

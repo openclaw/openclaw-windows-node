@@ -174,11 +174,22 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
         return LocalAiEndpointLifecycleResult.Ok();
     }
 
-    public async Task<LocalAiEndpointLifecycleResult> PublishAsync(
+    public Task<LocalAiEndpointLifecycleResult> PublishAsync(
         LocalAiResolvedInstall install,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        PublishCoreAsync(install, null, cancellationToken);
+
+    public Task<LocalAiEndpointLifecycleResult> PublishForGatewayAsync(LocalAiResolvedInstall install,
+        Func<LocalAiResolvedInstall, CancellationToken, Task<bool>> canPublish, CancellationToken cancellationToken) =>
+        PublishCoreAsync(install, canPublish ?? throw new ArgumentNullException(nameof(canPublish)), cancellationToken);
+
+    private async Task<LocalAiEndpointLifecycleResult> PublishCoreAsync(LocalAiResolvedInstall install,
+        Func<LocalAiResolvedInstall, CancellationToken, Task<bool>>? canPublish, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(install);
+        if (canPublish is not null &&
+            (_atomicConfiguration is not null || !await canPublish(install, cancellationToken).ConfigureAwait(false)))
+            return PublicationRefused();
         try
         {
             _ = LocalAiGatewayProviderDefinition.BuildProviderBatchJson(install);
@@ -211,6 +222,8 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
                 return await MigrateLegacyProviderAsync(current, install, cancellationToken).ConfigureAwait(false);
             // WSL always quiesces before publishing, so a pre-effort provider is
             // withdrawn like an endpoint cycle and published from scratch.
+            if (canPublish is not null && !await canPublish(install, cancellationToken).ConfigureAwait(false))
+                return PublicationRefused();
             LocalAiEndpointLifecycleResult withdrawn = await QuiesceCoreAsync(
                 install, LocalAiQuiesceReason.EndpointCycle, cancellationToken).ConfigureAwait(false);
             if (!withdrawn.Success)
@@ -252,6 +265,8 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
 
         string batch = LocalAiGatewayProviderDefinition.BuildProviderBatchJson(
             install, legacy: shape == ProviderShape.Legacy);
+        if (canPublish is not null && !await canPublish(install, cancellationToken).ConfigureAwait(false))
+            return PublicationRefused();
         LocalAiGatewayCommandOutcome applied = await _configuration!.ApplyBatchAsync(batch, cancellationToken).ConfigureAwait(false);
         if (!applied.Routed)
             return Failed(applied.Detail!);
@@ -266,6 +281,8 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
 
         // WSL config writes persist the route before the running Gateway adopts it.
         // Keep the runtime in Starting until the original Gateway has restarted.
+        if (canPublish is not null && !await canPublish(install, cancellationToken).ConfigureAwait(false))
+            return PublicationRefused();
         var restarted = await _configuration.RunAsync(["gateway", "restart"], cancellationToken).ConfigureAwait(false);
         if (!restarted.Routed || !restarted.Result!.Success)
         {
@@ -277,6 +294,10 @@ internal sealed class LocalAiGatewayProviderCoordinator : ILocalAiEndpointLifecy
 
         return await VerifyPublishedAsync(install, shape, cancellationToken).ConfigureAwait(false);
     }
+
+    // A stale foreground request cannot authorize a restart, including an implicit cleanup restart.
+    private static LocalAiEndpointLifecycleResult PublicationRefused() =>
+        new(false, "The managed Gateway changed. Stop Local AI before retrying.") { PreserveEndpoint = true };
 
     private async Task<LocalAiEndpointLifecycleResult> VerifyPublishedAsync(
         LocalAiResolvedInstall install, ProviderShape shape, CancellationToken cancellationToken)

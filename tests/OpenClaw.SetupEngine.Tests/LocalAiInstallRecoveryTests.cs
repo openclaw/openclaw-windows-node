@@ -2199,7 +2199,7 @@ public sealed class LocalAiInstallRecoveryTests
     }
 
     // A single-file model keeps these receipts free of additional assets.
-    private static LocalInferencePlan CatalogPlan()
+    internal static LocalInferencePlan CatalogPlan()
     {
         LlamaRuntimeVariant runtime = LlamaRuntimeCatalog.Find(
             System.Runtime.InteropServices.Architecture.X64)!;
@@ -2211,7 +2211,7 @@ public sealed class LocalAiInstallRecoveryTests
             LocalInferenceModelSelectionOrigin.Default);
     }
 
-    private static LocalAiInstallManifest CreateManifest(
+    internal static LocalAiInstallManifest CreateManifest(
         string localDataDirectory,
         LocalInferencePlan plan,
         string gpuId)
