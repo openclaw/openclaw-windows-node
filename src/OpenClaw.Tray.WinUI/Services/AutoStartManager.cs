@@ -46,8 +46,8 @@ public static class AutoStartManager
     private static StartupTaskInspection InspectUnpackagedTask() =>
         WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, Environment.ProcessPath);
 
-    private static bool? IsUnpackagedRegistrationPresent(AutoStartRefusedException? previous = null) =>
-        SetupStartupPolicy.ReadUnpackagedRegistration(InspectUnpackagedTask, QueryUnpackagedRunValue, previous);
+    private static bool? IsUnpackagedRegistrationPresent() =>
+        SetupStartupPolicy.ReadUnpackagedRegistration(InspectUnpackagedTask, QueryUnpackagedRunValue);
 
     // An Off preference alone does not tell a newly opened Settings page that
     // removal succeeded. Wait for any in-flight toggle before checking Windows.
@@ -149,11 +149,8 @@ public static class AutoStartManager
     /// <remarks>
     /// See <see cref="AutoStartReconciliation.ResolveAfterFailedChangeAsync"/> for the
     /// policy. Unpackaged builds read the registry, scheduled task and installer Startup
-    /// shortcut directly after a failed On. A failed Off stays Off when the logon task
-    /// and Run key are gone, even if the installer shortcut survived, so a later save
-    /// retries that shortcut and does not register a task. Only an enabled matching
-    /// task or a surviving Run value restores On. A disabled or unverified task
-    /// still prevents confirmation, but is not a reason to re-enable startup.
+    /// shortcut directly after a failed On. A failed Off keeps the requested Off
+    /// so later saves retry removal. Settings reports unconfirmed removal separately.
     /// </remarks>
     public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)
     {
@@ -164,18 +161,10 @@ public static class AutoStartManager
             return Task.FromResult(false);
 
         if (!PackageHelper.IsPackaged)
-            return Task.Run(() =>
-            {
-                var enabled = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
-                    requested,
-                    () => IsUnpackagedRegistrationPresent(failure as AutoStartRefusedException),
-                    () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName));
-                if (!requested && enabled)
-                    Logger.Warn($"Windows startup is still registered. Turn Start with Windows off again to retry removal: {failure.Message}");
-                else if (!requested)
-                    Logger.Warn($"Keeping auto-start off; the next settings save retries startup cleanup and the next launch retries the installer shortcut: {failure.Message}");
-                return enabled;
-            });
+            return Task.Run(() => SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
+                requested,
+                IsUnpackagedRegistrationPresent,
+                () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName)));
 
         return AutoStartReconciliation.ResolveAfterFailedChangeAsync(
             requested,

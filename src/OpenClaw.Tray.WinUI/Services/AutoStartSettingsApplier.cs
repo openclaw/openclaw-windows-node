@@ -13,34 +13,11 @@ internal static class AutoStartSettingsApplier
         void RemoveRegistration()
         {
             unregisterTask();
-            var taskConfirmed = false;
-            var runValueConfirmed = false;
-            try
-            {
-                var task = SetupStartupPolicy.TaskRegistration(inspectTask());
-                taskConfirmed = task == true;
-                if (!taskConfirmed)
-                {
-                    var status = queryRunValue();
-                    var runValue = SetupStartupPolicy.RunValueRegistration(status);
-                    if (task == false && runValue == false)
-                        return;
-                    runValueConfirmed = runValue == true;
-                    if (runValue is null)
-                        Logger.Warn($"Failed to query the auto-start Run value: Windows error {status}.");
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Warn($"Failed to inspect Windows auto-start registration: {ex.Message}");
-            }
-
-            throw new AutoStartRefusedException(
-                "Windows could not confirm removal of the startup Run value and logon task. Retry the startup preference.")
-            {
-                TaskConfirmed = taskConfirmed,
-                RunValueConfirmed = runValueConfirmed,
-            };
+            var registration = SetupStartupPolicy.ReadUnpackagedRegistration(inspectTask, queryRunValue);
+            if (registration is not false)
+                throw new AutoStartRefusedException(registration == true
+                    ? "The startup Run value or logon task is still registered. Retry removal."
+                    : "Windows could not confirm removal of the startup Run value and logon task. Retry removal.");
         }
 
         InstallerStartupShortcut.RemoveAfter(RemoveRegistration, startupDirectory, displayName);

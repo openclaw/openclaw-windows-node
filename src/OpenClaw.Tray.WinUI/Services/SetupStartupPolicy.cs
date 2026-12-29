@@ -51,55 +51,38 @@ internal static class SetupStartupPolicy
         return false;
     }
 
-    // A delete can finish before rollback. Prefer each fresh result independently:
-    // a failed Run query cannot resurrect a task Windows now confirms is gone.
+    // Only confirmed absence of both registrations proves removal.
     internal static bool? ReadUnpackagedRegistration(Func<StartupTaskInspection> inspectTask,
-        Func<int> queryRunValue, AutoStartRefusedException? previous = null)
+        Func<int> queryRunValue)
     {
-        var runValue = RunValueRegistration(queryRunValue());
-        if (runValue == true || (runValue is null && previous?.RunValueConfirmed == true))
-            return true;
-
-        StartupTaskInspection task;
         try
         {
-            task = inspectTask();
+            var status = queryRunValue();
+            var runValue = RunValueRegistration(status);
+            if (runValue == true)
+                return true;
+            if (runValue is null)
+                Logger.Warn($"Failed to query the auto-start Run value: Windows error {status}.");
+
+            return TaskRegistration(inspectTask()) switch
+            {
+                true => true,
+                false => runValue,
+                null => null,
+            };
         }
         catch (Exception ex)
         {
-            Logger.Warn($"Failed to inspect the Windows startup task: {ex.Message}");
-            task = StartupTaskInspection.Unknown;
+            Logger.Warn($"Failed to inspect Windows auto-start registration: {ex.Message}");
+            return null;
         }
-
-        if (task == StartupTaskInspection.Unknown && previous?.TaskConfirmed == true)
-            return true;
-        return TaskRegistration(task) switch
-        {
-            true => true,
-            false => runValue,
-            null => null,
-        };
     }
 
-    // Only a confirmed enabled task or a surviving Run value may turn Off back to On.
-    // A disabled or mismatched task blocks successful removal but must not cause
-    // the next unrelated settings save to register startup.
-    // A failed Off stays Off when the logon task and Run value are gone, even if the
-    // installer shortcut survived. Storing On in that case would register a task on
-    // the next settings save and stop launch reconciliation from retrying the shortcut.
-    // When Windows cannot answer, the request stands: only a definite answer may
-    // overwrite the user's intent, so the next save retries removal instead of
-    // registering startup again.
+    // Every save reapplies this preference. A surviving registration is a reason
+    // to warn and retry removal, never permission to register startup again.
     public static bool ResolveUnpackagedAfterFailedChange(bool requested, Func<bool?> registrationExists,
-        Func<bool> shortcutExists)
-    {
-        return registrationExists() switch
-        {
-            true => true,
-            null => requested,
-            false => requested && shortcutExists(),
-        };
-    }
+        Func<bool> shortcutExists) =>
+        requested && (registrationExists() is not false || shortcutExists());
 
     /// <summary>
     /// Only an exact enabled task proves startup. Different includes disabled tasks;

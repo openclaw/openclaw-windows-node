@@ -146,12 +146,12 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     [InlineData(true, false, false, false)]
     [InlineData(true, true, false, true)]
     [InlineData(true, false, true, true)]
-    [InlineData(false, true, true, true)]
-    [InlineData(false, true, false, true)]
+    [InlineData(false, true, true, false)]
+    [InlineData(false, true, false, false)]
     [InlineData(false, false, true, false)]
     [InlineData(false, null, true, false)] // No answer after a failed Off: Off stands.
     [InlineData(true, null, false, true)] // No answer after a failed On: On stands.
-    public void FailedChange_ReportsASurvivingLogonTaskAndOtherwiseWhatCanLaunchTheApp(bool requested, bool? registered, bool shortcut, bool expected)
+    public void FailedChange_OnlyChecksRegistrationAndShortcutForOn(bool requested, bool? registered, bool shortcut, bool expected)
         => Assert.Equal(expected, SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(requested, () => registered, () => shortcut));
 
     [Fact]
@@ -274,17 +274,12 @@ public sealed class InstallerStartupShortcutTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, 2, StartupTaskInspection.Different, 2, false)]
-    [InlineData(false, 5, StartupTaskInspection.Unknown, 5, false)]
-    [InlineData(false, 0, StartupTaskInspection.Different, 0, true)]
-    [InlineData(true, 2, StartupTaskInspection.ExpectedEnabled, 2, true)]
-    [InlineData(true, 2, StartupTaskInspection.Absent, 2, false)]
-    [InlineData(false, 0, StartupTaskInspection.Absent, 2, false)]
-    [InlineData(true, 2, StartupTaskInspection.Absent, 5, false)]
-    [InlineData(true, 2, StartupTaskInspection.Different, 2, false)]
-    [InlineData(false, 0, StartupTaskInspection.Unknown, 2, false)]
-    public async Task RefusedOff_LaterSaveOnlyEnablesConfirmedStartup(
-        bool enabled, int runStatus, StartupTaskInspection latestTask, int latestRunStatus, bool expected)
+    [InlineData(StartupTaskInspection.ExpectedEnabled, 2, false)]
+    [InlineData(StartupTaskInspection.ExpectedEnabled, 2, true)]
+    [InlineData(StartupTaskInspection.Absent, 0, false)]
+    [InlineData(StartupTaskInspection.Absent, 0, true)]
+    public async Task RefusedOff_UnrelatedSaveNeverReenablesASurvivingRegistration(
+        StartupTaskInspection task, int runStatus, bool disappearsBeforeSave)
     {
         using var temp = new TempDir();
         using var dispatcher = new RecordingUiDispatcher();
@@ -293,22 +288,23 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         var origin = store.CreateOrigin();
         store.Update(origin, edit => edit.AutoStart = false);
         var path = WriteShortcut();
-        var exe = Path.Combine(temp.Path, "Companion.exe");
-        var task = new StartupTaskDescription(enabled, "\\" + Name, exe, "--background", "", "S-1-5-21-123", true);
-        StartupTaskInspection Inspect() => WindowsStartupTaskRegistration.MatchesExpectedTask(
-            task, Name, exe, task.PrincipalSid) ? StartupTaskInspection.ExpectedEnabled : StartupTaskInspection.Different;
+        bool? Registration() => SetupStartupPolicy.ReadUnpackagedRegistration(() => task, () => runStatus);
 
         var failure = Assert.Throws<AutoStartRefusedException>(() =>
-            AutoStartSettingsApplier.DisableUnpackaged(() => { }, Inspect, () => runStatus, _startupDirectory, Name));
+            AutoStartSettingsApplier.DisableUnpackaged(() => { }, () => task, () => runStatus, _startupDirectory, Name));
+        Assert.Contains("still registered", failure.Message);
         Assert.False(File.Exists(path));
-        var stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false,
-            () => SetupStartupPolicy.ReadUnpackagedRegistration(() => latestTask, () => latestRunStatus, failure),
-            ShortcutExists);
+        Assert.True(Registration());
+        var stored = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false, Registration, ShortcutExists);
         store.Update(origin, edit => edit.AutoStart = stored);
-        store.Update(origin, edit => edit.NotifyBuild = !settings.NotifyBuild);
 
+        if (disappearsBeforeSave)
+        {
+            task = StartupTaskInspection.Absent;
+            runStatus = 2;
+        }
+        store.Update(origin, edit => edit.NotifyBuild = !settings.NotifyBuild);
         var reloaded = new SettingsManager(temp.Path);
-        Assert.Equal(expected, reloaded.AutoStart);
         using var gate = new SemaphoreSlim(1, 1);
         var writes = new List<bool>();
         await AutoStartSettingsApplier.ApplyLatestAsync(gate, () => reloaded.AutoStart, value =>
@@ -316,20 +312,35 @@ public sealed class InstallerStartupShortcutTests : IDisposable
             writes.Add(value);
             return Task.CompletedTask;
         });
-        Assert.Equal(expected, Assert.Single(writes));
+        Assert.False(Assert.Single(writes));
+        Assert.False(reloaded.AutoStart);
+        Assert.False(SetupStartupPolicy.ReconcileUnpackaged(reloaded.AutoStart, RemoveShortcut, ex => Assert.Fail(ex.Message)));
+        using var reopenedStore = new SettingsStore(reloaded, dispatcher);
+        var commands = new SelfWritingAppCommands(reopenedStore)
+        {
+            CheckAutoStartRemovalPending = () => Task.FromResult(Registration() is not false),
+        };
+        using var vm = new SettingsPageViewModel(reopenedStore, commands);
+        vm.Activate(null);
+        Assert.False(vm.AutoStart);
+        Assert.Equal(!disappearsBeforeSave, vm.AutoStartRemovalFailed);
+        task = StartupTaskInspection.Absent;
+        runStatus = 2;
+        commands.NotifySettingsSaved();
+        Assert.False(vm.AutoStartRemovalFailed);
+        Assert.Equal(0, reopenedStore.Current.Version);
     }
 
     [Theory]
-    [InlineData(StartupTaskInspection.ExpectedEnabled, 2)]
-    [InlineData(StartupTaskInspection.Absent, 0)]
-    public void RefusedOff_ConfirmedSurvivorIsRetainedIfRecheckIsUnavailable(StartupTaskInspection task, int runStatus)
+    [InlineData(StartupTaskInspection.Absent, 5)]
+    [InlineData(StartupTaskInspection.Unknown, 2)]
+    [InlineData(StartupTaskInspection.Different, 2)]
+    [InlineData(null, 2)]
+    public void UnconfirmedRemoval_RequiresFreshAbsenceBeforeClearingWarning(StartupTaskInspection? task, int runStatus)
     {
-        var failure = Assert.Throws<AutoStartRefusedException>(() =>
-            AutoStartSettingsApplier.DisableUnpackaged(() => { }, () => task, () => runStatus, _startupDirectory, Name));
-
-        Assert.True(SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(false,
-            () => SetupStartupPolicy.ReadUnpackagedRegistration(
-                () => throw new COMException("Second query unavailable"), () => 5, failure), ShortcutExists));
+        Assert.Null(SetupStartupPolicy.ReadUnpackagedRegistration(
+            () => task ?? throw new COMException("Task Scheduler unavailable"), () => runStatus));
+        Assert.False(SetupStartupPolicy.ReadUnpackagedRegistration(() => StartupTaskInspection.Absent, () => 2));
     }
 
     [Theory]
@@ -350,6 +361,8 @@ public sealed class InstallerStartupShortcutTests : IDisposable
                 () => runValueStatus, _startupDirectory, Name));
 
         Assert.False(error.IsDurable);
+        if (runValueStatus != 0)
+            Assert.Contains("could not confirm", error.Message);
         Assert.True(deleteAttempted);
         Assert.False(File.Exists(shortcut));
     }
@@ -396,11 +409,11 @@ public sealed class InstallerStartupShortcutTests : IDisposable
         Assert.Contains("InstallerStartupShortcut.Exists(",
             MethodBody(source, "public static bool IsAutoStartEnabled()"));
 
-        // A failed Off stores On only for a confirmed enabled task or a surviving Run value.
+        // Rollback uses the preference policy, never the conservative display value.
         var failed = MethodBody(source, "public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)");
-        Assert.Contains("IsUnpackagedRegistrationPresent(failure as AutoStartRefusedException)", failed);
+        Assert.Contains("SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(", failed);
         Assert.DoesNotContain("IsAutoStartEnabled", failed);
-        Assert.Contains("SetupStartupPolicy.ReadUnpackagedRegistration(InspectUnpackagedTask, QueryUnpackagedRunValue, previous)", source);
+        Assert.Contains("SetupStartupPolicy.ReadUnpackagedRegistration(InspectUnpackagedTask, QueryUnpackagedRunValue)", source);
         Assert.DoesNotContain("WindowsStartupTaskRegistration.Exists(", source);
         Assert.DoesNotContain(".GetValue(", source);
 

@@ -41,10 +41,6 @@ internal sealed class AutoStartRefusedException : InvalidOperationException
     /// Transient non-answers and fixture refusals must stay retryable.
     /// </summary>
     public bool IsDurable { get; }
-
-    // A failed recheck can only reuse evidence about the same registration.
-    internal bool TaskConfirmed { get; init; }
-    internal bool RunValueConfirmed { get; init; }
 }
 
 /// <summary>
