@@ -378,13 +378,32 @@ function Test-ConcatenationNamesCommand {
     $operator = $command.InvocationOperator
     if ($operator -eq [System.Management.Automation.Language.TokenKind]::Ampersand -or
         $operator -eq [System.Management.Automation.Language.TokenKind]::Dot) {
-        return Test-AstContainsNode $elements[0] $Expression
+        # A script block is the command. Statements inside it are checked
+        # through their own commands, not as this call's executable name.
+        if ($elements[0] -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) {
+            return $false
+        }
+        if (Test-AstContainsNode $elements[0] $Expression) {
+            return $true
+        }
+        $literalName = $null
+        if ($elements[0] -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+            $literalName = $elements[0].Value
+        }
+        return Test-WrapperSelectorContains $literalName $elements $Expression
     }
 
-    $name = $command.GetCommandName()
-    $selectorParameter = switch ($name) {
+    return Test-WrapperSelectorContains $command.GetCommandName() $elements $Expression
+}
+
+function Test-WrapperSelectorContains {
+    param($CommandName, $Elements, $Expression)
+
+    $selectorParameter = switch ($CommandName) {
         "Get-Command" { "Name" }
-        { $_ -in @("Start-Process", "start", "saps") } { "FilePath" }
+        "Start-Process" { "FilePath" }
+        "start" { "FilePath" }
+        "saps" { "FilePath" }
         default { $null }
     }
     if ($null -eq $selectorParameter) {
@@ -393,15 +412,22 @@ function Test-ConcatenationNamesCommand {
 
     $boundToParameter = $false
     $boundSelectsTool = $false
+    $namedSelectorSeen = $false
     $usedPositional = $false
-    for ($index = 1; $index -lt $elements.Count; $index++) {
-        $element = $elements[$index]
+    for ($index = 1; $index -lt $Elements.Count; $index++) {
+        $element = $Elements[$index]
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
             $boundToParameter = $true
             $boundSelectsTool = $element.ParameterName -eq $selectorParameter
+            if ($boundSelectsTool) {
+                $namedSelectorSeen = $true
+            }
             continue
         }
-        $selectsTool = $boundSelectsTool -or (-not $boundToParameter -and -not $usedPositional)
+        # A named FilePath or Name already consumed the selector. A later
+        # positional value is ArgumentList or another ordinary argument.
+        $selectsTool = $boundSelectsTool -or
+            (-not $boundToParameter -and -not $usedPositional -and -not $namedSelectorSeen)
         if (-not $boundToParameter) {
             $usedPositional = $true
         }
