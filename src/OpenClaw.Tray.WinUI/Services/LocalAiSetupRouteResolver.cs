@@ -55,6 +55,9 @@ internal sealed class LocalAiSetupRouteResolver(
             // A damaged Local AI receipt does not revoke ownership of the existing Gateway.
         }
         ct.ThrowIfCancellationRequested();
+        // Connection can switch gateways while the distro, listener or receipt is being inspected.
+        if (ownerId is not null && getRegistry()?.GetActive()?.Id != ownerId)
+            return new(LocalAiSetupRoute.Blocked);
         return LocalAiSetupRoutePolicy.Decide(owners, existing.HasLocalGateway, existing.LocalGatewayId,
             existing.HasDistro, existing.HasDistroDataDirectory, existing.DistroIsAppOwned,
             install?.Manifest.ModelCatalogId, install?.Manifest.RequestedPort,

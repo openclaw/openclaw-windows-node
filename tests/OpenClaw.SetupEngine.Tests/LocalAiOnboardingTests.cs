@@ -557,6 +557,42 @@ public sealed class LocalAiOnboardingTests
     }
 
     [Fact]
+    public async Task Route_SelectionChangesDuringListenerRead_BlocksStaleRecovery()
+    {
+        using var directory = new TempDirectory();
+        var registry = TailscaleRegistry(directory.Path, activeId: "managed");
+        var resolver = TailscaleResolver(registry, directory.Path, async (_, _) =>
+        {
+            await Task.Yield();
+            registry.SetActive("remote");
+            return 18889;
+        }, out _);
+
+        var resolution = await resolver.ResolveAsync();
+
+        Assert.Equal("remote", registry.GetActive()?.Id);
+        Assert.Equal(LocalAiSetupRoute.Blocked, resolution.Route);
+        Assert.Null(resolution.RecoveryTarget);
+        Assert.Equal("wss://gateway.tailnet.ts.net", registry.GetById("managed")?.Url);
+    }
+
+    [Fact]
+    public async Task Route_SelectedLoopbackGateway_UsesSavedPortWithoutListenerRead()
+    {
+        using var directory = new TempDirectory();
+        var registry = Registry(directory.Path);
+        var resolver = new LocalAiSetupRouteResolver(() => registry, directory.Path, directory.Path, "Managed",
+            (_, _) => new(true, "gateway", "ws://127.0.0.1:18789", true, true, true, "Managed", true, 0, []),
+            (_, _) => throw new InvalidOperationException("Loopback already identifies the listener."));
+
+        var resolution = await resolver.ResolveAsync();
+
+        Assert.Equal(LocalAiSetupRoute.Recovery, resolution.Route);
+        Assert.Equal("gateway", resolution.RecoveryTarget?.GatewayId);
+        Assert.Equal(18789, resolution.RecoveryTarget?.GatewayPort);
+    }
+
+    [Fact]
     public async Task Route_UnselectedTailscaleGateway_BlocksBeforePortRead()
     {
         using var directory = new TempDirectory();
