@@ -2009,15 +2009,6 @@ public class ChatMessageContentPartInfo
     public ChatMediaContentInfo? Media { get; set; }
     public string? Phase { get; set; }
     public string? TextSignatureId { get; set; }
-
-    /// <summary>
-    /// The caption of speech Gateway history merged into an assistant reply: an <c>input_text</c> block after the
-    /// reply's own text, in a message with a Gateway id and speech audio after that text.
-    /// </summary>
-    public bool IsSpeechCaption { get; set; }
-
-    // Source shape, independent of whether history could identify this run as a caption.
-    internal bool IsInputTextOnly { get; set; }
 }
 
 /// <summary>
