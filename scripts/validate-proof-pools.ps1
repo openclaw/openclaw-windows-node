@@ -370,23 +370,44 @@ function Test-ConcatenationNamesCommand {
         return $false
     }
 
-    $name = $command.GetCommandName()
-    if ($name -in @("Get-Command", "Start-Process", "start", "saps")) {
-        return $true
-    }
-    if ($command.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Ampersand -and
-        $command.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Dot) {
+    $elements = @($command.CommandElements)
+    if ($elements.Count -eq 0) {
         return $false
     }
 
-    # A call operator can also carry ordinary arguments. Only the invoked
-    # command element selects a tool.
-    foreach ($element in $command.CommandElements) {
-        if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
-            $element.Value -notin @(".", "&")) {
-            return $false
+    $operator = $command.InvocationOperator
+    if ($operator -eq [System.Management.Automation.Language.TokenKind]::Ampersand -or
+        $operator -eq [System.Management.Automation.Language.TokenKind]::Dot) {
+        return Test-AstContainsNode $elements[0] $Expression
+    }
+
+    $name = $command.GetCommandName()
+    $selectorParameter = switch ($name) {
+        "Get-Command" { "Name" }
+        { $_ -in @("Start-Process", "start", "saps") } { "FilePath" }
+        default { $null }
+    }
+    if ($null -eq $selectorParameter) {
+        return $false
+    }
+
+    $boundToParameter = $false
+    $boundSelectsTool = $false
+    $usedPositional = $false
+    for ($index = 1; $index -lt $elements.Count; $index++) {
+        $element = $elements[$index]
+        if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+            $boundToParameter = $true
+            $boundSelectsTool = $element.ParameterName -eq $selectorParameter
+            continue
         }
-        if (Test-AstContainsNode $element $Expression) {
+        $selectsTool = $boundSelectsTool -or (-not $boundToParameter -and -not $usedPositional)
+        if (-not $boundToParameter) {
+            $usedPositional = $true
+        }
+        $boundToParameter = $false
+        $boundSelectsTool = $false
+        if ($selectsTool -and (Test-AstContainsNode $element $Expression)) {
             return $true
         }
     }

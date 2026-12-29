@@ -476,6 +476,8 @@ try {
         "Get-Item -LiteralPath ('C:\artifacts\ms' + 'build' + 'Notes.log')",
         "Get-Item -LiteralPath (('C:\artifacts\ms' + 'build') + 'Notes.log')",
         "Get-Item -LiteralPath ('C:\artifacts\vs' + 'test.console.log')",
+        "Start-Process -FilePath notepad.exe -ArgumentList ('C:\artifacts\vs' + 'test.console.log')",
+        "& (Get-Command Get-Content) -LiteralPath ('C:\artifacts\vs' + 'test.console.log')",
         'Write-Output (''Status: '' + ($state = ''ready''))',
         'Write-Output (''Status: '' + ($true && $false))',
         "''"
