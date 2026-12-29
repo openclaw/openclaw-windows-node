@@ -973,6 +973,8 @@ file sealed class InitialTailPositioner : IDisposable
 
     private void OnScrollStateChanged(WinUIScrollView sender, object args)
     {
+        if (sender.State == ScrollingInteractionState.Idle)
+            (itemsView.Layout as ChatTranscriptLayout)?.ScrollSettled();
         if (sender.State == ScrollingInteractionState.Interaction)
             OnReaderInput(null, mayToggleDisclosure: false);
         else if (_awaitingIdle && sender.State == ScrollingInteractionState.Idle)

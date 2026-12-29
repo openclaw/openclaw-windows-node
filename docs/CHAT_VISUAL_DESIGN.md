@@ -1269,6 +1269,14 @@ until it completes. Near the tail, a row can leave the realization window and
 fall back to an estimated height that differs from its measured one; without the
 pin, that swap could park the view a row short of the bottom and show
 **Jump to latest** after a send.
+The transcript uses `ChatTranscriptLayout`, a `StackLayout` that bounds how often
+its estimated origin may change direction within one layout pass. WinUI does not
+anchor content while a scroll animates, so rows of uneven height could otherwise be
+realized and recycled in turn until the frame failed with a layout cycle
+([upstream issue](https://github.com/microsoft/microsoft-ui-xaml/issues/12490)).
+After such a failure WinUI draws no window on that thread again until a restart.
+The layout stops where the rows on screen are back where they started, and measures
+once more when the scroll view becomes idle.
 Normal bottom anchoring uses the nearest representable ratio below `1.0`
 (`Math.BitDecrement(1.0)`). This selects native content anchoring at the bottom,
 not WinUI's special extent-edge mode at exactly `1.0`, which can undo an offset

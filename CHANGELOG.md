@@ -4,6 +4,7 @@
 
 - Update Zeroconf to 3.7.16 in the Windows tray and its gateway discovery tests. Thanks @dependabot.
 - CI: wait seven days before Dependabot proposes routine NuGet or GitHub Actions updates.
+- Fix every Companion window freezing or going blank until a restart after scrolling a chat with the arrow keys or a screen reader (related to #1947).
 
 - CI: normalize each job's checkout for GitVersion once before building, so parallel project builds no longer fail reading `.git/config` or `.git/HEAD` while GitVersion 7 rewrites them.
 - Build: migrate GitVersion tooling, configuration, and CLI calls together to 7.0.1, retaining the tagged-release and alpha version checks and opting out of build-tool telemetry.

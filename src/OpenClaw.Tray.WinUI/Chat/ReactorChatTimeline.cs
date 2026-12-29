@@ -362,6 +362,11 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
             SelectionMode = ItemsViewSelectionMode.None,
             IsItemInvokedEnabled = false,
         };
+        itemsView = itemsView.Set(static view =>
+        {
+            if (view.Layout is not ChatTranscriptLayout)
+                view.Layout = new ChatTranscriptLayout { Spacing = 4 };
+        });
         return Grid(
             [GridSize.Star()],
             [GridSize.Auto, GridSize.Star()],

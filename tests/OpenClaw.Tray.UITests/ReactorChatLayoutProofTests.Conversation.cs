@@ -1021,6 +1021,98 @@ public sealed partial class ReactorChatLayoutProofTests
         return null;
     }
 
+    // #1947: messages of uneven height made WinUI's list estimate flip back and forth while a scroll
+    // animated, until the frame failed with a layout cycle and no window in the app drew again.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScrollingUnevenMessages_KeepsDrawingWithoutGaps(bool arrowKeys)
+    {
+        await WithChatAsync(800, async (surface, _, _, provider) =>
+        {
+            var snapshot = await provider.LoadAsync();
+            var state = snapshot.Timelines["proof"];
+            await AwaitInitialTailAsync(surface, "proof", state.Entries.Last().Id);
+            int[] paragraphs = [4, 2, 7, 11, 9, 6, 5, 3, 1, 13, 2, 10, 12, 8, 13, 4, 1, 7, 9, 2, 11, 5, 3, 6];
+            foreach (var count in paragraphs)
+            {
+                state = ChatTimelineReducer.Apply(state, new ChatUserMessageEvent("Earlier question"));
+                state = ChatTimelineReducer.Apply(state, new ChatMessageEvent(
+                    string.Join("\n\n", Enumerable.Repeat("Earlier answer with wrapping text.", count))));
+                state = ChatTimelineReducer.Apply(state, new ChatTurnEndEvent());
+            }
+            await ui.RunOnUIAsync(() => provider.Publish(snapshot with
+            {
+                Timelines = new Dictionary<string, ChatTimelineState> { ["proof"] = state },
+            }));
+            await AwaitInitialTailAsync(surface, "proof", state.Entries.Last().Id);
+
+            Exception? failure = null;
+            Microsoft.UI.Xaml.UnhandledExceptionEventHandler onUnhandled = (_, args) =>
+            {
+                failure ??= args.Exception;
+                args.Handled = true;
+            };
+            await ui.RunOnUIAsync(() => Application.Current.UnhandledException += onUnhandled);
+            try
+            {
+                var (scroll, repeater) = await ui.RunOnUIAsync(() =>
+                {
+                    var view = Assert.Single(FindDescendants<ItemsView>(surface));
+                    var rows = (ItemsRepeater)view.ScrollView.Content;
+                    var row = Enumerable.Range(0, rows.ItemsSourceView.Count).Reverse()
+                        .Select(rows.TryGetElement).OfType<ItemContainer>().First(row => row.IsTabStop);
+                    Assert.True(row.Focus(FocusState.Pointer));
+                    // A tail request interrupted by a scripted scroll can leave the list realizing the tail
+                    // only. Bringing a row into view releases it, as arrow keys do themselves.
+                    if (!arrowKeys)
+                        row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                    return Task.FromResult((view.ScrollView, rows));
+                });
+                await SettleAsync(); // test-timing-exception: a bring that moves nothing raises no completion event
+                for (var round = 0; round < 4; round++)
+                {
+                    var up = round % 2 == 0;
+                    var start = await ui.RunOnUIAsync(() => Task.FromResult(scroll.VerticalOffset));
+                    if (arrowKeys)
+                        for (var press = 0; press < 40 && failure is null; press++)
+                        {
+                            await ui.RunOnUIAsync(() => NativeKeyboardProof.PostToFocus(WinRT.Interop.WindowNative.GetWindowHandle(_captureWindow), up ? Windows.System.VirtualKey.Up : Windows.System.VirtualKey.Down));
+                            await Task.Delay(60); // test-timing-exception: a held key repeats while the previous scroll still animates
+                        }
+                    else
+                        await ui.RunOnUIAsync(() => scroll.ScrollTo(0, up ? 0 : scroll.ScrollableHeight,
+                            new ScrollingScrollOptions(ScrollingAnimationMode.Enabled, ScrollingSnapPointsMode.Ignore)));
+                    await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
+                        () => failure is not null || scroll.State == ScrollingInteractionState.Idle
+                            && (up ? scroll.VerticalOffset < start - 100 : scroll.VerticalOffset > start + 100)
+                            && LargestTranscriptGap(scroll, repeater) <= 5,
+                        "an idle transcript that moved and fills its viewport",
+                        () => $"round={round}; offset={start}->{scroll.VerticalOffset}/{scroll.ScrollableHeight}; " +
+                            $"state={scroll.State}; gap={LargestTranscriptGap(scroll, repeater)}"));
+                    Assert.Null(failure);
+                }
+            }
+            finally { await ui.RunOnUIAsync(() => Application.Current.UnhandledException -= onUnhandled); }
+        });
+    }
+
+    // The tallest uncovered strip of the viewport between, above or below realized rows.
+    private static double LargestTranscriptGap(ScrollView scroll, ItemsRepeater repeater)
+    {
+        double covered = 0, gap = 0;
+        foreach (var (top, bottom) in Enumerable.Range(0, repeater.ItemsSourceView.Count)
+            .Select(repeater.TryGetElement).OfType<FrameworkElement>()
+            .Select(row => (Top: row.TransformToVisual(scroll).TransformPoint(new Point()).Y, row.ActualHeight))
+            .Select(row => (row.Top, Bottom: row.Top + row.ActualHeight))
+            .Where(row => row.Bottom > 0 && row.Top < scroll.ViewportHeight).OrderBy(row => row.Top))
+        {
+            gap = Math.Max(gap, top - covered);
+            covered = Math.Max(covered, bottom);
+        }
+        return Math.Max(gap, scroll.ViewportHeight - covered);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
