@@ -7,6 +7,42 @@ namespace OpenClawTray.Services;
 
 internal static class AutoStartSettingsApplier
 {
+    // The caller holds the Windows mutation gate, but other settings writers
+    // can commit while Windows is applying the toggle.
+    internal static async Task<bool> ApplyToggleAsync(bool requested, Func<bool> readPreference,
+        Action<bool> persist, Func<bool, Task> apply, Func<Exception, Task<bool>> resolveFailure)
+    {
+        var previous = readPreference();
+        var persisted = false;
+        try
+        {
+            persist(requested);
+            persisted = true;
+            await apply(requested);
+            return readPreference() == requested;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"ApplyAutoStart failed: {ex.Message}");
+            var recovered = await resolveFailure(ex);
+            // Only write a real correction. In particular, unpackaged removal
+            // keeps the committed Off and must not replay it over a newer On.
+            var current = readPreference();
+            var shouldPersist = persisted
+                ? AutoStartReconciliation.ShouldPersistReconciledValue(requested, current, recovered)
+                : current == previous;
+            if (!shouldPersist)
+                return false;
+
+            try { persist(recovered); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or SettingsPersistenceConflictException)
+            {
+                Logger.Error($"Could not save the recovered startup preference: {error.Message}");
+            }
+            return false;
+        }
+    }
+
     internal static void DisableUnpackaged(Action unregisterTask, Func<StartupTaskInspection> inspectTask,
         Func<int> queryRunValue, string startupDirectory, string displayName)
     {

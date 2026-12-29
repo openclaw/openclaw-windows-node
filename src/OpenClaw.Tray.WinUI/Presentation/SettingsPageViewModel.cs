@@ -125,6 +125,11 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
     public async Task RetryAutoStartRemovalAsync()
     {
         if (!AutoStartRemovalFailed || _retryingRemoval) return;
+        if (_store.Current.AutoStart)
+        {
+            LoadCurrentFromStore();
+            return;
+        }
         _retryingRemoval = true;
         try { await ApplyAutoStartAsync(false); }
         finally { _retryingRemoval = false; }
@@ -136,7 +141,8 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         var revision = _autoStartRevision;
         var checkRevision = ++_removalCheckRevision;
         var pending = await check();
-        if (IsActive && revision == _autoStartRevision && checkRevision == _removalCheckRevision && !AutoStart)
+        if (IsActive && revision == _autoStartRevision && checkRevision == _removalCheckRevision
+            && !AutoStart && !_store.Current.AutoStart)
             AutoStartRemovalFailed = pending;
     }
 
@@ -149,7 +155,9 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         var revision = ++_autoStartRevision;
         var applied = await _appCommands.ApplyAutoStart(_origin, value);
         if (revision != _autoStartRevision || IsDisposed) return;
-        if (applied)
+        // The store may already have a newer On whose UI notification is queued.
+        var removal = !value && _appCommands.CheckAutoStartRemovalPending is not null;
+        if (applied && !(removal && _store.Current.AutoStart))
         {
             AutoStartRemovalFailed = false;
             RaiseSaved();
@@ -160,7 +168,7 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
         try
         {
             SetField(ref _autoStart, _store.Current.AutoStart, nameof(AutoStart));
-            AutoStartRemovalFailed = !value && _appCommands.CheckAutoStartRemovalPending is not null;
+            AutoStartRemovalFailed = removal && !AutoStart;
         }
         finally
         {
@@ -596,7 +604,10 @@ internal sealed class SettingsPageViewModel : INavigationAware, IDisposable, INo
             if (!ReferenceEquals(e.Origin, _origin))
             {
                 if (autoStartChanged)
+                {
+                    _autoStartRevision++;
                     _ = CheckAutoStartRemovalAsync();
+                }
                 ExternalChanged?.Invoke(this, EventArgs.Empty);
             }
         }

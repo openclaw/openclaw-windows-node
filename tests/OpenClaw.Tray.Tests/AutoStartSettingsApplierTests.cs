@@ -1,9 +1,124 @@
+using OpenClaw.Tray.Tests.Presentation;
+using OpenClawTray.Presentation;
 using OpenClawTray.Services;
 
 namespace OpenClaw.Tray.Tests;
 
 public sealed class AutoStartSettingsApplierTests
 {
+    [Fact]
+    public async Task PersistenceConflict_LeavesThePreviousPreferenceAndDoesNotApplyWindows()
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = true };
+        settings.SaveOrThrow();
+        using var store = new SettingsStore(settings, dispatcher);
+        var other = new SettingsManager(temp.Path) { NotifyBuild = !settings.NotifyBuild };
+        other.SaveOrThrow();
+        var applied = false;
+        var result = await AutoStartSettingsApplier.ApplyToggleAsync(false, () => settings.AutoStart,
+            enabled => store.Update(null, edit => edit.AutoStart = enabled),
+            _ => { applied = true; return Task.CompletedTask; }, _ => Task.FromResult(false));
+
+        Assert.False(result);
+        Assert.False(applied);
+        Assert.True(store.Current.AutoStart);
+        Assert.True(new SettingsManager(temp.Path).AutoStart);
+    }
+
+    [Theory]
+    [InlineData(false, false)] // Failed unpackaged removal.
+    [InlineData(false, true)]  // Successful but superseded removal.
+    [InlineData(true, false)]  // Failed On with an inconclusive Windows query.
+    public async Task Toggle_DoesNotReplayItsRequestOverDirectSave(bool requested, bool succeeds)
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = !requested };
+        using var store = new SettingsStore(settings, dispatcher);
+        var origin = store.CreateOrigin();
+        using var gate = new SemaphoreSlim(1, 1);
+        var removal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await gate.WaitAsync();
+        Task queued;
+        bool? applied = null;
+        try
+        {
+            var toggle = AutoStartSettingsApplier.ApplyToggleAsync(requested, () => settings.AutoStart,
+                enabled => store.Update(origin, edit => edit.AutoStart = enabled),
+                _ => removal.Task, _ => Task.FromResult(requested));
+            Assert.False(toggle.IsCompleted);
+            Assert.Equal(requested, new SettingsManager(temp.Path).AutoStart);
+
+            // app.settings.set saves directly, then queues its Windows effect.
+            settings.AutoStart = !requested;
+            settings.Save();
+            Assert.Equal(!requested, new SettingsManager(temp.Path).AutoStart);
+            queued = AutoStartSettingsApplier.ApplyLatestAsync(gate, () => settings.AutoStart,
+                enabled => { applied = enabled; return Task.CompletedTask; });
+            Assert.False(queued.IsCompleted);
+            if (succeeds) removal.SetResult();
+            else removal.SetException(new IOException("Windows change failed"));
+            Assert.False(await toggle);
+        }
+        finally { gate.Release(); }
+
+        await queued;
+        Assert.Equal(!requested, applied);
+        Assert.Equal(!requested, new SettingsManager(temp.Path).AutoStart);
+        Assert.Equal(2, store.Current.Version);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Recovery_DoesNotOverwriteAChangedPreferenceWhileQueryingWindows(bool firstSaveFails)
+    {
+        var preference = false;
+        var recovery = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = 0;
+        var toggle = AutoStartSettingsApplier.ApplyToggleAsync(true, () => preference,
+            enabled =>
+            {
+                if (++writes == 1 && firstSaveFails) throw new IOException("Save failed");
+                preference = enabled;
+            },
+            _ => throw new IOException("Windows unavailable"), _ => recovery.Task);
+        Assert.False(toggle.IsCompleted);
+        var newer = !preference;
+        preference = newer;
+        recovery.SetResult(!newer);
+        Assert.False(await toggle);
+        Assert.Equal(newer, preference);
+        Assert.Equal(1, writes);
+    }
+
+    [Theory]
+    [InlineData(false, true, false)] // No committed Off to keep.
+    [InlineData(false, false, true)]  // Packaged Windows state remains authoritative.
+    [InlineData(true, false, false)] // Failed unpackaged On.
+    public async Task FailedToggle_StillPersistsRequiredRecovery(
+        bool requested, bool firstSaveFails, bool recovered)
+    {
+        var writes = new List<bool>();
+        var applied = false;
+        var preference = !requested;
+        var result = await AutoStartSettingsApplier.ApplyToggleAsync(requested, () => preference,
+            value =>
+            {
+                writes.Add(value);
+                if (firstSaveFails && writes.Count == 1) throw new IOException("Save failed");
+                preference = value;
+            },
+            _ => { applied = true; throw new InvalidOperationException("Windows refused"); },
+            _ => Task.FromResult(recovered));
+
+        Assert.False(result);
+        Assert.Equal(!firstSaveFails, applied);
+        Assert.Equal([requested, recovered], writes);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

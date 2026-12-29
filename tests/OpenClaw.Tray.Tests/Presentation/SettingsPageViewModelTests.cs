@@ -181,6 +181,67 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(1, saved);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AutoStart_NewerOnSuppressesLateRemovalWarningAndRetry(bool queueNotification, bool succeeds)
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher();
+        var settings = new SettingsManager(temp.Path) { AutoStart = false };
+        using var store = new SettingsStore(settings, dispatcher);
+        var removal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commands = new SelfWritingAppCommands(store)
+        {
+            PendingAutoStart = removal.Task,
+            CheckAutoStartRemovalPending = () => Task.FromResult(true),
+        };
+        using var vm = new SettingsPageViewModel(store, commands);
+        vm.Activate(null);
+        var saved = 0;
+        vm.SavedIndicated += (_, _) => saved++;
+        Assert.True(vm.AutoStartRemovalFailed);
+        var retry = vm.RetryAutoStartRemovalAsync();
+        Assert.False(retry.IsCompleted);
+        dispatcher.HasThreadAccess = !queueNotification;
+        dispatcher.RunEnqueuedImmediately = false;
+        settings.AutoStart = true;
+        settings.Save();
+        removal.SetResult(succeeds);
+        await retry;
+        Assert.True(vm.AutoStart);
+        Assert.False(vm.AutoStartRemovalFailed);
+        Assert.Equal(0, saved);
+        dispatcher.FlushPending();
+        await vm.RetryAutoStartRemovalAsync();
+        Assert.True(new SettingsManager(temp.Path).AutoStart);
+        Assert.Equal(2, store.Current.Version);
+    }
+
+    [Fact]
+    public async Task AutoStart_QueuedOnMakesTheExistingRetryInert()
+    {
+        using var temp = new TempDir();
+        using var dispatcher = new RecordingUiDispatcher { HasThreadAccess = false, RunEnqueuedImmediately = false };
+        var settings = new SettingsManager(temp.Path) { AutoStart = false };
+        using var store = new SettingsStore(settings, dispatcher);
+        var commands = new SelfWritingAppCommands(store) { CheckAutoStartRemovalPending = () => Task.FromResult(true) };
+        using var vm = new SettingsPageViewModel(store, commands);
+        vm.Activate(null);
+        Assert.True(vm.AutoStartRemovalFailed);
+        settings.AutoStart = true;
+        settings.Save();
+        await vm.RetryAutoStartRemovalAsync();
+        Assert.True(vm.AutoStart);
+        Assert.False(vm.AutoStartRemovalFailed);
+        dispatcher.FlushPending();
+        Assert.True(vm.AutoStart);
+        Assert.False(vm.AutoStartRemovalFailed);
+        Assert.True(new SettingsManager(temp.Path).AutoStart);
+        Assert.Equal(1, store.Current.Version);
+    }
+
     [Fact]
     public void AutoStart_ExternalSaveRechecksAfterWindowsCleanupWithoutChangingThePreference()
     {
