@@ -24,6 +24,29 @@ namespace OpenClaw.Tray.UITests;
 [Collection(UICollection.Name)]
 public sealed class OnboardingWindowsFlowTests(UIThreadFixture ui, ITestOutputHelper output)
 {
+    [Fact]
+    public async Task SetupLocalization_ResolvedPropertyDoesNotWarnButMissingPropertyDoes()
+    {
+        await ui.RunOnUIAsync(() =>
+        {
+            const string heading = "Onboarding_Finishing_Heading";
+            const string absent = "TestOnly_MissingSetupHeading";
+            var resources = new ResourceManager(Path.Combine(AppContext.BaseDirectory, "OpenClaw.Tray.WinUI.pri"));
+            string expected = resources.MainResourceMap.GetValue($"Resources/{heading}/Text").ValueAsString;
+            using var trace = new StringWriter();
+            using var listener = new System.Diagnostics.TextWriterTraceListener(trace);
+            System.Diagnostics.Trace.Listeners.Add(listener);
+            try
+            {
+                Assert.Equal(expected, NativeGatewayEligibilityTextTestAccess.GetString(heading + ".Text"));
+                Assert.Equal(absent + ".Text", NativeGatewayEligibilityTextTestAccess.GetString(absent + ".Text"));
+            }
+            finally { System.Diagnostics.Trace.Listeners.Remove(listener); }
+            Assert.DoesNotContain(heading, trace.ToString());
+            Assert.Contains(absent, trace.ToString());
+        });
+    }
+
     [Theory]
     [InlineData("early")]
     [InlineData("final")]

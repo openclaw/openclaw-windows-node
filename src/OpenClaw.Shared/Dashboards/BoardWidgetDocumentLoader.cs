@@ -53,6 +53,33 @@ public sealed class BoardWidgetDocumentLoader : IDisposable
         }) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
+    /// <summary>
+    /// Loopback names, including <c>*.localhost</c> and a trailing DNS dot, stay off the
+    /// process proxy. <see cref="Uri.IsLoopback"/> misses those names. Other hosts keep it.
+    /// The ASCII <see cref="Uri.IdnHost"/> is classified, as in the same-origin check.
+    /// </summary>
+    internal static bool UsesDirectConnection(Uri documentUrl) =>
+        BoardWidgetUrlPolicy.IsLoopbackHost(documentUrl.IdnHost.Trim().TrimEnd('.'));
+
+    /// <summary>
+    /// Windows name lookup does not resolve <c>*.localhost</c> aliases such as
+    /// <c>app.localhost</c>. Those names are requested from 127.0.0.1, and the original
+    /// Host is kept. The name <c>localhost</c>, including a trailing dot, and literal
+    /// loopback addresses stay as written so the stack can still choose IPv6.
+    /// </summary>
+    internal static Uri DirectRequestUri(Uri documentUrl)
+    {
+        if (!UsesDirectConnection(documentUrl))
+            return documentUrl;
+        var host = documentUrl.IdnHost.Trim().TrimEnd('.');
+        var literalHost = host.Trim('[', ']');
+        if (IPAddress.TryParse(literalHost, out var literal) && IPAddress.IsLoopback(literal))
+            return documentUrl;
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+            return documentUrl;
+        return new UriBuilder(documentUrl) { Host = "127.0.0.1" }.Uri;
+    }
+
     public async Task<string> LoadAsync(Uri documentUrl, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -60,9 +87,16 @@ public sealed class BoardWidgetDocumentLoader : IDisposable
         HttpResponseMessage response;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, documentUrl);
+            var target = DirectRequestUri(documentUrl);
+            using var request = new HttpRequestMessage(HttpMethod.Get, target);
+            if (!string.Equals(target.Host, documentUrl.Host, StringComparison.OrdinalIgnoreCase))
+            {
+                request.Headers.Host = documentUrl.IsDefaultPort
+                    ? documentUrl.IdnHost
+                    : documentUrl.IdnHost + ":" + documentUrl.Port;
+            }
             request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoStore = true, NoCache = true };
-            var http = documentUrl.IsLoopback ? _directHttp : _http;
+            var http = UsesDirectConnection(documentUrl) ? _directHttp : _http;
             response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

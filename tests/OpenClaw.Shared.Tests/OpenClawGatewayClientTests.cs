@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -1519,6 +1520,9 @@ public class OpenClawGatewayClientTests
             GetPendingRegistry().Drain();
             _pendingRegistryOpened = false;
         }
+
+        public Action CaptureDisconnect(GatewayConnectionLostException error) =>
+            GetPendingRegistry().CaptureDrain(error);
 
         public void OnDisconnected()
         {
@@ -3108,6 +3112,63 @@ public class OpenClawGatewayClientTests
             (int)WebSocketCloseStatus.NormalClosure,
             exception.CloseStatusCode);
         Assert.Equal(0, helper.GetPendingRequestCount());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendWizardRequestAsync_DisconnectBeforeWrite_ObservesAbandonedResponse(bool faultAfterCleanup)
+    {
+        var marker = Guid.NewGuid().ToString("N");
+        var unobserved = false;
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
+        {
+            if (args.Exception.InnerException is GatewayConnectionLostException lost && lost.CloseStatusDescription == marker)
+                Volatile.Write(ref unobserved, true);
+        }
+
+        async Task<WeakReference> RaceDisconnectAsync()
+        {
+            var (server, identity, client, helper) = await ConnectBoundedProbeAsync();
+            using var _ = server; using var __ = identity; using var ___ = client;
+            var error = new GatewayConnectionLostException(1012, marker);
+            Action? drain = null;
+            client.HoldBeforeWrite = _ =>
+            {
+                Assert.Equal(1, helper.GetPendingRequestCount());
+                drain = helper.CaptureDisconnect(error);
+                if (!faultAfterCleanup)
+                    drain();
+                return Task.CompletedTask;
+            };
+            await Assert.ThrowsAsync<GatewayRequestNotSentException>(() =>
+                client.SendWizardRequestAsync("agent.identity.get").WaitAsync(StepTimeout));
+            Assert.NotNull(drain);
+            if (faultAfterCleanup)
+                drain();
+            client.HoldBeforeWrite = null;
+            Assert.Equal(0, helper.GetPendingRequestCount());
+            return new WeakReference(error, trackResurrection: true);
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            var fault = await RaceDisconnectAsync();
+            // A queued observer keeps the fault alive. The long weak reference also covers finalization.
+            var elapsed = Stopwatch.StartNew();
+            while (fault.IsAlive && elapsed.Elapsed < StepTimeout)
+            {
+                await Task.Delay(50); // test-timing-exception: pace full collections while waiting for the fault to die
+                GC.Collect();
+            }
+            Assert.False(fault.IsAlive);
+            Assert.False(Volatile.Read(ref unobserved));
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
     }
 
     [Fact]

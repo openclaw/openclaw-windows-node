@@ -38,6 +38,37 @@ public class ManagedLocalGatewayPortProvenanceServiceTests
         Assert.Equal(0, platform.ExpectedDistroChecks);
     }
 
+    private sealed class SessionSignal : ISessionEndingSignal
+    {
+        public Task WhenSessionEnding { get; set; } = Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task SessionEnding_RefusesProvenanceStartsUntilWindowsCancels()
+    {
+        var signal = new SessionSignal();
+        var logger = new WarningLogger();
+        var starts = new List<string>();
+        var platform = new WindowsManagedLocalGatewayPortPlatform(logger, signal, info =>
+        {
+            starts.Add(Path.GetFileName(info.FileName));
+            return null;
+        });
+
+        Assert.False(platform.IsExpectedWslGatewayListening("OpenClawGateway", 18789));
+        Assert.Null(platform.ReadScheduledTaskXml("test"));
+        Assert.False(await platform.DisableScheduledTaskAsync("test", CancellationToken.None));
+        await platform.EndScheduledTaskAsync("test", CancellationToken.None);
+        Assert.Empty(starts);
+        Assert.Contains(logger.Warnings, message => message.Contains("wsl.exe"));
+        Assert.Contains(logger.Warnings, message => message.Contains("schtasks.exe"));
+
+        signal.WhenSessionEnding = new TaskCompletionSource().Task;
+        platform.IsExpectedWslGatewayListening("OpenClawGateway", 18789);
+        platform.ReadScheduledTaskXml("test");
+        Assert.Equal(["wsl.exe", "schtasks.exe"], starts);
+    }
+
     [Theory]
     [InlineData(@"WSL\wslrelay.exe", true)]
     [InlineData(@"WindowsApps\MicrosoftCorporationII.WindowsSubsystemForLinux_2.6.3.0_arm64__8wekyb3d8bbwe\wslrelay.exe", true)]
@@ -50,7 +81,8 @@ public class ManagedLocalGatewayPortProvenanceServiceTests
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             relativePath);
 
-        var result = new WindowsManagedLocalGatewayPortPlatform().InspectWslRelayBinary(path);
+        var result = new WindowsManagedLocalGatewayPortPlatform(NullLogger.Instance, null, _ => null)
+            .InspectWslRelayBinary(path);
 
         Assert.Equal(expected, result.IsTrusted);
         if (!expected)

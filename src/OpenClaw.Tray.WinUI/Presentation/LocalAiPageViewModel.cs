@@ -58,7 +58,7 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
     private string _customModelReference = string.Empty;
     private bool _isSwitchingModel;
     private LocalAiModelSwitchProgress? _switchProgress;
-    private string? _switchError;
+    private (string Message, LocalAiDiskShortage? DiskShortage)? _switchError;
     private bool _switchCanceled;
     private LocalAiModelSwitchTarget? _pendingForceTarget;
     private CancellationTokenSource? _switchCancellation;
@@ -238,7 +238,8 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
     public LocalAiModelSwitchProgress? SwitchProgress => _switchProgress;
     public bool CanCancelModelSwitch => _isSwitchingModel && _switchProgress?.Phase is null
         or LocalAiModelSwitchPhase.Resolving or LocalAiModelSwitchPhase.Downloading or LocalAiModelSwitchPhase.Verifying;
-    public string? SwitchError => _switchError;
+    public string? SwitchError => _switchError?.Message;
+    public LocalAiDiskShortage? SwitchDiskShortage => _switchError?.DiskShortage;
     public bool SwitchCanceled => _switchCanceled;
     public LocalAiModelSwitchTarget? FitWarning => _pendingForceTarget;
     public bool CanRepairConnection => !IsBusy && GatewayState is not
@@ -374,7 +375,7 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException or HttpRequestException)
         {
-            _switchError = ex.Message;
+            _switchError = (ex.Message, (ex as LocalAiModelSwitchException)?.DiskShortage);
             return false;
         }
         finally
@@ -497,8 +498,8 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
             // deprecated, or oversized model) must not report the device itself as unavailable
             // and block retry-setup from switching to a compatible catalog model.
             //
-            // The one exception is a SKU that has no recommended default at all (RTX Spark
-            // 32 GB). That says nothing about whether this device can run what is already
+            // The one exception is a SKU that has no recommended default at all (an RTX Spark
+            // below 32 GB). That says nothing about whether this device can run what is already
             // installed, so the managed-install receipt is taken into account: an installed
             // model that still qualifies keeps this entry point available, which is what lets
             // Retry Setup reach the manifest-aware recovery path and model switching stay enabled.
@@ -565,7 +566,7 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
         var options = new List<LocalAiModelOption>();
         if (installedPlan is not null)
             options.Add(ToOption(installedPlan, recommendedId, isCurrent: true));
-        foreach (LocalInferencePlan plan in LocalInferenceEligibility.OfferedPlans(id => LocalInferenceEligibility.Evaluate(hardware, id)))
+        foreach (LocalInferencePlan plan in LocalInferenceEligibility.OfferedPlans(hardware, id => LocalInferenceEligibility.Evaluate(hardware, id)))
         {
             if (!string.Equals(plan.Model.Id, installedPlan?.Model.Id, StringComparison.OrdinalIgnoreCase))
                 options.Add(ToOption(plan, recommendedId, isCurrent: false));
@@ -797,9 +798,9 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
         OnPropertyChanged(null);
         // Availability reads the managed-install receipt (see RefreshAvailabilityAsync), which the
         // runtime refresh may only publish after that read has already happened. Recomputing when
-        // the model id changes is what keeps a first visit correct: otherwise a 32 GB Spark whose
-        // receipt arrives late stays pinned at NotRecommendedForSku, with Retry Setup and Change
-        // Model disabled and Recheck unavailable, until the page is left and reopened.
+        // the model id changes is what keeps a first visit correct: otherwise a Spark with no SKU
+        // recommendation whose receipt arrives late stays pinned at NotRecommendedForSku, with Retry
+        // Setup and Change Model disabled and Recheck unavailable, until the page is left and reopened.
         if (IsActive && !string.Equals(previousModelId, snapshot.ModelId, StringComparison.Ordinal))
             StartAvailabilityRefresh();
     }

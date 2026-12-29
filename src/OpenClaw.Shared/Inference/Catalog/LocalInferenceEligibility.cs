@@ -44,8 +44,12 @@ public sealed record LocalInferenceEligibilityResult(
     long RequiredSystemMemoryBytes = 0,
     long? DetectedSystemMemoryBytes = null,
     long RequiredDiskBytes = 0,
-    long? AvailableDiskBytes = null)
+    long? AvailableDiskBytes = null,
+    LocalAiDiskShortfall DiskShortfall = LocalAiDiskShortfall.None)
 {
+    /// <summary>Per-destination requirements for a disk refusal, including unequal split floors.</summary>
+    public LocalAiDiskShortage? DiskShortage { get; init; }
+
     public bool CanInstall => Status is
         LocalInferenceEligibilityStatus.Eligible or
         LocalInferenceEligibilityStatus.EligibleButBusy;
@@ -133,15 +137,24 @@ public static class LocalInferenceEligibility
         return Evaluate(hardware, LocalInferenceSelector.SelectCustom(hardware, model));
     }
 
-    /// <summary>The catalog models this PC can be offered, each with its selected plan.</summary>
-    public static IReadOnlyList<LocalInferencePlan> OfferedPlans(Func<string, LocalInferenceEligibilityResult> evaluate)
+    /// <summary>
+    /// The catalog models this PC can be offered, each with its selected plan: every model
+    /// that qualifies, narrowed by <see cref="LocalInferenceOfferPolicy"/>. A qualifying
+    /// <paramref name="configuredModelId"/> is always kept.
+    /// </summary>
+    public static IReadOnlyList<LocalInferencePlan> OfferedPlans(
+        HostHardwareInfo hardware,
+        Func<string, LocalInferenceEligibilityResult> evaluate,
+        string? configuredModelId = null)
     {
+        ArgumentNullException.ThrowIfNull(hardware);
         ArgumentNullException.ThrowIfNull(evaluate);
-        return LocalModelCatalog.Models
+        LocalInferencePlan[] qualifying = LocalModelCatalog.Models
             .Select(model => evaluate(model.Id))
             .Where(eligibility => eligibility.CanOffer && eligibility.Plan is not null)
             .Select(eligibility => eligibility.Plan!)
             .ToArray();
+        return LocalInferenceOfferPolicy.Apply(hardware, qualifying, configuredModelId);
     }
 
     /// <summary>
@@ -208,6 +221,8 @@ public static class LocalInferenceEligibility
         LocalInferenceEligibilityFailureCode resourceFailure = managedProfile.CheckHostResources(hardware, installed);
         bool resourcesBlocked = selected.Status != LocalInferenceEligibilityStatus.Unsupported &&
             resourceFailure != LocalInferenceEligibilityFailureCode.None;
+        var shortfall = installed ? LocalAiDiskShortfall.None : managedProfile.DiskShortfall(hardware);
+        long requiredDiskBytes = installed ? 0 : managedProfile.RequiredDiskBytes(hardware);
 
         return new LocalInferenceEligibilityResult(
             resourcesBlocked ? LocalInferenceEligibilityStatus.Unsupported : selected.Status,
@@ -221,8 +236,21 @@ public static class LocalInferenceEligibility
             selected.FreeMemoryBytes,
             managedProfile.MinimumSystemMemoryBytes,
             hardware.TotalPhysicalMemoryBytes,
-            installed ? 0 : managedProfile.RequiredDiskBytes(hardware),
-            hardware.LocalAiDiskSpace?.AvailableBytes);
+            requiredDiskBytes,
+            installed ? hardware.LocalAiDiskSpace?.AvailableBytes : managedProfile.AvailableDiskBytes(hardware),
+            shortfall)
+        {
+            DiskShortage = resourcesBlocked && resourceFailure == LocalInferenceEligibilityFailureCode.InsufficientDiskSpace
+                ? shortfall switch
+                {
+                    LocalAiDiskShortfall.SharedVolume => new(SharedBytes: requiredDiskBytes),
+                    LocalAiDiskShortfall.RuntimeVolume => new(RuntimeBytes: requiredDiskBytes),
+                    LocalAiDiskShortfall.ModelCacheVolume => new(ModelCacheBytes: requiredDiskBytes),
+                    LocalAiDiskShortfall.BothVolumes => new(managedProfile.MinimumRuntimeDiskBytes, managedProfile.MinimumFreeDiskBytes),
+                    _ => null,
+                }
+                : null,
+        };
     }
 
     private static LocalInferenceEligibilityResult Unsupported(

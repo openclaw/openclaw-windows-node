@@ -70,10 +70,9 @@ public sealed partial class AiCompletionPage : Page
             ? "Onboarding_Finishing_Recovery" : "Onboarding_Finishing_Interrupted");
         if (error is not null)
         {
+            // The owner that caught the failure traces it once; repainting recovery must not log it again.
             Detail.Text = SetupLocalization.GetString(AiSetupReadinessPresentation.CompletionFailureKey(
                 error, "Onboarding_Ready_FinalizingFailed"));
-            System.Diagnostics.Trace.TraceWarning("Setup completion failed ({0}; phase: {1}).",
-                error.GetType().Name, (error as SetupNativeCompletionTimeoutException)?.Phase.ToString() ?? "none");
         }
         ErrorBar.IsOpen = true;
         RetryButton.Visibility = retry is null && _refresh is null ? Visibility.Collapsed : Visibility.Visible;

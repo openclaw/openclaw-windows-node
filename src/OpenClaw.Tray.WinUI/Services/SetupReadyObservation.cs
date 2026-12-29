@@ -16,6 +16,7 @@ internal sealed class SetupReadyObservation : IDisposable
     private readonly SetupNativeReadyBinding _binding;
     private readonly Action _invalidated;
     private volatile bool _disposed;
+    private int _invalidationReported;
     public SetupNativeReadyBinding Binding => _binding;
 
     public SetupReadyObservation(GatewayConnectionManager manager, GatewayRegistry registry,
@@ -72,6 +73,7 @@ internal sealed class SetupReadyObservation : IDisposable
         try { RequireCurrent(); }
         catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
+            ReportInvalidation($"current state no longer matches the verified proof ({error.GetType().Name})");
             _binding.Invalidate();
             _invalidated();
         }
@@ -86,14 +88,31 @@ internal sealed class SetupReadyObservation : IDisposable
     {
         if (_disposed) return;
         if (!_binding.ObserveConfiguration(args))
+        {
+            ReportInvalidation(ConfigurationInvalidationReason(_binding, args));
             _invalidated();
+        }
     }
+
+    // A matching revision means another check already withdrew the proof. Any other read cannot confirm it.
+    internal static string ConfigurationInvalidationReason(SetupNativeReadyBinding binding, System.Text.Json.JsonElement config) =>
+        binding.MatchesConfiguration(config)
+            ? "readiness was already withdrawn; the Gateway configuration revision is unchanged"
+            : "the Gateway configuration revision changed or could not be verified";
 
     private void OnConfigurationChanged(object? sender, EventArgs args)
     {
         if (_disposed || !ReferenceEquals(sender, _client)) return;
+        ReportInvalidation("the Gateway reported a configuration change");
         _binding.Invalidate();
         _invalidated();
+    }
+
+    // Later events after the first invalidation repeat the same outcome, so only the cause is logged.
+    private void ReportInvalidation(string reason)
+    {
+        if (Interlocked.Exchange(ref _invalidationReported, 1) == 0)
+            Logger.Warn($"[setup-ready] Readiness invalidated: {reason}.");
     }
 
     public void Dispose()

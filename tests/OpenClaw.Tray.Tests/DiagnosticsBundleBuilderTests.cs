@@ -131,51 +131,55 @@ public sealed class DiagnosticsBundleBuilderTests : IDisposable
     }
 
     [Fact]
-    public void BuildCached_RegeneratesWhenLogsChangeInsideReuseWindow()
+    public void Build_IncludesAndRedactsAppendedLogEntries()
     {
-        DiagnosticsBundleBuilder.ClearBundleCacheForTest();
+        var state = new GatewayCommandCenterState();
         var trayLog = Path.Combine(_tempDir, "openclaw-tray.log");
-        File.WriteAllText(trayLog, "first\n");
+        File.WriteAllText(trayLog, "first entry\n");
         var paths = new DiagnosticsBundlePaths(trayLog, null, null, null, null);
-        var now = new DateTimeOffset(2026, 6, 23, 14, 0, 0, TimeSpan.Zero);
 
-        var first = DiagnosticsBundleBuilder.BuildCached(new GatewayCommandCenterState(), [], paths, now);
-        File.AppendAllText(trayLog, "second\n");
-        var second = DiagnosticsBundleBuilder.BuildCached(new GatewayCommandCenterState(), [], paths, now.AddSeconds(10));
+        var first = DiagnosticsBundleBuilder.Build(state, [], paths);
+        File.AppendAllText(trayLog, "second entry token=appended-secret\n");
+        var second = DiagnosticsBundleBuilder.Build(state, [], paths);
 
         Assert.NotEqual(first, second);
-        Assert.Contains("second", second);
+        Assert.Contains("first entry", first);
+        Assert.DoesNotContain("second entry", first);
+        Assert.Contains("first entry", second);
+        Assert.Contains("second entry", second);
+        Assert.DoesNotContain("appended-secret", second);
+        Assert.Contains("[REDACTED]", second);
     }
 
     [Fact]
-    public void BuildCached_RegeneratesAfterReuseWindowWhenLogsChange()
+    public void Build_ReflectsSameLengthLogReplacement()
     {
-        DiagnosticsBundleBuilder.ClearBundleCacheForTest();
+        var state = new GatewayCommandCenterState();
         var trayLog = Path.Combine(_tempDir, "openclaw-tray.log");
-        File.WriteAllText(trayLog, "first\n");
+        File.WriteAllText(trayLog, "first entry\n");
         var paths = new DiagnosticsBundlePaths(trayLog, null, null, null, null);
-        var now = new DateTimeOffset(2026, 6, 23, 14, 0, 0, TimeSpan.Zero);
 
-        var first = DiagnosticsBundleBuilder.BuildCached(new GatewayCommandCenterState(), [], paths, now);
-        File.AppendAllText(trayLog, "second\n");
-        var second = DiagnosticsBundleBuilder.BuildCached(new GatewayCommandCenterState(), [], paths, now.AddSeconds(31));
+        var first = DiagnosticsBundleBuilder.Build(state, [], paths);
+        File.WriteAllText(trayLog, "second line\n");
+        var second = DiagnosticsBundleBuilder.Build(state, [], paths);
 
         Assert.NotEqual(first, second);
-        Assert.Contains("second", second);
+        Assert.Contains("first entry", first);
+        Assert.Contains("second line", second);
+        Assert.DoesNotContain("first entry", second);
     }
 
     [Fact]
-    public void BuildCached_RegeneratesWhenDiagnosticStateContentChangesWithSameCounts()
+    public void Build_ReflectsDiagnosticStateChangesWithSameCounts()
     {
-        DiagnosticsBundleBuilder.ClearBundleCacheForTest();
-        var now = new DateTimeOffset(2026, 6, 26, 16, 0, 0, TimeSpan.Zero);
+        var timestamp = new DateTime(2026, 6, 26, 16, 0, 0, DateTimeKind.Utc);
         var firstState = new GatewayCommandCenterState
         {
             RecentActivity =
             [
                 new CommandCenterActivityInfo
                 {
-                    Timestamp = now.UtcDateTime,
+                    Timestamp = timestamp,
                     Category = "diagnostics",
                     Title = "first warning",
                     Details = "gateway health path /home/openclaw/.openclaw/sessions/old/session.jsonl"
@@ -188,7 +192,7 @@ public sealed class DiagnosticsBundleBuilderTests : IDisposable
             [
                 new CommandCenterActivityInfo
                 {
-                    Timestamp = now.AddSeconds(1).UtcDateTime,
+                    Timestamp = timestamp,
                     Category = "diagnostics",
                     Title = "second warning",
                     Details = "gateway health path /home/openclaw/.openclaw/sessions/new/session.jsonl"
@@ -196,10 +200,11 @@ public sealed class DiagnosticsBundleBuilderTests : IDisposable
             ]
         };
 
-        var first = DiagnosticsBundleBuilder.BuildCached(firstState, [], null, now);
-        var second = DiagnosticsBundleBuilder.BuildCached(secondState, [], null, now.AddSeconds(1));
+        var first = DiagnosticsBundleBuilder.Build(firstState, []);
+        var second = DiagnosticsBundleBuilder.Build(secondState, []);
 
         Assert.NotEqual(first, second);
+        Assert.Contains("first warning", first);
         Assert.Contains("second warning", second);
         Assert.DoesNotContain("first warning", second);
         Assert.DoesNotContain("/home/openclaw", second, StringComparison.OrdinalIgnoreCase);

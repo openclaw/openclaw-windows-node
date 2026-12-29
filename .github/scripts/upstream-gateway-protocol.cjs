@@ -91,10 +91,44 @@ function sourceInventory(tree) {
   return canonical(files);
 }
 
+async function readSourceInventory(commit, getTree) {
+  check(typeof commit === "string" && SHA.test(commit), "Invalid upstream commit");
+  async function read(sha, recursive, allowTruncated = false) {
+    const result = await getTree(sha, recursive);
+    check(result?.sha === sha, "Upstream tree identity mismatch");
+    check(Array.isArray(result.tree) && (result.truncated === false || (allowTruncated && result.truncated === true)),
+      "Incomplete upstream tree");
+    const seen = new Set();
+    for (const entry of result.tree) {
+      check(typeof entry?.path === "string" && (recursive || !entry.path.includes("/"))
+        && !entry.path.split("/").some((part) => !part || part === "." || part === ".."), "Invalid upstream tree path");
+      check(!seen.has(entry.path), "Duplicate upstream tree path");
+      seen.add(entry.path);
+      check(["tree", "blob", "commit"].includes(entry.type), "Invalid upstream tree entry");
+      check(typeof entry.sha === "string" && SHA.test(entry.sha), "Invalid upstream object hash");
+    }
+    return result;
+  }
+
+  const full = await read(commit, true, true);
+  if (!full.truncated) return sourceInventory(full);
+
+  // Discard the partial listing. All watchGroup paths live under these three roots.
+  const root = await read(commit, false);
+  const tree = [];
+  for (const prefix of ["packages", "src", "ui"]) {
+    const entry = root.tree.find((item) => item.path === prefix);
+    check(entry?.type === "tree", `Missing upstream tree: ${prefix}`);
+    const subtree = await read(entry.sha, true);
+    for (const { path, type, sha } of subtree.tree) tree.push({ path: `${prefix}/${path}`, type, sha });
+  }
+  return sourceInventory({ truncated: false, tree });
+}
+
 async function sourceTrack(commit, token) {
-  check(SHA.test(commit), "Invalid upstream commit");
-  const tree = await json(`https://api.github.com/repos/${UPSTREAM}/git/trees/${commit}?recursive=1`, token);
-  return { commit, files: sourceInventory(tree) };
+  const files = await readSourceInventory(commit, (sha, recursive) =>
+    json(`https://api.github.com/repos/${UPSTREAM}/git/trees/${sha}${recursive ? "?recursive=1" : ""}`, token));
+  return { commit, files };
 }
 
 function packageInfo(metadata, name) {
@@ -388,10 +422,13 @@ async function verifyInvestigation({ github, report }) {
   });
   check(["ahead", "identical"].includes(comparison.status)
     && comparison.base_commit?.sha === report.main.commit, "Investigation evidence is not upstream main ancestry");
-  const { data: tree } = await github.request("GET /repos/{owner}/{repo}/git/trees/{tree_sha}", {
-    ...repo, tree_sha: report.main.commit, recursive: "1",
+  const files = await readSourceInventory(report.main.commit, async (sha, recursive) => {
+    const { data } = await github.request("GET /repos/{owner}/{repo}/git/trees/{tree_sha}", {
+      ...repo, tree_sha: sha, ...(recursive ? { recursive: "1" } : {}),
+    });
+    return data;
   });
-  check(hash(sourceInventory(tree)) === hash(report.main.files), "Immutable main evidence mismatch");
+  check(hash(files) === hash(report.main.files), "Immutable main evidence mismatch");
   const metadata = await json(`https://registry.npmjs.org/${encodeURIComponent(report.protocol.name)}/${report.protocol.version}`);
   const info = packageInfo(metadata, "@openclaw/gateway-protocol");
   check(info.version === report.protocol.version && info.integrity === report.protocol.integrity,

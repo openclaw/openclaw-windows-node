@@ -49,7 +49,7 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         HostHardwareInfo hardware;
         try
         {
-            hardware = _hardwareProbe.Probe();
+            hardware = _hardwareProbe.Probe(ctx.LocalDataDir);
         }
         catch (Exception ex)
         {
@@ -59,17 +59,38 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         }
 
         string? selectedModelId = ctx.Config.LocalAi.SelectedModelId;
-        LocalInferenceEligibilityResult eligibility =
-            !string.IsNullOrWhiteSpace(selectedModelId) &&
+        bool automatic = string.IsNullOrWhiteSpace(selectedModelId);
+        bool requiresRecordedProfile = LocalModelCatalog.RequiresRecordedProfile(selectedModelId);
+        // A headless rerun discovers the installed model here. Pinned wizard repair
+        // loads the receipt below, where an invalid recipe must stop setup.
+        string? receiptModelId = ctx.Config.LocalAi.InstalledReceiptModelId;
+        LocalAiResolvedInstall? receipt = null;
+        if (receiptModelId is null && !requiresRecordedProfile)
+        {
+            receipt = await TryLoadReceiptAsync(ctx, ct);
+            receiptModelId = receipt?.Manifest.ModelCatalogId;
+        }
+        bool requestsInstalled = !automatic &&
             string.Equals(
                 selectedModelId,
-                ctx.Config.LocalAi.InstalledReceiptModelId,
-                StringComparison.OrdinalIgnoreCase)
-                ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId)
-                : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
-        // Headless --config setup cannot carry the UI-only receipt hint. The
-        // stored receipt owns an installed Bolt or custom recipe and its exact context.
-        if (LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
+                receiptModelId,
+                StringComparison.OrdinalIgnoreCase);
+        LocalInferenceEligibilityResult eligibility = requestsInstalled
+            ? LocalInferenceEligibility.EvaluateInstalled(hardware, selectedModelId!)
+            : LocalInferenceEligibility.Evaluate(hardware, selectedModelId);
+        // A rerun that leaves the pick to setup, or names the installed model, keeps the installed
+        // catalog model on its recorded profile and GPU while they still qualify here, so an upgrade
+        // or a new GPU never reselects it or swaps it for a newer fresh default (#1595). Only a
+        // machine with no qualifying install gets the fresh default.
+        if ((automatic || requestsInstalled) && receipt is not null &&
+            !LocalModelCatalog.RequiresRecordedProfile(receiptModelId) &&
+            EvaluateRecordedPlan(hardware, receipt) is { CanOffer: true } recordedEligibility)
+            eligibility = recordedEligibility;
+        // Pinned repair must report an ineligible adapter rather than refit. Bolt and
+        // custom models keep their exact runtime and profile even without a UI hint.
+        var repairRuntime = !requiresRecordedProfile && requestsInstalled &&
+            ctx.Config.LocalAi.InstalledReceiptModelId is not null ? eligibility.Plan?.Runtime : null;
+        if (requiresRecordedProfile || repairRuntime is not null)
         {
             try
             {
@@ -78,8 +99,14 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
                 {
                     if (!string.Equals(installed.Manifest.ModelCatalogId, selectedModelId, StringComparison.OrdinalIgnoreCase))
                         return StepResult.Terminal("The installed Local AI model does not match the selected model.");
-                    eligibility = LocalInferenceEligibility.EvaluateRecordedProfile(hardware,
-                        LlamaServerRouterConfiguration.ResolveInstalledPlan(installed));
+                    var recorded = LlamaServerRouterConfiguration.ResolveInstalledPlan(installed);
+                    if (repairRuntime is not null)
+                    {
+                        if (repairRuntime.Architecture != recorded.Runtime.Architecture)
+                            return StepResult.Terminal("The installed Local AI receipt could not be qualified.");
+                        recorded = WithCurrentRuntime(recorded, repairRuntime, installed.Manifest.SelectedGpuId);
+                    }
+                    eligibility = LocalInferenceEligibility.EvaluateRecordedProfile(hardware, recorded);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -89,13 +116,15 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         }
         ctx.LocalAiHardware = hardware;
         ctx.LocalAiEligibility = eligibility;
-        if (!LocalModelCatalog.RequiresRecordedProfile(selectedModelId))
+        if (!requiresRecordedProfile)
             ctx.Config.LocalAi.SelectedProfileId = eligibility.Plan?.Profile.Id;
 
         if (!eligibility.CanOffer)
         {
             if (eligibility.Status == LocalInferenceEligibilityStatus.EligibleButBusy)
                 return StepResult.Terminal("The selected Local AI profile no longer fits available memory. Free memory and recheck before continuing.");
+            if (eligibility.DiskShortage is { } shortage)
+                return StepResult.Terminal($"{eligibility.FailureCode}: {DescribeDiskShortage(shortage)}");
             return StepResult.Terminal(
                 $"This system does not meet the Local AI requirements " +
                 $"({eligibility.FailureCode}, {eligibility.SelectionFailureCode}).");
@@ -126,6 +155,61 @@ public sealed class PreflightLocalAiHardwareStep : SetupStep
         return StepResult.Ok(
             $"Selected {eligibility.Plan.Model.DisplayName} for {eligibility.SelectedGpu.Name}.");
     }
+
+    internal static string DescribeDiskShortage(LocalAiDiskShortage shortage)
+    {
+        static decimal GiB(long bytes) => LocalAiDiskShortage.GiB(bytes);
+        return shortage switch
+        {
+            { SharedBytes: > 0 } =>
+                $"Local AI needs {GiB(shortage.SharedBytes)} GiB free for the runtime and model cache together.",
+            { RuntimeBytes: > 0, ModelCacheBytes: > 0 } =>
+                $"Local AI needs {GiB(shortage.RuntimeBytes)} GiB free on the runtime volume and {GiB(shortage.ModelCacheBytes)} GiB free on the model cache volume.",
+            { RuntimeBytes: > 0 } => $"Local AI needs {GiB(shortage.RuntimeBytes)} GiB free on the runtime volume.",
+            _ => $"Local AI needs {GiB(shortage.ModelCacheBytes)} GiB free on the model cache volume.",
+        };
+    }
+
+    // An unreadable receipt keeps the fresh-install rules; repair owns reporting it.
+    private static async Task<LocalAiResolvedInstall?> TryLoadReceiptAsync(SetupContext ctx, CancellationToken ct)
+    {
+        try
+        {
+            return await new LocalAiManifestStore(new LocalAiPaths(ctx.LocalDataDir)).LoadAsync(ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    // Requalifies the receipt's model, profile and GPU without reselecting them. The runtime comes
+    // from the catalog, as for any selection, so a pending runtime upgrade still happens. A legacy
+    // GPU ID is matched like the reconciler does, which then migrates it.
+    private static LocalInferenceEligibilityResult? EvaluateRecordedPlan(
+        HostHardwareInfo hardware, LocalAiResolvedInstall receipt)
+    {
+        try
+        {
+            LocalInferencePlan recorded = LlamaServerRouterConfiguration.ResolveInstalledPlan(receipt);
+            return LlamaRuntimeCatalog.Find(hardware.CpuArchitecture, recorded.Model.RuntimeFamily) is { } runtime
+                ? LocalInferenceEligibility.EvaluateRecordedProfile(hardware,
+                    WithCurrentRuntime(recorded, runtime, receipt.Manifest.SelectedGpuId))
+                : null;
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private static LocalInferencePlan WithCurrentRuntime(
+        LocalInferencePlan recorded, LlamaRuntimeVariant runtime, string persistedGpuId) =>
+        recorded with
+        {
+            Runtime = runtime,
+            BoundGpuStableId = LocalAiInstallReconciler.CurrentGpuId(persistedGpuId),
+        };
 }
 
 /// <summary>
@@ -385,14 +469,18 @@ public sealed class AcquireLocalAiRuntimeStep : SetupStep
     };
 
     private readonly ILlamaRuntimeAcquirer _acquirer;
+    private readonly Func<string, long> _availableBytes;
 
     public AcquireLocalAiRuntimeStep()
         : this(new LlamaRuntimeInstaller(s_httpClient))
     {
     }
 
-    internal AcquireLocalAiRuntimeStep(ILlamaRuntimeAcquirer acquirer) =>
+    internal AcquireLocalAiRuntimeStep(ILlamaRuntimeAcquirer acquirer, Func<string, long>? availableBytes = null)
+    {
         _acquirer = acquirer ?? throw new ArgumentNullException(nameof(acquirer));
+        _availableBytes = availableBytes ?? LocalAiManifestMigration.GetAvailableFreeSpace;
+    }
 
     public override string Id => "acquire-local-ai-runtime";
     public override string DisplayName => "Installing llama-server";
@@ -410,6 +498,24 @@ public sealed class AcquireLocalAiRuntimeStep : SetupStep
             return StepResult.Terminal("Local AI runtime installation requires a qualified hardware plan.");
         if (ctx.Config.LocalAi.AcquisitionTimeoutSeconds <= 0)
             return StepResult.Terminal("The Local AI acquisition timeout must be greater than zero.");
+
+        // Installed models bypass fresh disk admission. Recheck the runtime destination
+        // after reconciliation, before the installer removes or stages any files.
+        if (ctx.LocalAiModelInstall is { CreatedThisRun: false })
+        {
+            ct.ThrowIfCancellationRequested();
+            const long required = LocalManagedInferenceProfile.RuntimeDiskReserveBytes;
+            try
+            {
+                if (_availableBytes(new LocalAiPaths(ctx.LocalDataDir).RootDirectory) < required)
+                    return StepResult.Terminal(
+                        $"Local AI runtime repair requires {required / (1L << 30)} GiB free on the runtime drive.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                return StepResult.Terminal("Could not check free space on the Local AI runtime drive.", ex);
+            }
+        }
 
         using var timeout = new CancellationTokenSource(
             TimeSpan.FromSeconds(ctx.Config.LocalAi.AcquisitionTimeoutSeconds));

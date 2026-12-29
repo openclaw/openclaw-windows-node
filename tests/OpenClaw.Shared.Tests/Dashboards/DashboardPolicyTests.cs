@@ -369,6 +369,61 @@ public class BoardWidgetDocumentLoaderTests
 {
     private static readonly Uri Url = new("http://127.0.0.1:18789/__openclaw__/board/k/w/index.html?bt=t");
 
+    [Theory]
+    [InlineData("http://127.0.0.1/widget", true)]
+    [InlineData("http://[::1]/widget", true)]
+    [InlineData("http://localhost/widget", true)]
+    [InlineData("http://LOCALHOST./widget", true)]
+    [InlineData("http://app.localhost/widget", true)]
+    [InlineData("http://app.localhost./widget", true)]
+    [InlineData("http://\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54/widget", true)]
+    [InlineData("http://app.\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54/widget", true)]
+    [InlineData("http://192.168.1.20/widget", false)]
+    [InlineData("https://gw.example.com/widget", false)]
+    public void DirectConnection_MatchesLoopbackNamesTheProxyMustNotSee(string url, bool direct) =>
+        Assert.Equal(direct, BoardWidgetDocumentLoader.UsesDirectConnection(new Uri(url)));
+
+    [Fact]
+    public void DirectRequest_PinsALoopbackNameToALoopbackAddressAndKeepsTheTicket()
+    {
+        var original = new Uri("http://app.localhost:18991/__openclaw__/board/k/w/index.html?bt=view-ticket");
+        var target = BoardWidgetDocumentLoader.DirectRequestUri(original);
+        Assert.Equal("127.0.0.1", target.Host);
+        Assert.Equal(original.AbsolutePath, target.AbsolutePath);
+        Assert.Equal(original.Query, target.Query);
+        Assert.Equal(original.Port, target.Port);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:18991/widget?bt=t")]
+    [InlineData("http://LOCALHOST.:18991/widget?bt=t")]
+    [InlineData("http://127.0.0.1:18789/widget?bt=t")]
+    [InlineData("http://[::1]:18991/widget?bt=t")]
+    public void DirectRequest_LeavesOrdinaryLocalhostAndLiteralLoopbackUnchanged(string url)
+    {
+        var original = new Uri(url);
+        Assert.Equal(original, BoardWidgetDocumentLoader.DirectRequestUri(original));
+    }
+
+    [Theory]
+    [InlineData("http://app.localhost:18991/w?bt=t", "app.localhost:18991")]
+    [InlineData("http://\uFF41\uFF50\uFF50.localhost:18991/w?bt=t", "app.localhost:18991")]
+    [InlineData("http://app.\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54/w?bt=t", "app.localhost")]
+    public async Task Load_SendsAnAliasToLoopbackWithAnAsciiHostHeader(string url, string host)
+    {
+        HttpRequestMessage? sent = null;
+        using var loader = new BoardWidgetDocumentLoader(new StubHandler(request =>
+        {
+            sent = request;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok") };
+        }));
+        Assert.Equal("ok", await loader.LoadAsync(new Uri(url), CancellationToken.None));
+        Assert.NotNull(sent);
+        Assert.Equal("127.0.0.1", sent.RequestUri!.Host);
+        Assert.Equal("?bt=t", sent.RequestUri.Query);
+        Assert.Equal(host, sent.Headers.Host);
+    }
+
     [Fact]
     public async Task Load_ReturnsDocumentBody()
     {

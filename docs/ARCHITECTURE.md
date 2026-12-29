@@ -227,7 +227,7 @@ new attempt. This boundary does not change release signing or Windows policy.
 | Native operator connection construction inside the classic wizard page | `WizardPage.ConnectNativeClientAsync` delegates to `NativeGatewaySetupConnection` | closed |
 | Published native AI transport and restart verification | `GatewayAiSetupTransport.BorrowNativeAsync` + `GatewayConnectionManager.RequireNativeSetupClientAsync` + `SetupNativeCompletionVerifier` | authoritative |
 | Reviewed native Local AI installation continuation | `LocalAiInstallAndUseIntent` binds single-use consent to Gateway/endpoint/model/port; `LocalAiOnboardingUse` retains mutation outcome and drain ownership. `SetupWindow` transfers the intent after artifact acquisition; `AiSetupPage` applies progress and exact-model verification without provider rediscovery | authoritative |
-| Native Local AI explicit running intent | `LocalAiNativeBindingStore` persists automatic-recovery intent separately from ownership; `LlamaServerRuntimeService` serializes explicit Start/Stop, guarded Resume, withdraw-only reconciliation and explicit release under its operation gate. `LocalAiGatewayLifecycle` never converts connection notifications into explicit Start; it drains recovery before shutdown withdraws through the still-authorized manager | authoritative |
+| Native Local AI explicit running intent | `LocalAiNativeBindingStore` persists automatic-recovery intent separately from ownership; `LlamaServerRuntimeService` serializes explicit Start/Stop, guarded Resume, withdraw-only reconciliation and explicit release under its operation gate. `LocalAiGatewayLifecycle` never converts connection notifications into explicit Start; it drains recovery before shutdown withdraws through the still-authorized manager. A Resume of a pending publication starts only on `ILocalAiEndpointLifecycle.PrepareResumeAsync` admission, which the lifecycle derives from Gateway readback of the exact sent route and the runtime ends before releasing its gate; a refused admission quiesces and starts nothing | authoritative |
 | Existing-native Local AI Settings entry | `SetupAccessDraft.SelectExistingNativeGateway` binds the existing record and preserves Settings ownership; `WindowManager` initializes only a newly created setup window, and `SetupWindow` applies the native route without WSL finalization or unrelated settings writes | authoritative |
 | Hosted Gateway onboarding RPC and provider/auth/model rendering for WSL and native | `WizardPage` | authoritative |
 | Audited optional onboarding defaults shared by native, WSL and headless setup | `WizardOnboardingPolicy` | authoritative |
@@ -969,7 +969,10 @@ provenance checks, typed startup retries and health share the remaining admissio
 budget. Restart retains its existing bound and outer completion deadline. Exact-model
 verification keeps its existing bound and must use the same authenticated
 generation as health; reconciliation cannot replace that generation before
-publication. Configuration, selected model, agent, session and signing identity
+publication. While the restarted Gateway answers `unavailable` (its configuration
+reload has not settled), verification asks again on that generation for up to
+30 seconds inside the same bound; any other failure fails at once and reports
+the Gateway's status. Configuration, selected model, agent, session and signing identity
 checks remain mandatory, without automatic pairing or credential recovery.
 
 Only a successful registry publication releases a focused isolated runtime for

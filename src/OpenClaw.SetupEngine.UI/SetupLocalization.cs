@@ -21,7 +21,9 @@ internal static class SetupLocalization
 
     public static string GetString(string resourceKey)
     {
-        string? value = TryGetValueAsString(resourceKey);
+        int propertySeparator = resourceKey.LastIndexOf('.');
+        bool hasPropertyPath = propertySeparator > 0 && propertySeparator < resourceKey.Length - 1;
+        string? value = TryGetValueAsString(resourceKey, allowMissing: hasPropertyPath);
         if (!string.IsNullOrEmpty(value))
             return value;
 
@@ -30,8 +32,7 @@ internal static class SetupLocalization
         // "Key/Property" path, not a literal dot. Retry that shape so code-behind can share the
         // same resw entry an x:Uid binding already uses, instead of duplicating the string under
         // a second key.
-        int propertySeparator = resourceKey.LastIndexOf('.');
-        if (propertySeparator > 0 && propertySeparator < resourceKey.Length - 1)
+        if (hasPropertyPath)
         {
             string propertyResourcePath =
                 $"{resourceKey[..propertySeparator]}/{resourceKey[(propertySeparator + 1)..]}";
@@ -43,13 +44,15 @@ internal static class SetupLocalization
         return resourceKey;
     }
 
-    private static string? TryGetValueAsString(string resourceKey)
+    private static string? TryGetValueAsString(string resourceKey, bool allowMissing = false)
     {
         try
         {
-            ResourceCandidate? candidate = Manager.MainResourceMap.GetValue(
-                $"Resources/{resourceKey}",
-                Manager.CreateResourceContext());
+            var map = Manager.MainResourceMap;
+            var path = $"Resources/{resourceKey}";
+            var context = Manager.CreateResourceContext();
+            // A missing literal dotted key is expected while its XAML property path is still untried.
+            var candidate = allowMissing ? map.TryGetValue(path, context) : map.GetValue(path, context);
             return candidate?.ValueAsString;
         }
         catch (Exception ex)

@@ -19,6 +19,10 @@ public sealed partial class GatewayFixtureProtocolTests
             Assert.Contains("exec.approval.list", client.AdvertisedServerMethods);
             Assert.DoesNotContain("exec.approval.resolve", client.AdvertisedServerMethods);
             Assert.DoesNotContain("cron.run", client.AdvertisedServerMethods);
+            // The list scope alone must not make this headless client a live plugin delivery route.
+            await Assert.ThrowsAsync<InvalidOperationException>(() => server.PublishInboxDashboardApprovalAsync("plugin"));
+            var plugins = await client.SendWizardRequestAsync("plugin.approval.list", new { }).WaitAsync(Deadline);
+            Assert.Empty(plugins.EnumerateArray());
             var initial = await client.SendWizardRequestAsync("exec.approval.list", new { }).WaitAsync(Deadline);
             Assert.Equal("fixture-inbox-initial", Assert.Single(initial.EnumerateArray()).GetProperty("id").GetString());
 

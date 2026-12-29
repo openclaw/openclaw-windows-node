@@ -221,6 +221,13 @@ Widget HTML is fetched over HTTP from the active Gateway origin at
 `/__openclaw__/board/<sessionKey>/<name>/index.html?bt=<ticket>`.
 Loopback document requests use a direct, no-proxy transport so inherited
 `HTTP_PROXY`/`ALL_PROXY` cannot receive bearer view tickets or returned HTML.
+Loopback means a literal loopback address, `localhost`, or a `*.localhost`
+name such as `app.localhost`, with or without a trailing dot, classified by its
+ASCII (IDN) form. Windows name lookup does not resolve `*.localhost` aliases,
+so they are requested from `127.0.0.1` with the original `Host` header, the same
+IPv4 pinning `GatewayDashboardLauncher` uses for SSH forwards. A Gateway that
+listens only on `[::1]` must be addressed as `localhost` or `[::1]`, which keep
+the stack's normal address choice.
 Remote Gateway requests preserve their existing proxy routing. Both transports
 disable redirects and cookies. The sandbox proxy document is served by the
 Gateway's sandbox listener at

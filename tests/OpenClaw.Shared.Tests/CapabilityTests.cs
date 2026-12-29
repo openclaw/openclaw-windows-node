@@ -1477,11 +1477,14 @@ public class BrowserProxyCapabilityTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task TicketedLoopbackTransport_ProcessProxyRouting_IsIsolated(bool useDefaultHandler, bool boardDocument)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task TicketedLoopbackTransport_ProcessProxyRouting_IsIsolated(
+        bool useDefaultHandler, bool boardDocument, bool aliasHost)
     {
         var testHost = FindBrowserProxyTestHost();
         using var directory = new TempDirectory();
@@ -1503,7 +1506,8 @@ public class BrowserProxyCapabilityTests
             CreateNoWindow = true
         };
         start.ArgumentList.Add(testHost);
-        start.ArgumentList.Add(boardDocument ? "--board-document" : "--browser-proxy");
+        start.ArgumentList.Add(!boardDocument ? "--browser-proxy"
+            : aliasHost ? "--board-document-alias" : "--board-document");
         start.ArgumentList.Add(gatewayPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
         start.ArgumentList.Add(useDefaultHandler ? "default-handler" : "production");
         foreach (var variable in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
@@ -1543,6 +1547,8 @@ public class BrowserProxyCapabilityTests
                 {
                     Assert.Null(proxy.LastRequest);
                     Assert.Contains("<!doctype html><p>synthetic board</p>", output);
+                    if (aliasHost)
+                        Assert.Contains($"Host: app.localhost:{controlPort}\r\n", control.LastRequest);
                 }
             }
         }

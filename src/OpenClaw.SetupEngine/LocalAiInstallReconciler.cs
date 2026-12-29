@@ -567,8 +567,15 @@ internal sealed class LocalAiInstallReconciler
         return runtimeUpgradePending;
     }
 
+    private const string LegacyGpuIdPrefix = "cuda:";
+
+    /// <summary>The probe-format GPU ID a receipt names; older receipts prefix it with "cuda:".</summary>
+    internal static string CurrentGpuId(string persistedGpuId) =>
+        persistedGpuId.StartsWith(LegacyGpuIdPrefix, StringComparison.Ordinal)
+            ? persistedGpuId[LegacyGpuIdPrefix.Length..]
+            : persistedGpuId;
+
     private static bool GpuIdsMatch(string persistedGpuId, string selectedGpuId) =>
         string.Equals(persistedGpuId, selectedGpuId, StringComparison.Ordinal) ||
-        persistedGpuId.StartsWith("cuda:", StringComparison.Ordinal) &&
-        string.Equals(persistedGpuId["cuda:".Length..], selectedGpuId, StringComparison.Ordinal);
+        string.Equals(CurrentGpuId(persistedGpuId), selectedGpuId, StringComparison.Ordinal);
 }

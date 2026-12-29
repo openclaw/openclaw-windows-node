@@ -56,12 +56,14 @@ if (args is ["--file-worker-cache", var productDirectory, var cacheRoot, var cac
 }
 
 if (args is [var transport, var gatewayPortText, var proxyMode]
-    && transport is "--browser-proxy" or "--board-document"
+    && transport is "--browser-proxy" or "--board-document" or "--board-document-alias"
     && int.TryParse(gatewayPortText, out var gatewayPort)
     && proxyMode is "production" or "default-handler")
 {
-    var destination = new Uri($"http://127.0.0.1:{gatewayPort + 2}/" +
-        (transport == "--board-document" ? "__openclaw__/board/k/w/index.html?bt=synthetic-view-ticket" : "tabs"));
+    var boardDocument = transport != "--browser-proxy";
+    var destinationHost = transport == "--board-document-alias" ? "app.localhost" : "127.0.0.1";
+    var destination = new Uri($"http://{destinationHost}:{gatewayPort + 2}/" +
+        (boardDocument ? "__openclaw__/board/k/w/index.html?bt=synthetic-view-ticket" : "tabs"));
     var expectedProxy = new Uri(Environment.GetEnvironmentVariable("HTTP_PROXY")
         ?? throw new InvalidOperationException("The proxy fixture requires HTTP_PROXY."));
     // Initialize the cached proxy before the capability, so the old transport cannot pass by accident.
@@ -72,7 +74,7 @@ if (args is [var transport, var gatewayPortText, var proxyMode]
         return 65;
     }
 
-    if (transport == "--board-document")
+    if (boardDocument)
     {
         using var loader = new OpenClaw.Shared.Dashboards.BoardWidgetDocumentLoader(
             proxyMode == "default-handler" ? new HttpClientHandler() : null);

@@ -354,13 +354,14 @@ public sealed class NativeGatewaySetupSession(
 
     private async Task<SetupVerifiedNativeRoute> VerifyConnectionAsync(
         NativeGatewaySetupConnection connection, GatewayAiSetupCompletion expected, CancellationToken ct,
-        IProgress<SetupLoadingStep>? progress = null)
+        IProgress<SetupLoadingStep>? progress = null, SetupNotReadyRetry? notReadyRetry = null)
     {
         SetupNativeVerification.RequireRoute(expected, connection.Route);
         var client = new GatewayAiSetupClient(connection, expected.ModelRef, expected.Intent, expected.RequiresManagedLocalAi);
         progress?.Report(SetupLoadingStep.VerifyModel);
         var result = new SetupVerifiedNativeRoute(
-            await SetupNativeCompletionVerifier.VerifyModelAsync(client, expected.ModelRef, ct, AdmissionTimeProvider),
+            await SetupNativeCompletionVerifier.VerifyModelAsync(
+                client, expected.ModelRef, ct, AdmissionTimeProvider, notReadyRetry),
             connection.Route.SessionKey ?? "");
         SetupNativeVerification.RequireSame(expected, result);
         return result;
@@ -549,7 +550,10 @@ public sealed class NativeGatewaySetupSession(
                 var healthy = await ConnectHealthyForFinalizationAsync(proof, linked.Token, progress);
                 await using var connection = healthy.Connection;
                 RequireFinalizationGeneration(connection, healthy.Generation);
-                await VerifyConnectionAsync(connection, proof, linked.Token, progress);
+                // The restarted Gateway answers "unavailable" until its configuration reload settles.
+                // Ask again briefly, only on the generation that passed health.
+                await VerifyConnectionAsync(connection, proof, linked.Token, progress,
+                    SetupNotReadyRetry.For(() => RequireFinalizationGeneration(connection, healthy.Generation)));
                 RequireFinalizationGeneration(connection, healthy.Generation);
                 if (afterVerification is not null)
                 {

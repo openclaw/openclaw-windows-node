@@ -9,6 +9,7 @@ internal sealed class GatewayFileInvocation : IAsyncDisposable
     private readonly Func<long, string, CancellationToken, ValueTask<Task>> _progress;
     private readonly Task _heartbeats;
     private long _progressSequence;
+    private bool _progressFailed;
     private long _inputSequence;
     private readonly object _inputGate = new();
 
@@ -43,22 +44,33 @@ internal sealed class GatewayFileInvocation : IAsyncDisposable
     private ValueTask SendProgressAsync(string chunk, CancellationToken cancellationToken) =>
         SendProgressBatchAsync([chunk], cancellationToken);
 
+    internal ValueTask SendHeartbeatAsync() => SendProgressAsync("", _lifetime.Token);
+
     private async ValueTask SendProgressBatchAsync(IReadOnlyList<string> chunks, CancellationToken cancellationToken)
     {
         await _progressGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         var receipts = new List<Task>(chunks.Count);
         try
         {
+            // A queued heartbeat can acquire the gate before the channel aborts the failed transfer.
+            if (_progressFailed) throw new OperationCanceledException();
+            cancellationToken.ThrowIfCancellationRequested();
             // Each send finishes before assigning the next sequence, but its response need
             // not arrive yet. Keep only one bounded batch in flight, including heartbeats.
-            foreach (var chunk in chunks)
-                receipts.Add(await _progress(_progressSequence++, chunk, cancellationToken).ConfigureAwait(false));
+            try
+            {
+                foreach (var chunk in chunks)
+                    receipts.Add(await _progress(_progressSequence++, chunk, cancellationToken).ConfigureAwait(false));
+            }
+            finally { await Task.WhenAll(receipts).ConfigureAwait(false); }
         }
-        finally
+        catch
         {
-            try { await Task.WhenAll(receipts).ConfigureAwait(false); }
-            finally { _progressGate.Release(); }
+            // Leave cancellation callbacks to the channel, outside the progress gate.
+            _progressFailed = true;
+            throw;
         }
+        finally { _progressGate.Release(); }
     }
 
     private async Task HeartbeatAsync()
@@ -67,7 +79,7 @@ internal sealed class GatewayFileInvocation : IAsyncDisposable
         {
             using var timer = new PeriodicTimer(HeartbeatInterval);
             while (await timer.WaitForNextTickAsync(_lifetime.Token).ConfigureAwait(false))
-                await SendProgressAsync("", _lifetime.Token).ConfigureAwait(false);
+                await SendHeartbeatAsync().ConfigureAwait(false);
         }
         catch { Channel.Abort(); }
     }
