@@ -805,6 +805,14 @@ foreach ($pool in $inventory.pools) {
                     $node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
                     $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus
                 }, $true))) {
+                    # A nested plus such as 'ms' + 'build' is only the left side of
+                    # 'ms' + 'build' + 'Notes.log'. Judge the finished string.
+                    $parent = $binary.Parent
+                    if ($parent -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+                        $parent.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus -and
+                        $null -ne (Get-ConstantStringConcatenation $parent)) {
+                        continue
+                    }
                     $joined = Get-ConstantStringConcatenation $binary
                     if ($null -ne $joined -and (Test-MentionsRawTestTool $joined)) {
                         $mentionsRawTestTool = $true
