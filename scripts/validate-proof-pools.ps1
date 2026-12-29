@@ -423,14 +423,7 @@ function Get-UnwrappedExpression {
 function Test-WrapperSelectorContains {
     param($CommandName, $Elements, $Expression)
 
-    $selectorParameters = switch ($CommandName) {
-        "Get-Command" { @("Name") }
-        "Start-Process" { @("FilePath", "PSPath") }
-        "start" { @("FilePath", "PSPath") }
-        "saps" { @("FilePath", "PSPath") }
-        default { $null }
-    }
-    if ($null -eq $selectorParameters) {
+    if ($null -eq (Get-CommandParameterCatalog $CommandName)) {
         return $false
     }
 
@@ -439,7 +432,7 @@ function Test-WrapperSelectorContains {
     $namedSelectorSeen = $false
     foreach ($element in $Elements) {
         if ($element -isnot [System.Management.Automation.Language.CommandParameterAst] -or
-            $element.ParameterName -notin $selectorParameters) {
+            -not (Resolve-SelectorParameter $CommandName $element.ParameterName)) {
             continue
         }
         $namedSelectorSeen = $true
@@ -456,7 +449,7 @@ function Test-WrapperSelectorContains {
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
             # An attached argument does not consume the next element.
             $boundToParameter = $null -eq $element.Argument
-            $boundSelectsTool = $boundToParameter -and $element.ParameterName -in $selectorParameters
+            $boundSelectsTool = $boundToParameter -and (Resolve-SelectorParameter $CommandName $element.ParameterName)
             continue
         }
         # A named FilePath or Name already consumed the selector. A later
@@ -473,6 +466,83 @@ function Test-WrapperSelectorContains {
         }
     }
     return $false
+}
+
+function Get-CommandParameterCatalog {
+    param([string]$CommandName)
+
+    # Names and aliases from the Windows PowerShell 5.1 parameter sets.
+    # A token binds only when it is a unique prefix of one of these labels.
+    switch ($CommandName) {
+        { $_ -in @("Start-Process", "start", "saps") } {
+            return @(
+                @{ Name = "ArgumentList"; Aliases = @("Args") },
+                @{ Name = "Credential"; Aliases = @("RunAs") },
+                @{ Name = "FilePath"; Aliases = @("PSPath") },
+                @{ Name = "LoadUserProfile"; Aliases = @("Lup") },
+                @{ Name = "NoNewWindow"; Aliases = @("nnw") },
+                @{ Name = "PassThru"; Aliases = @() },
+                @{ Name = "RedirectStandardError"; Aliases = @("RSE") },
+                @{ Name = "RedirectStandardInput"; Aliases = @("RSI") },
+                @{ Name = "RedirectStandardOutput"; Aliases = @("RSO") },
+                @{ Name = "UseNewEnvironment"; Aliases = @() },
+                @{ Name = "Verb"; Aliases = @() },
+                @{ Name = "Wait"; Aliases = @() },
+                @{ Name = "WindowStyle"; Aliases = @() },
+                @{ Name = "WorkingDirectory"; Aliases = @("WD") }
+            )
+        }
+        "Get-Command" {
+            return @(
+                @{ Name = "All"; Aliases = @() },
+                @{ Name = "ArgumentList"; Aliases = @() },
+                @{ Name = "CommandType"; Aliases = @() },
+                @{ Name = "FullyQualifiedModule"; Aliases = @("FQM") },
+                @{ Name = "ListImported"; Aliases = @("li") },
+                @{ Name = "Module"; Aliases = @() },
+                @{ Name = "Name"; Aliases = @() },
+                @{ Name = "Noun"; Aliases = @() },
+                @{ Name = "ParameterName"; Aliases = @() },
+                @{ Name = "ParameterType"; Aliases = @() },
+                @{ Name = "ShowCommandInfo"; Aliases = @() },
+                @{ Name = "Syntax"; Aliases = @() },
+                @{ Name = "TotalCount"; Aliases = @() },
+                @{ Name = "Verb"; Aliases = @() }
+            )
+        }
+        default { return $null }
+    }
+}
+
+function Resolve-SelectorParameter {
+    param([string]$CommandName, [string]$Token)
+
+    $catalog = @(Get-CommandParameterCatalog $CommandName)
+    if ($catalog.Count -eq 0 -or [string]::IsNullOrEmpty($Token)) {
+        return $false
+    }
+
+    $canonical = @()
+    foreach ($entry in $catalog) {
+        $labels = @($entry.Name) + @($entry.Aliases)
+        foreach ($label in $labels) {
+            if ($label.StartsWith($Token, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $canonical += $entry.Name
+                break
+            }
+        }
+    }
+
+    $unique = @($canonical | Select-Object -Unique)
+    return $unique.Count -eq 1 -and $unique[0] -in @("FilePath", "Name")
+}
+
+function Test-FoldedSelectorNamesTestTool {
+    param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Value)
+
+    # A directory named msbuild-tools is not the executable msbuild.exe.
+    $leaf = ($Value.Trim() -replace '^.*[/\\]', '')
+    return $leaf -match '(?i)^(dotnet|vstest\.console|msbuild)(?:\.exe)?$'
 }
 
 function Test-SelectedConstantContains {
@@ -978,7 +1048,7 @@ foreach ($pool in $inventory.pools) {
                     continue
                 }
                 $joined = Get-ConstantStringConcatenation $binary
-                if ($null -ne $joined -and (Test-MentionsRawTestTool $joined)) {
+                if ($null -ne $joined -and (Test-FoldedSelectorNamesTestTool $joined)) {
                     $mentionsRawTestTool = $true
                     break
                 }
