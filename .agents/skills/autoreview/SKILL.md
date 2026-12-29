@@ -16,8 +16,9 @@ existing checkout or use a fresh clone if `scripts/install-skills.cjs` is missin
 From that checkout, run `node scripts/install-skills.cjs autoreview`. The installer
 requires Node.js. On Windows, add `--mode copy` if directory symlinks are unavailable.
 
-The shared `scripts/autoreview` helper requires Python 3.11 or later. Prefer to
-run it from the repository being reviewed and preserve that working directory. Follow the
+Use a Python version supported by the selected `scripts/autoreview` helper.
+The current catalog requires Python 3.11 or later. Prefer to run the helper from
+the repository being reviewed and preserve that working directory. Follow the
 [Windows invocation and result-reading recipe](../../../docs/AGENT_WORKFLOWS.md#run-a-scoped-shared-review)
 before launch. Always use `--max-priority P3`, select mode/base explicitly, and
 supply required context. Check fresh final report/status, process outcome, and
