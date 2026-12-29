@@ -339,8 +339,6 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         EnsureStartedAsync(cancellationToken, null);
 
     private StartProgress? _explicitStartProgress;
-    private Func<LocalAiResolvedInstall, CancellationToken, Task<bool>>? _explicitPublicationCheck;
-    private bool _foregroundPublicationRequiresStop;
     private bool _preserveEndpointOnPublicationFailure;
 
     private sealed class StartProgress(IProgress<LocalAiRuntimeStartStage> target, CancellationToken cancellationToken)
@@ -355,31 +353,17 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
     }
 
     /// <summary>Starts the runtime while reporting startup stages through the supplied progress sink.</summary>
-    public Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
-        IProgress<LocalAiRuntimeStartStage>? progress) =>
-        StartExplicitAsync(cancellationToken, progress, null);
-
-    /// <inheritdoc/>
-    public Task<LocalAiRuntimeSnapshot> EnsureStartedForGatewayAsync(
-        Func<LocalAiResolvedInstall, CancellationToken, Task<bool>> canPublish, CancellationToken cancellationToken) =>
-        StartExplicitAsync(cancellationToken, null, canPublish ?? throw new ArgumentNullException(nameof(canPublish)));
-
-    private async Task<LocalAiRuntimeSnapshot> StartExplicitAsync(CancellationToken cancellationToken,
-        IProgress<LocalAiRuntimeStartStage>? progress,
-        Func<LocalAiResolvedInstall, CancellationToken, Task<bool>>? canPublish)
+    public async Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
+        IProgress<LocalAiRuntimeStartStage>? progress)
     {
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         // Held only by this explicit Start under the existing operation gate.
         _explicitStartProgress = progress is null ? null : new(progress, cancellationToken);
-        _explicitPublicationCheck = canPublish;
         bool admitted = false;
         bool completedSuccessfully = false;
         try
         {
             ThrowIfDisposed();
-            // Saved WSL config may match even though the selected Gateway never adopted it.
-            if (_foregroundPublicationRequiresStop)
-                return Snapshot;
             _explicitStartProgress?.Report(LocalAiRuntimeStartStage.CheckingConfiguration);
             if (_install is not null || await TryLoadInstallAsync(cancellationToken).ConfigureAwait(false))
                 await _options.EndpointLifecycle.PrepareStartAsync(_install!, cancellationToken).ConfigureAwait(false);
@@ -414,7 +398,6 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             {
                 _explicitStartProgress?.Dispose();
                 _explicitStartProgress = null;
-                _explicitPublicationCheck = null;
                 _operationGate.Release();
             }
         }
@@ -542,8 +525,6 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         try
         {
             ThrowIfDisposed();
-            if (_foregroundPublicationRequiresStop)
-                return Snapshot;
             if (_install is not null || await TryLoadInstallAsync(cancellationToken).ConfigureAwait(false))
                 await _options.EndpointLifecycle.PrepareStartAsync(_install!, cancellationToken).ConfigureAwait(false);
             await _options.EndpointLifecycle.SetAutomaticRecoveryEnabledAsync(false, cancellationToken).ConfigureAwait(false);
@@ -1620,10 +1601,7 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
             .QuiesceAsync(install, reason, cancellationToken)
             .ConfigureAwait(false);
         if (reason == LocalAiQuiesceReason.Teardown && result.Success)
-        {
             _gatewayRouteRequiresResolution = false;
-            _foregroundPublicationRequiresStop = false;
-        }
         return result;
     }
 
@@ -1632,14 +1610,11 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         CancellationToken cancellationToken)
     {
         _preserveEndpointOnPublicationFailure = false;
-        LocalAiEndpointLifecycleResult result = _explicitPublicationCheck is { } check
-            ? await _options.EndpointLifecycle.PublishForGatewayAsync(install, check, cancellationToken).ConfigureAwait(false)
-            : await _options.EndpointLifecycle.PublishAsync(install, cancellationToken, _explicitStartProgress)
-                .ConfigureAwait(false);
+        LocalAiEndpointLifecycleResult result = await _options.EndpointLifecycle
+            .PublishAsync(install, cancellationToken, _explicitStartProgress)
+            .ConfigureAwait(false);
         if (result.Success)
             _gatewayRouteRequiresResolution = false;
-        else if (_explicitPublicationCheck is not null && result.PreserveEndpoint)
-            _foregroundPublicationRequiresStop = true;
         return result;
     }
 

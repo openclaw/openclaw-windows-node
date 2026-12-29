@@ -62,51 +62,6 @@ public class SetupStepsTests : IDisposable
         return new SetupContext(cfg, logger, journal, commands ?? new CommandRunner(logger), CancellationToken.None);
     }
 
-    [Theory]
-    [InlineData(false, "otheruser", true)]
-    [InlineData(true, "gatewayuser", true)]
-    [InlineData(true, "otheruser", false)]
-    public async Task ManagedListener_UsesConfiguredUserAndRejectsDifferentPublicationAccount(
-        bool setupOpen, string defaultUser, bool admitted)
-    {
-        var path = Path.Combine(_tempDir, "custom.json");
-        File.WriteAllText(path, """{"Wsl":{"User":"gatewayuser"}}""");
-        var config = SetupConfig.LoadFromFile(path);
-        config.LocalAiRecoveryGatewayId = "managed";
-        config.DistroName = "Managed";
-        config.GatewayPort = 18889;
-        var commands = new FakeCommandRunner(_ => throw new NotSupportedException(),
-            (_, command, _) => new CommandResult(0,
-                command == "/usr/bin/id -un" ? defaultUser : "18889", "", TimeSpan.Zero, false));
-        var context = CreateContext(config, commands);
-        var registry = new GatewayRegistry(_tempDir);
-        registry.AddOrUpdate(new GatewayRecord { Id = "managed", IsLocal = true,
-            Url = "wss://gateway.tailnet.ts.net", SetupManagedDistroName = "Managed" });
-        registry.SetActive("managed");
-        registry.Save();
-        var existing = new ExistingConfigDetector.ExistingConfig(
-            true, "managed", "wss://gateway.tailnet.ts.net", true, true, true, "Managed", true, 0, []);
-        var resolver = new OpenClawTray.Services.LocalAiSetupRouteResolver(
-            () => registry, _tempDir, _localTempDir, "Managed", (_, _) => existing,
-            (distro, user, checkDefault, ct) => ManagedGatewayListenerPort.TryReadAsync(commands, distro, user, checkDefault, ct),
-            activeSetup: setupOpen ? config : null, setupArguments: setupOpen ? [] : ["--config", path]);
-
-        var route = await resolver.ResolveAsync();
-        if (!admitted)
-        {
-            Assert.Equal(OpenClawTray.Services.LocalAiSetupRoute.Blocked, route.Route);
-            var identity = Assert.Single(commands.WslCalls);
-            Assert.Equal("/usr/bin/id -un", identity.Command);
-            Assert.Null(identity.User);
-            return;
-        }
-        Assert.Equal(18889, route.RecoveryTarget?.GatewayPort);
-        var step = new ValidateLocalAiRecoveryGatewayStep((_, _, _, _) => existing, finalCheck: true);
-        Assert.Equal(StepOutcome.Success, (await step.ExecuteAsync(context, CancellationToken.None)).Outcome);
-        Assert.Equal(["gatewayuser", "gatewayuser"], commands.WslCalls
-            .Where(call => call.Command.Contains("gateway.port")).Select(call => call.User));
-    }
-
     [Fact]
     public async Task PairingEndpointTrust_UnknownLoopbackOwner_BlocksBeforeCredentialUse()
     {

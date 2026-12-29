@@ -30,10 +30,9 @@ internal enum LocalAiSetupRoute
 internal sealed record LocalAiRecoveryTarget(
     string GatewayId,
     string DistroName,
-    int GatewayPort,
+    int GatewayPort, // 0 when recovery must read it from a Tailscale Serve gateway.
     string? ModelCatalogId,
-    int? RequestedLocalAiPort,
-    string? EndpointBinding = null);
+    int? RequestedLocalAiPort);
 
 internal sealed record LocalAiSetupResolution(
     LocalAiSetupRoute Route,
@@ -50,38 +49,29 @@ internal static class LocalAiSetupRoutePolicy
         bool distroIsAppOwned,
         string? installedModelCatalogId = null,
         int? installedRequestedLocalAiPort = null,
-        string? managedTailscaleAdministrationUrl = null)
+        bool usesTailscaleServe = false)
     {
         if (owners.Count == 1)
         {
             var owner = owners[0];
-            // Tailscale Serve stores wss://*.ts.net. That URL's port is 443, not the
-            // managed listener. The caller passes the listener port it read from that
-            // gateway. A missing port, or port 443, stays blocked. The saved address
-            // is not rewritten.
-            var endpointUrl = HasManagedTailscaleAdministration(owner, managedTailscaleAdministrationUrl)
-                ? managedTailscaleAdministrationUrl!
-                : owner.Url;
             if (hasLocalGateway &&
                 string.Equals(localGatewayId, owners[0].Id, StringComparison.Ordinal) &&
                 hasDistro &&
                 distroIsAppOwned &&
-                Uri.TryCreate(endpointUrl, UriKind.Absolute, out var uri) &&
+                Uri.TryCreate(owner.Url, UriKind.Absolute, out var uri) &&
                 uri.Port is > 0 and <= 65535 &&
-                GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
-                    endpointUrl,
-                    $"ws://127.0.0.1:{uri.Port}"))
+                (usesTailscaleServe || GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
+                    owner.Url,
+                    $"ws://127.0.0.1:{uri.Port}")))
             {
                 return new(
                     LocalAiSetupRoute.Recovery,
                     new LocalAiRecoveryTarget(
                         owner.Id,
                         GatewayRecordEditing.ResolveManagedDistroName(owner)!.Trim(),
-                        uri.Port,
+                        usesTailscaleServe ? 0 : uri.Port,
                         installedModelCatalogId,
-                        installedRequestedLocalAiPort,
-                        GatewayRecordEditing.IsManagedTailscaleServeRecord(owner)
-                            ? GatewayDashboardBinding.Capture(owner) : null));
+                        installedRequestedLocalAiPort));
             }
 
             return new(LocalAiSetupRoute.Blocked);
@@ -93,23 +83,6 @@ internal static class LocalAiSetupRoutePolicy
             !hasDistroDataDirectory
                 ? LocalAiSetupRoute.Provision
                 : LocalAiSetupRoute.Blocked);
-    }
-
-    /// <summary>
-    /// True when <paramref name="owner"/> is a managed Tailscale Serve gateway and
-    /// <paramref name="administrationUrl"/> is the canonical setup loopback URL.
-    /// </summary>
-    internal static bool HasManagedTailscaleAdministration(GatewayRecord owner, string? administrationUrl)
-    {
-        if (!GatewayRecordEditing.IsManagedTailscaleServeRecord(owner))
-            return false;
-        if (!Uri.TryCreate(administrationUrl, UriKind.Absolute, out var uri) ||
-            !Uri.TryCreate(owner.Url, UriKind.Absolute, out var saved) ||
-            saved.Port == uri.Port)
-            return false;
-        return GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
-            administrationUrl,
-            $"ws://127.0.0.1:{uri.Port}");
     }
 }
 

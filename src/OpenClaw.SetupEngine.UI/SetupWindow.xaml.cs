@@ -295,7 +295,19 @@ public sealed partial class SetupWindow : Window
         }
 
         var explicitConfigPath = configPath ?? setupArguments.ConfigPath;
-        configPath = explicitConfigPath ?? SetupWindowCommandLine.FindBundledConfig();
+        configPath = explicitConfigPath;
+        if (configPath == null)
+        {
+            var defaultPath = Path.Combine(AppContext.BaseDirectory, "default-config.json");
+            if (File.Exists(defaultPath))
+                configPath = defaultPath;
+            else
+            {
+                var libraryDefaultPath = Path.Combine(AppContext.BaseDirectory, "OpenClaw.SetupEngine.UI", "default-config.json");
+                if (File.Exists(libraryDefaultPath))
+                    configPath = libraryDefaultPath;
+            }
+        }
 
         if (configPath == null)
         {

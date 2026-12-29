@@ -673,13 +673,6 @@ internal sealed class LocalAiGatewayLifecycle(
         _store.Exists ? RunNativeAsync(install, null, cancellationToken, progress) :
             ((ILocalAiEndpointLifecycle)wsl).PublishAsync(install, cancellationToken, progress);
 
-    public Task<LocalAiEndpointLifecycleResult> PublishForGatewayAsync(LocalAiResolvedInstall install,
-        Func<LocalAiResolvedInstall, CancellationToken, Task<bool>> canPublish, CancellationToken cancellationToken) =>
-        IsNativeMode
-            ? Task.FromResult(new LocalAiEndpointLifecycleResult(false, "The selected WSL Gateway changed.")
-                { PreserveEndpoint = true })
-            : wsl.PublishForGatewayAsync(install, canPublish, cancellationToken);
-
     private async Task<LocalAiEndpointLifecycleResult> RunNativeAsync(
         LocalAiResolvedInstall install, LocalAiQuiesceReason? reason, CancellationToken ct,
         IProgress<LocalAiRuntimeStartStage>? progress = null)

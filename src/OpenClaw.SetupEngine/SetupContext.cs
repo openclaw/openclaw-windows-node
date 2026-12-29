@@ -224,16 +224,6 @@ public sealed class WslConfig
     public static bool IsValidLinuxUserName(string? value)
         => !string.IsNullOrWhiteSpace(value)
             && s_linuxUserNamePattern.IsMatch(value);
-
-    /// <summary>Resolves the managed account before Settings opens the setup window.</summary>
-    public static string? ResolveSetupUser(string[] setupArguments)
-    {
-        if (!SetupWindowCommandLine.TryParse(setupArguments, out var parsed, out _))
-            return null;
-        var path = parsed.ConfigPath ?? SetupWindowCommandLine.FindBundledConfig();
-        return path is not null && SetupConfig.TryLoadFromFile(path, out var config, out _)
-            ? config.Wsl?.User : null;
-    }
 }
 
 // ─── Gateway Configuration ───
@@ -691,6 +681,11 @@ public sealed class SetupContext
     internal LocalAiGatewayPriorState? LocalAiGatewayPriorState { get; set; }
     internal bool IsUninstalling { get; set; }
     internal bool LocalAiRecoveryStoppedWsl { get; set; }
+    /// <summary>
+    /// Linux account for restarting a Tailscale Serve gateway during Local AI recovery.
+    /// Null keeps the distro default account that every other start and restart uses.
+    /// </summary>
+    internal string? LocalAiRecoveryUser { get; set; }
 
     // Data directory for gateway registry and identity files
     public string DataDir { get; }

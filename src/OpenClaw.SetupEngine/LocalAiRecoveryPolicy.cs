@@ -1,3 +1,4 @@
+using System.Globalization;
 using OpenClaw.Connection;
 using OpenClaw.Connection.LocalAi;
 
@@ -15,11 +16,7 @@ public static class LocalAiRecoveryPolicy
             existing.LocalGatewayUrl,
             expectedGatewayUrl);
 
-    /// <summary>
-    /// True when the detected registered distro is app-owned and its saved local gateway is
-    /// <paramref name="expectedGatewayId"/>. Nothing may run inside the distro before this holds.
-    /// </summary>
-    public static bool OwnsExistingGateway(
+    internal static bool OwnsExistingGateway(
         ExistingConfigDetector.ExistingConfig existing,
         string expectedGatewayId,
         string targetDistroName) =>
@@ -81,25 +78,25 @@ internal sealed record LocalAiRecoveryConfigurationBaseline(
 
 public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
 {
+    private const int TailscaleServePort = 443;
+    private static readonly TimeSpan GatewayPortReadTimeout = TimeSpan.FromSeconds(15);
     private readonly Func<string, string, string?, string?, ExistingConfigDetector.ExistingConfig> _detect;
-    private readonly Func<string, GatewayRegistrySnapshot> _loadRegistry;
-    private readonly Func<string, CancellationToken, Task<int?>>? _readManagedListenerPort;
+    private readonly Func<string, IReadOnlyList<GatewayRecord>> _loadGatewayRecords;
     private readonly bool _finalCheck;
 
     public ValidateLocalAiRecoveryGatewayStep(bool finalCheck = false)
-        : this(ExistingConfigDetector.Detect, finalCheck: finalCheck)
+        : this(ExistingConfigDetector.Detect, LoadGatewayRecords, finalCheck)
     {
     }
 
     internal ValidateLocalAiRecoveryGatewayStep(
         Func<string, string, string?, string?, ExistingConfigDetector.ExistingConfig> detect,
-        Func<string, GatewayRegistrySnapshot>? loadRegistry = null,
-        bool finalCheck = false,
-        Func<string, CancellationToken, Task<int?>>? readManagedListenerPort = null)
+        Func<string, IReadOnlyList<GatewayRecord>> loadGatewayRecords,
+        bool finalCheck = false)
     {
         _detect = detect ?? throw new ArgumentNullException(nameof(detect));
-        _loadRegistry = loadRegistry ?? LoadRegistry;
-        _readManagedListenerPort = readManagedListenerPort;
+        _loadGatewayRecords =
+            loadGatewayRecords ?? throw new ArgumentNullException(nameof(loadGatewayRecords));
         _finalCheck = finalCheck;
     }
 
@@ -111,49 +108,37 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
         : "Verify existing gateway for Local AI recovery";
     public override bool CanRetry => false;
 
-    public override async Task<StepResult> ExecuteAsync(SetupContext ctx, CancellationToken ct)
+    public override Task<StepResult> ExecuteAsync(SetupContext ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
         var expectedGatewayId = ctx.Config.LocalAiRecoveryGatewayId;
         if (string.IsNullOrWhiteSpace(expectedGatewayId))
         {
-            return StepResult.Terminal(
-                "Local AI recovery is missing its managed gateway identity. Close recovery and retry.");
+            return Task.FromResult(StepResult.Terminal(
+                "Local AI recovery is missing its managed gateway identity. Close recovery and retry."));
         }
 
-        var registry = _loadRegistry(ctx.DataDir);
-        var owners = registry.Records
+        var owners = _loadGatewayRecords(ctx.DataDir)
             .Where(record =>
                 GatewayRecordEditing.IsSetupManagedLocalRecord(record) &&
                 !string.IsNullOrWhiteSpace(record.Id) &&
                 !string.IsNullOrWhiteSpace(
                     GatewayRecordEditing.ResolveManagedDistroName(record)))
             .ToArray();
-        if ((ctx.ExpectedGatewayRegistry is { } expected && !GatewayRegistry.HasSameSetupAuthority(expected, registry)) ||
-            owners.Length != 1 ||
+        var usesTailscaleServe = owners.Length == 1 && GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]);
+        if (owners.Length != 1 ||
             !string.Equals(owners[0].Id, expectedGatewayId, StringComparison.Ordinal) ||
             !string.Equals(
                 GatewayRecordEditing.ResolveManagedDistroName(owners[0])?.Trim(),
                 ctx.Config.DistroName.Trim(),
-                StringComparison.OrdinalIgnoreCase))
+                StringComparison.OrdinalIgnoreCase) ||
+            (!usesTailscaleServe && !GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
+                owners[0].Url,
+                ctx.Config.EffectiveGatewayUrl)))
         {
-            return StepResult.Terminal(
-                "The managed gateway owner changed before Local AI recovery. Close recovery and review Connection settings.");
-        }
-
-        if (!string.Equals(registry.ActiveId, expectedGatewayId, StringComparison.Ordinal))
-        {
-            return StepResult.Terminal(
-                "The selected gateway is not the managed WSL gateway. Close recovery and review Connection settings.");
-        }
-
-        if (!GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
-                GatewayRecordEditing.RecoveryAdministrationUrl(owners[0], ctx.Config.GatewayPort),
-                ctx.Config.EffectiveGatewayUrl))
-        {
-            return StepResult.Terminal(
-                "The managed gateway owner changed before Local AI recovery. Close recovery and review Connection settings.");
+            return Task.FromResult(StepResult.Terminal(
+                "The managed gateway owner changed before Local AI recovery. Close recovery and review Connection settings."));
         }
 
         ExistingConfigDetector.ExistingConfig existing;
@@ -168,78 +153,78 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
         catch (Exception ex)
         {
             ctx.Logger.Warn($"Local AI recovery gateway inspection failed: {ex.Message}");
-            return StepResult.Terminal(
-                "OpenClaw could not safely verify the existing managed gateway. Close recovery and run full setup.");
+            return Task.FromResult(StepResult.Terminal(
+                "OpenClaw could not safely verify the existing managed gateway. Close recovery and run full setup."));
         }
 
-        // The detector reports the saved chat URL. For Tailscale Serve that is
-        // wss://*.ts.net, while recovery administers the proven loopback listener.
-        // The listener is read only inside a distro proven app-owned for this gateway.
-        // This compare uses that listener and does not write the registry.
-        if (GatewayRecordEditing.IsManagedTailscaleServeRecord(owners[0]))
-        {
-            if (!LocalAiRecoveryPolicy.OwnsExistingGateway(existing, expectedGatewayId, ctx.Config.DistroName))
-            {
-                return StepResult.Terminal(
-                    "The existing app-managed gateway is unavailable. Close recovery and run full setup.");
-            }
+        if (usesTailscaleServe)
+            return VerifyTailscaleServeGatewayAsync(ctx, owners[0], existing, ct);
 
-            var proven = await ReadProvenListenerPortAsync(
-                GatewayRecordEditing.ResolveManagedDistroName(owners[0])!.Trim(), ctx, ct);
-            if (proven is not int port || port != ctx.Config.GatewayPort)
-            {
-                return StepResult.Terminal(
-                    "OpenClaw could not verify the managed gateway listener port. Close recovery and review Connection settings.");
-            }
-
-            existing = existing with
-            {
-                LocalGatewayUrl = GatewayRecordEditing.RecoveryAdministrationUrl(
-                    owners[0], ctx.Config.GatewayPort),
-            };
-        }
-
-        // Inspection can outlive a selection or ownership change. Read both from one fresh snapshot.
-        ct.ThrowIfCancellationRequested();
-        if (!GatewayRegistry.HasSameSetupAuthority(registry, _loadRegistry(ctx.DataDir)))
-            return StepResult.Terminal(
-                "The managed gateway owner or selection changed during inspection. Close recovery and review Connection settings.");
-
-        return LocalAiRecoveryPolicy.CanRecoverExistingGateway(
+        return Task.FromResult(
+            LocalAiRecoveryPolicy.CanRecoverExistingGateway(
                 existing,
                 expectedGatewayId,
                 ctx.Config.DistroName,
                 ctx.Config.EffectiveGatewayUrl)
-            ? StepResult.Ok("Existing app-managed gateway verified for Local AI recovery.")
-            : StepResult.Terminal(
-                "The existing app-managed gateway is unavailable. Close recovery and run full setup.");
+                ? StepResult.Ok("Existing app-managed gateway verified for Local AI recovery.")
+                : StepResult.Terminal(
+                    "The existing app-managed gateway is unavailable. Close recovery and run full setup."));
     }
 
-    private async Task<int?> ReadProvenListenerPortAsync(string distroName, SetupContext ctx, CancellationToken ct)
+    /// <summary>
+    /// The saved Tailscale Serve address hides the listener port, so read it from the app-owned
+    /// Gateway as the account that later steps configure and restart. The saved record is not changed.
+    /// </summary>
+    private async Task<StepResult> VerifyTailscaleServeGatewayAsync(
+        SetupContext ctx,
+        GatewayRecord owner,
+        ExistingConfigDetector.ExistingConfig existing,
+        CancellationToken ct)
     {
-        try
+        if (!LocalAiRecoveryPolicy.OwnsExistingGateway(existing, owner.Id, ctx.Config.DistroName))
         {
-            return _readManagedListenerPort is null
-                ? await ManagedGatewayListenerPort.TryReadAsync(
-                    ctx.Commands, distroName, ctx.Config.Wsl.User, requireDefaultUser: false, ct)
-                : await _readManagedListenerPort(distroName, ct).WaitAsync(ct);
+            return StepResult.Terminal(
+                "The existing app-managed gateway is unavailable. Close recovery and run full setup.");
         }
-        catch (OperationCanceledException)
+
+        var read = await ctx.Commands.RunInWslAsync(
+            ctx.Config.DistroName,
+            $"{ctx.WslPathPrefix}\nopenclaw config get gateway.port --json",
+            GatewayPortReadTimeout, ct: ct, user: ctx.Config.Wsl.User, inputViaStdin: true);
+        ct.ThrowIfCancellationRequested();
+        // The CLI can print banner lines before the value.
+        var value = read.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .LastOrDefault();
+        if (read.TimedOut || read.ExitCode != 0 ||
+            !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port) ||
+            port is < 1 or > 65535 or TailscaleServePort ||
+            (_finalCheck && port != ctx.Config.GatewayPort))
         {
-            throw;
+            return StepResult.Terminal(
+                "OpenClaw could not verify the managed gateway listener port. Close recovery and review Connection settings.");
         }
-        catch (Exception ex)
+
+        // Another gateway can be selected, or this one edited, while the distro responds.
+        var registry = new GatewayRegistry(ctx.DataDir);
+        registry.Load();
+        if (registry.GetActive() is not { } active ||
+            active with { LastConnected = null } != owner with { LastConnected = null })
         {
-            ctx.Logger.Warn($"Local AI recovery could not read the managed gateway port: {ex.Message}");
-            return null;
+            return StepResult.Terminal(
+                "The selected gateway changed before Local AI recovery. Close recovery and review Connection settings.");
         }
+
+        ctx.Config.GatewayPort = port;
+        ctx.Config.GatewayUrl = null;
+        ctx.LocalAiRecoveryUser = ctx.Config.Wsl.User;
+        return StepResult.Ok("Existing app-managed gateway verified for Local AI recovery.");
     }
 
-    private static GatewayRegistrySnapshot LoadRegistry(string dataDir)
+    private static IReadOnlyList<GatewayRecord> LoadGatewayRecords(string dataDir)
     {
         var registry = new GatewayRegistry(dataDir);
         registry.Load();
-        return registry.GetSnapshot();
+        return registry.GetAll();
     }
 }
 

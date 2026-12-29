@@ -534,139 +534,6 @@ public sealed class LocalAiOnboardingTests
         Assert.False(lifecycleResolver.Resolve().Success);
     }
 
-    [Fact]
-    public async Task Route_SelectedTailscaleGateway_UsesTheProvenListenerPort()
-    {
-        using var directory = new TempDirectory();
-        var registry = TailscaleRegistry(directory.Path, activeId: "managed");
-        var reads = 0;
-        var resolver = TailscaleResolver(registry, directory.Path, (_, _) =>
-        {
-            reads++;
-            return Task.FromResult<int?>(18889);
-        }, out var detects);
-
-        var resolution = await resolver.ResolveAsync();
-
-        Assert.Equal(LocalAiSetupRoute.Recovery, resolution.Route);
-        Assert.Equal("managed", resolution.RecoveryTarget?.GatewayId);
-        Assert.Equal(18889, resolution.RecoveryTarget?.GatewayPort);
-        Assert.Equal(1, reads);
-        Assert.Equal(1, detects());
-        Assert.Equal("wss://gateway.tailnet.ts.net", registry.GetActive()?.Url);
-    }
-
-    [Fact]
-    public async Task Route_SelectionChangesDuringListenerRead_BlocksStaleRecovery()
-    {
-        using var directory = new TempDirectory();
-        var registry = TailscaleRegistry(directory.Path, activeId: "managed");
-        var resolver = TailscaleResolver(registry, directory.Path, async (_, _) =>
-        {
-            await Task.Yield();
-            registry.SetActive("remote");
-            return 18889;
-        }, out _);
-
-        var resolution = await resolver.ResolveAsync();
-
-        Assert.Equal("remote", registry.GetActive()?.Id);
-        Assert.Equal(LocalAiSetupRoute.Blocked, resolution.Route);
-        Assert.Null(resolution.RecoveryTarget);
-        Assert.Equal("wss://gateway.tailnet.ts.net", registry.GetById("managed")?.Url);
-    }
-
-    [Fact]
-    public async Task Route_SelectedLoopbackGateway_UsesSavedPortWithoutListenerRead()
-    {
-        using var directory = new TempDirectory();
-        var registry = Registry(directory.Path);
-        var resolver = new LocalAiSetupRouteResolver(() => registry, directory.Path, directory.Path, "Managed",
-            (_, _) => new(true, "gateway", "ws://127.0.0.1:18789", true, true, true, "Managed", true, 0, []),
-            (_, _, _, _) => throw new InvalidOperationException("Loopback already identifies the listener."));
-
-        var resolution = await resolver.ResolveAsync();
-
-        Assert.Equal(LocalAiSetupRoute.Recovery, resolution.Route);
-        Assert.Equal("gateway", resolution.RecoveryTarget?.GatewayId);
-        Assert.Equal(18789, resolution.RecoveryTarget?.GatewayPort);
-    }
-
-    [Fact]
-    public async Task Route_UnselectedTailscaleGateway_BlocksBeforePortRead()
-    {
-        using var directory = new TempDirectory();
-        var registry = TailscaleRegistry(directory.Path, activeId: "remote");
-        var reads = 0;
-        var resolver = TailscaleResolver(registry, directory.Path, (_, _) =>
-        {
-            reads++;
-            return Task.FromResult<int?>(18889);
-        }, out var detects);
-
-        var resolution = await resolver.ResolveAsync();
-
-        Assert.Equal(LocalAiSetupRoute.Blocked, resolution.Route);
-        Assert.Null(resolution.RecoveryTarget);
-        Assert.Equal(0, reads);
-        Assert.Equal(0, detects());
-        Assert.Equal("wss://other.example", registry.GetActive()?.Url);
-        Assert.Equal("wss://gateway.tailnet.ts.net", registry.GetAll().Single(record => record.Id == "managed").Url);
-    }
-
-    [Fact]
-    public async Task Route_SelectedTailscaleGateway_BlocksWhenTheListenerPortIsUnproven()
-    {
-        using var directory = new TempDirectory();
-        var registry = TailscaleRegistry(directory.Path, activeId: "managed");
-        var resolver = TailscaleResolver(registry, directory.Path, (_, _) => Task.FromResult<int?>(null), out var detects);
-
-        var resolution = await resolver.ResolveAsync();
-
-        Assert.Equal(LocalAiSetupRoute.Blocked, resolution.Route);
-        Assert.Null(resolution.RecoveryTarget);
-        Assert.Equal(1, detects());
-        Assert.Equal("wss://gateway.tailnet.ts.net", registry.GetActive()?.Url);
-    }
-
-    [Theory]
-    [InlineData("not-app-owned")]
-    [InlineData("no-distro")]
-    [InlineData("other-gateway")]
-    public async Task Route_SelectedTailscaleGateway_ReadsNoListenerBeforeOwnershipProof(string evidence)
-    {
-        using var directory = new TempDirectory();
-        var registry = TailscaleRegistry(directory.Path, activeId: "managed");
-        var reads = 0;
-        var resolver = TailscaleResolver(registry, directory.Path, (_, _) =>
-        {
-            reads++;
-            return Task.FromResult<int?>(18889);
-        }, out var detects, new(true, evidence == "other-gateway" ? "other" : "managed", "wss://gateway.tailnet.ts.net",
-            evidence != "no-distro", true, evidence != "not-app-owned", "OpenClawGateway", true, 0, []));
-
-        var resolution = await resolver.ResolveAsync();
-
-        Assert.Equal(LocalAiSetupRoute.Blocked, resolution.Route);
-        Assert.Null(resolution.RecoveryTarget);
-        Assert.Equal(1, detects());
-        Assert.Equal(0, reads);
-    }
-
-    [Fact]
-    public async Task Route_SelectedTailscaleGateway_BlocksWhenTheProvenPortIsTheServePort()
-    {
-        using var directory = new TempDirectory();
-        var registry = TailscaleRegistry(directory.Path, activeId: "managed");
-        var resolver = TailscaleResolver(registry, directory.Path, (_, _) => Task.FromResult<int?>(443), out var detects);
-
-        var resolution = await resolver.ResolveAsync();
-
-        Assert.Equal(LocalAiSetupRoute.Blocked, resolution.Route);
-        Assert.Null(resolution.RecoveryTarget);
-        Assert.Equal(1, detects());
-    }
-
     [Theory]
     [InlineData("none")]
     [InlineData("url")]
@@ -846,68 +713,6 @@ public sealed class LocalAiOnboardingTests
         Assert.Equal(0, runtime.Calls);
     }
 
-    [Theory]
-    [InlineData("stable")]
-    [InlineData("listener")]
-    [InlineData("selection")]
-    [InlineData("owner")]
-    [InlineData("after-start")]
-    public async Task Host_TailscaleUse_RechecksListenerAndPersistedSelectionBeforeMutation(string change)
-    {
-        using var directory = new TempDirectory();
-        var registry = TailscaleRegistry(directory.Path, "managed");
-        var port = 18889;
-        var resolver = TailscaleResolver(registry, directory.Path, (_, _) => Task.FromResult<int?>(port), out _);
-        var install = Install();
-        var runtime = new FakeRuntime(RuntimeSnapshot(install, LocalAiRuntimeState.Healthy))
-        {
-            OnStart = () => { if (change == "after-start") port = 18890; },
-        };
-        var commands = new ReadOnlyGateway(install, false)
-        {
-            ExpectedDistro = "OpenClawGateway",
-            AfterRead = reads =>
-            {
-                if (reads != 2) return Task.CompletedTask;
-                if (change == "listener") port = 18890;
-                if (change is "selection" or "owner")
-                {
-                    var disk = new GatewayRegistry(directory.Path);
-                    disk.Load();
-                    if (change == "selection") disk.SetActive("remote");
-                    else disk.AddOrUpdate(disk.GetActive()! with { SetupManagedDistroName = "Replacement" });
-                    disk.Save();
-                }
-                return Task.CompletedTask;
-            },
-        };
-        var host = new SetupLocalAiHost(() => resolver.ResolveAsync(), () => registry, () => runtime,
-            _ => Task.FromResult<LocalAiResolvedInstall?>(install), (_, _) => Task.FromResult(true),
-            _ => Task.FromResult(Hardware),
-            () => new(commands, new LocalAiGatewayDistroResolver(registry), NullLogger.Instance));
-        var selected = await host.ObserveAsync(default);
-        Assert.True(selected.CanUse);
-        var use = new LocalAiOnboardingUse(host);
-        if (change == "stable")
-        {
-            await use.UseAsync(selected, default);
-            Assert.Equal(1, runtime.Calls);
-            Assert.Equal("managed", use.Expected?.GatewayId);
-            return;
-        }
-        if (change == "after-start")
-        {
-            await Assert.ThrowsAsync<InvalidOperationException>(() => use.UseAsync(selected, default));
-            Assert.Equal(1, runtime.Calls);
-            Assert.Equal(2, commands.Reads);
-            Assert.Equal("managed", use.Expected?.GatewayId);
-            return;
-        }
-        await Assert.ThrowsAsync<LocalAiSelectionRejectedException>(() => use.UseAsync(selected, default));
-        Assert.Equal(0, runtime.Calls);
-        Assert.Null(use.Expected);
-    }
-
     [Fact]
     public async Task Host_GatewaySwitchDuringAdmissionRejectsWithoutMutationOrUncertainBinding()
     {
@@ -1075,14 +880,13 @@ public sealed class LocalAiOnboardingTests
 
     private sealed class ReadOnlyGateway(LocalAiResolvedInstall install, bool drifted) : IWslCommandRunner
     {
-        public string ExpectedDistro { get; init; } = "Managed";
         public int Reads { get; private set; }
         public Func<int, Task>? AfterRead { get; init; }
         public async Task<WslCommandResult> RunInDistroAsync(string name, IReadOnlyList<string> command,
             CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? environment = null,
             string? standardInput = null)
         {
-            Assert.Equal(ExpectedDistro, name);
+            Assert.Equal("Managed", name);
             Assert.Contains("get", command);
             Assert.Null(standardInput);
             Reads++;
@@ -1110,45 +914,6 @@ public sealed class LocalAiOnboardingTests
         { Id = "gateway", Url = "ws://127.0.0.1:18789", IsLocal = true, SetupManagedDistroName = "Managed" });
         registry.SetActive("gateway");
         return registry;
-    }
-
-    private static GatewayRegistry TailscaleRegistry(string directory, string activeId)
-    {
-        var registry = new GatewayRegistry(directory);
-        registry.AddOrUpdate(new GatewayRecord
-        {
-            Id = "managed",
-            Url = "wss://gateway.tailnet.ts.net",
-            IsLocal = true,
-            SetupManagedDistroName = "OpenClawGateway",
-        });
-        registry.AddOrUpdate(new GatewayRecord
-        {
-            Id = "remote",
-            Url = "wss://other.example",
-            IsLocal = false,
-        });
-        registry.SetActive(activeId);
-        registry.Save();
-        return registry;
-    }
-
-    private static LocalAiSetupRouteResolver TailscaleResolver(
-        GatewayRegistry registry,
-        string directory,
-        Func<string, CancellationToken, Task<int?>> readPort,
-        out Func<int> detects,
-        ExistingConfigDetector.ExistingConfig? existing = null)
-    {
-        var inspections = 0;
-        detects = () => inspections;
-        return new LocalAiSetupRouteResolver(() => registry, directory, directory, "OpenClawGateway",
-            (_, _) =>
-            {
-                inspections++;
-                return existing ?? new(true, "managed", "wss://gateway.tailnet.ts.net", true, true, true, "OpenClawGateway", true, 0, []);
-            },
-            (distro, _, _, ct) => readPort(distro, ct), activeSetup: new SetupConfig());
     }
 
     internal static LocalAiResolvedInstall Install(string modelId = LocalModelCatalog.Qwen35BModelId)
@@ -1191,9 +956,6 @@ public sealed class LocalAiOnboardingTests
         { WithdrawOnlyCalls++; return Task.FromResult(Snapshot); }
         public Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken = default) =>
             EnsureStartedAsync(cancellationToken, null);
-        public Task<LocalAiRuntimeSnapshot> EnsureStartedForGatewayAsync(
-            Func<LocalAiResolvedInstall, CancellationToken, Task<bool>> canPublish, CancellationToken cancellationToken) =>
-            EnsureStartedAsync(cancellationToken);
         public async Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
             IProgress<LocalAiRuntimeStartStage>? progress)
         {
