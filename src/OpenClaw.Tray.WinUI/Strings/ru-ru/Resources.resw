@@ -7082,7 +7082,7 @@ MXC не удалось подтвердить. Команды заблокир�
     <value>OpenClaw не удалось безопасно завершить выполненную миграцию. Обычный запуск заблокирован, а квитанция о миграции сохранена для восстановления. Закройте этот предварительный просмотр и повторите попытку позже. Не удаляйте данные миграции и не запускайте очистку Gateway.</value>
   </data>
   <data name="Migration_StoreStartupRefused" xml:space="preserve">
-    <value>OpenClaw завершил миграцию, но Windows не смогла включить OpenClaw Companion при входе в систему. Ваши данные и настройки перенесены. Чтобы запускать OpenClaw автоматически, включите OpenClaw Companion в разделе «Параметры» &gt; «Приложения» &gt; «Автозапуск» или обратитесь к администратору, если автозапуском управляет политика.</value>
+    <value>OpenClaw завершил миграцию, но Windows не смогла включить OpenClaw Companion при входе в систему. Ваши данные и настройки перенесены. Чтобы запускать OpenClaw автоматически, включите OpenClaw Companion в разделе «Параметры» &gt; «Приложения» &gt; «Автозагрузка» или обратитесь к администратору, если автозагрузкой управляет политика.</value>
   </data>
   <data name="Migration_StorePending" xml:space="preserve">
     <value>Предыдущая миграция требует восстановления или завершения. Эта тестовая сборка не может её продолжить или запуститься нормально. Закройте это окно предварительного просмотра. Не удаляйте предыдущее приложение, данные миграции и не запускайте очистку Gateway.</value>
@@ -7568,7 +7568,11 @@ Setup восстанавливает файлы установки. Миграц
   <data name="SandboxPage_WindowsCompatibilityText" xml:space="preserve"><value>Эта версия Windows не может обеспечить необходимое ограничение MXC. Одобренные команды выполняются непосредственно на этом компьютере. Ограничения песочницы для файлов, сети, буфера обмена и интерфейса Windows не применяются. Сохранённые разрешения сохраняются, а подтверждения команд остаются активными. Обновите Windows, чтобы включить ограничение. Собственные минимальные требования Companion к Windows по-прежнему действуют.</value></data>
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>Предпочитаемый профиль {0} не подходит для этого оборудования. Настройка может использовать {1} с {2:N0} токенами контекста. Проверьте этот профиль в настройке перед установкой.</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>Для этого профиля требуется не менее {0} системной ОЗУ.</value></data>
+  <data name="LocalAi_Reason_SharedDiskSpace" xml:space="preserve"><value>Для среды выполнения и кэша моделей локального ИИ требуется в общей сложности {0} свободного места.</value></data>
+  <data name="LocalAi_Reason_BothDiskSpace" xml:space="preserve"><value>На томе среды выполнения требуется {0} свободного места, а на томе кэша моделей требуется {1}.</value></data>
   <data name="LocalAi_Reason_InsufficientDiskSpace" xml:space="preserve"><value>Для этого профиля требуется не менее {0} свободного места как в кэше моделей, так и на томах среды выполнения.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_ModelCache" xml:space="preserve"><value>На томе кэша моделей требуется {0} свободного места.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_Runtime" xml:space="preserve"><value>На томе среды выполнения требуется {0} свободного места.</value></data>
   <data name="Chat_Placement_Unknown" xml:space="preserve">
     <value>Не проверено</value>
   </data>

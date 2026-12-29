@@ -338,7 +338,7 @@ public sealed class InnoMigrationContractTests
     [InlineData("pt-br", "Configurações > Aplicativos > Inicializar")]
     [InlineData("zh-cn", "设置 > 应用 > 启动")]
     [InlineData("zh-tw", "設定 > 應用程式 > 啟動")]
-    [InlineData("ru-ru", "«Параметры» > «Приложения» > «Автозапуск»")]
+    [InlineData("ru-ru", "«Параметры» > «Приложения» > «Автозагрузка»")]
     public void StartupRefusalNotice_PointsAtTheWindowsStartupSettingInEveryLocale(
         string locale, string startupSetting)
     {
