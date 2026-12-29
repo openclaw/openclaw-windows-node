@@ -453,6 +453,7 @@ try {
         "& ('MS' + 'Bu' + 'ild.exe')",
         '& ("vs" + "test.console.exe")',
         "& Start-Process -FilePath ('vs' + 'test.console.exe')",
+        "Start-Process -FilePath:('vs' + 'test.console.exe')",
         'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
@@ -479,6 +480,9 @@ try {
         "Get-Item -LiteralPath ('C:\artifacts\vs' + 'test.console.log')",
         "Start-Process -FilePath notepad.exe -ArgumentList ('C:\artifacts\vs' + 'test.console.log')",
         "Start-Process -FilePath notepad.exe ('C:\artifacts\vs' + 'test.console.log')",
+        "Start-Process ('C:\artifacts\vs' + 'test.console.log') -FilePath notepad.exe",
+        "Start-Process -FilePath:notepad.exe ('C:\artifacts\vs' + 'test.console.log')",
+        '& ($editors[(''vs'' + ''test.console.log'')])',
         "& (Get-Command Get-Content) -LiteralPath ('C:\artifacts\vs' + 'test.console.log')",
         "& { `$log = ('C:\artifacts\vs' + 'test.console.log'); Get-Content -LiteralPath `$log }",
         'Write-Output (''Status: '' + ($state = ''ready''))',

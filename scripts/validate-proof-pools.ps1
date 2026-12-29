@@ -383,7 +383,12 @@ function Test-ConcatenationNamesCommand {
         if ($elements[0] -is [System.Management.Automation.Language.ScriptBlockExpressionAst]) {
             return $false
         }
-        if (Test-AstContainsNode $elements[0] $Expression) {
+        # Fold the command element itself. A lookup key inside that element,
+        # such as $editors[('vs' + 'test.console.log')], is not the executable.
+        $selector = Get-UnwrappedExpression $elements[0]
+        if ($null -ne $selector -and
+            $null -ne (Get-ConstantStringConcatenation $selector) -and
+            (Test-AstContainsNode $selector $Expression)) {
             return $true
         }
         $literalName = $null
@@ -394,6 +399,25 @@ function Test-ConcatenationNamesCommand {
     }
 
     return Test-WrapperSelectorContains $command.GetCommandName() $elements $Expression
+}
+
+function Get-UnwrappedExpression {
+    param($Element)
+
+    $node = $Element
+    while ($node -is [System.Management.Automation.Language.ParenExpressionAst]) {
+        $pipeline = $node.Pipeline
+        if ($pipeline -isnot [System.Management.Automation.Language.PipelineAst]) {
+            return $null
+        }
+        $parts = @($pipeline.PipelineElements)
+        if ($parts.Count -ne 1 -or
+            $parts[0] -isnot [System.Management.Automation.Language.CommandExpressionAst]) {
+            return $null
+        }
+        $node = $parts[0].Expression
+    }
+    return $node
 }
 
 function Test-WrapperSelectorContains {
@@ -410,18 +434,29 @@ function Test-WrapperSelectorContains {
         return $false
     }
 
+    # Named parameters bind before positionals, including ones written later
+    # and values attached with -FilePath:value.
+    $namedSelectorSeen = $false
+    foreach ($element in $Elements) {
+        if ($element -isnot [System.Management.Automation.Language.CommandParameterAst] -or
+            $element.ParameterName -ne $selectorParameter) {
+            continue
+        }
+        $namedSelectorSeen = $true
+        if ($null -ne $element.Argument -and (Test-AstContainsNode $element.Argument $Expression)) {
+            return $true
+        }
+    }
+
     $boundToParameter = $false
     $boundSelectsTool = $false
-    $namedSelectorSeen = $false
     $usedPositional = $false
     for ($index = 1; $index -lt $Elements.Count; $index++) {
         $element = $Elements[$index]
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
-            $boundToParameter = $true
-            $boundSelectsTool = $element.ParameterName -eq $selectorParameter
-            if ($boundSelectsTool) {
-                $namedSelectorSeen = $true
-            }
+            # An attached argument does not consume the next element.
+            $boundToParameter = $null -eq $element.Argument
+            $boundSelectsTool = $boundToParameter -and $element.ParameterName -eq $selectorParameter
             continue
         }
         # A named FilePath or Name already consumed the selector. A later
