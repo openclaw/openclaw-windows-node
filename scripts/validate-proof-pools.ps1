@@ -346,6 +346,53 @@ function Get-ConstantStringConcatenation {
     return $null
 }
 
+function Test-AstContainsNode {
+    param($Root, $Target)
+
+    $node = $Target
+    while ($null -ne $node) {
+        if ([object]::ReferenceEquals($node, $Root)) {
+            return $true
+        }
+        $node = $node.Parent
+    }
+    return $false
+}
+
+function Test-ConcatenationNamesCommand {
+    param($Expression)
+
+    $command = $Expression
+    while ($null -ne $command -and $command -isnot [System.Management.Automation.Language.CommandAst]) {
+        $command = $command.Parent
+    }
+    if ($null -eq $command) {
+        return $false
+    }
+
+    $name = $command.GetCommandName()
+    if ($name -in @("Get-Command", "Start-Process", "start", "saps")) {
+        return $true
+    }
+    if ($command.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Ampersand -and
+        $command.InvocationOperator -ne [System.Management.Automation.Language.TokenKind]::Dot) {
+        return $false
+    }
+
+    # A call operator can also carry ordinary arguments. Only the invoked
+    # command element selects a tool.
+    foreach ($element in $command.CommandElements) {
+        if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+            $element.Value -notin @(".", "&")) {
+            return $false
+        }
+        if (Test-AstContainsNode $element $Expression) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Test-InsideLargerConstantConcatenation {
     param($Expression)
 
@@ -820,22 +867,26 @@ foreach ($pool in $inventory.pools) {
                 $commandText,
                 [ref]$tokens,
                 [ref]$parseErrors)
-            if (@($parseErrors).Count -eq 0) {
-                foreach ($binary in @($commandAst.FindAll({
-                    param($node)
-                    $node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
-                    $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus
-                }, $true))) {
-                    # Grouping parentheses sit between nested plus nodes. Skip a piece
-                    # when a larger constant concatenation contains it.
-                    if (Test-InsideLargerConstantConcatenation $binary) {
-                        continue
-                    }
-                    $joined = Get-ConstantStringConcatenation $binary
-                    if ($null -ne $joined -and (Test-MentionsRawTestTool $joined)) {
-                        $mentionsRawTestTool = $true
-                        break
-                    }
+            # A newer-syntax error must not hide another expression that did parse.
+            foreach ($binary in @($commandAst.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+                $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Plus
+            }, $true))) {
+                # Grouping parentheses sit between nested plus nodes. Skip a piece
+                # when a larger constant concatenation contains it.
+                if (Test-InsideLargerConstantConcatenation $binary) {
+                    continue
+                }
+                # A path or message argument is not a command, even when the
+                # finished text contains a tool name.
+                if (-not (Test-ConcatenationNamesCommand $binary)) {
+                    continue
+                }
+                $joined = Get-ConstantStringConcatenation $binary
+                if ($null -ne $joined -and (Test-MentionsRawTestTool $joined)) {
+                    $mentionsRawTestTool = $true
+                    break
                 }
             }
         }

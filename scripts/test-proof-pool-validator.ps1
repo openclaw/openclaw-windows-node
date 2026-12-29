@@ -451,7 +451,8 @@ try {
         "pwsh -NoProfile -Command `"Start-Process -FilePath vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'`"",
         "& (Get-Command ('do'+'tnet')) test",
         "& ('MS' + 'Bu' + 'ild.exe')",
-        '& ("vs" + "test.console.exe")'
+        '& ("vs" + "test.console.exe")',
+        'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
         $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
@@ -474,6 +475,7 @@ try {
         'Get-Item -LiteralPath "C:\artifacts\VSTest''+''.console.log"',
         "Get-Item -LiteralPath ('C:\artifacts\ms' + 'build' + 'Notes.log')",
         "Get-Item -LiteralPath (('C:\artifacts\ms' + 'build') + 'Notes.log')",
+        "Get-Item -LiteralPath ('C:\artifacts\vs' + 'test.console.log')",
         'Write-Output (''Status: '' + ($state = ''ready''))',
         'Write-Output (''Status: '' + ($true && $false))',
         "''"
