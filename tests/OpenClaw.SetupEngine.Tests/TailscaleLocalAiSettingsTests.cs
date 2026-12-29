@@ -33,9 +33,11 @@ public sealed class TailscaleLocalAiSettingsTests
         Assert.True(run.Result.Outcome == PipelineOutcome.Success, run.Result.Message);
         Assert.Equal(1, run.NetworkChanges);
         Assert.Equal(1, wsl.ConfigurationWrites);
-        Assert.Equal(["port", "port", "capture", "write", "restart", "reset", "restart", "probe:18890"],
+        Assert.Equal(
+            ["active", "service", "serve", "active", "service", "serve", "capture", "write", "restart", "reset", "restart", "probe:18890"],
             wsl.Calls.Select(call => call.Kind));
-        Assert.All(wsl.Calls, call => Assert.Equal(configuredUser, call.User));
+        Assert.All(wsl.Calls.Where(call => call.Kind != "serve"), call => Assert.Equal(configuredUser, call.User));
+        Assert.All(wsl.Calls.Where(call => call.Kind == "serve"), call => Assert.Equal("root", call.User));
         Assert.Equal(saved, ReadRegistry(temp.Path));
     }
 
@@ -50,7 +52,8 @@ public sealed class TailscaleLocalAiSettingsTests
 
         Assert.Equal(PipelineOutcome.Failed, run.Result.Outcome);
         Assert.Equal(["restart", "probe:18890"], wsl.Calls.TakeLast(2).Select(call => call.Kind));
-        Assert.All(wsl.Calls, call => Assert.Equal("gatewayuser", call.User));
+        Assert.All(wsl.Calls.Where(call => call.Kind != "serve"), call => Assert.Equal("gatewayuser", call.User));
+        Assert.All(wsl.Calls.Where(call => call.Kind == "serve"), call => Assert.Equal("root", call.User));
         Assert.Equal(saved, ReadRegistry(temp.Path));
     }
 
@@ -86,28 +89,31 @@ public sealed class TailscaleLocalAiSettingsTests
 
         Assert.Equal(PipelineOutcome.Failed, run.Result.Outcome);
         Assert.Contains("changed", run.Result.Message);
-        Assert.Equal(Enumerable.Repeat("port", changedRead), wsl.Calls.Select(call => call.Kind));
+        var expected = changedRead == 1
+            ? ["active", "service", "serve"]
+            : new[] { "active", "service", "serve", "active", "service", "serve" };
+        Assert.Equal(expected, wsl.Calls.Select(call => call.Kind));
         Assert.Equal(0, run.NetworkChanges);
         Assert.Equal(changed, ReadRegistry(temp.Path));
     }
 
     [Theory]
-    [InlineData(1, "")]
-    [InlineData(0, "")]
-    [InlineData(0, "null")]
-    [InlineData(0, "443")]
-    [InlineData(0, "70000")]
-    public async Task Settings_ServeGatewayWithoutUsableListenerPort_IsBlocked(int exitCode, string output)
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Settings_ServeGatewayWithoutUsableListenerPort_IsBlocked(bool serviceAgrees, bool serveAgrees)
     {
         using var temp = new TempDirectory();
         var saved = SaveRegistry(temp.Path, ServeUrl);
-        var wsl = new FakeWsl("openclaw", "openclaw") { PortRead = _ => (exitCode, output) };
+        var wsl = new FakeWsl("openclaw", "openclaw")
+        {
+            ServicePort = _ => serviceAgrees ? 18890 : null,
+            ServePort = _ => serveAgrees ? 18890 : 18891,
+        };
 
         var run = await InstallFromSettingsAsync(temp.Path, wsl, "openclaw");
 
         Assert.Equal(PipelineOutcome.Failed, run.Result.Outcome);
         Assert.Contains("listener port", run.Result.Message);
-        Assert.Equal("port", Assert.Single(wsl.Calls).Kind);
         Assert.Equal(0, run.NetworkChanges);
         Assert.Equal(saved, ReadRegistry(temp.Path));
     }
@@ -117,13 +123,46 @@ public sealed class TailscaleLocalAiSettingsTests
     {
         using var temp = new TempDirectory();
         SaveRegistry(temp.Path, ServeUrl);
-        var wsl = new FakeWsl("openclaw", "openclaw") { PortRead = read => (0, read == 1 ? "18890" : "18891") };
+        var wsl = new FakeWsl("openclaw", "openclaw")
+        {
+            ServicePort = read => read == 1 ? 18890 : 18891,
+            ServePort = read => read == 1 ? 18890 : 18891,
+        };
 
         var run = await InstallFromSettingsAsync(temp.Path, wsl, "openclaw");
 
         Assert.Equal(PipelineOutcome.Failed, run.Result.Outcome);
-        Assert.Equal(["port", "port"], wsl.Calls.Select(call => call.Kind));
+        Assert.DoesNotContain(wsl.Calls, call => call.Kind is "capture" or "write" or "restart");
         Assert.Equal(0, run.NetworkChanges);
+    }
+
+    [Fact]
+    public async Task Settings_RecoveryUsesInstalledAccountWhenBundledUserDoesNotOwnTheService()
+    {
+        using var temp = new TempDirectory();
+        SaveRegistry(temp.Path, ServeUrl);
+        var wsl = new FakeWsl("gatewayuser", "gatewayuser");
+
+        var run = await InstallFromSettingsAsync(temp.Path, wsl, "openclaw");
+
+        Assert.True(run.Result.Outcome == PipelineOutcome.Success, run.Result.Message);
+        Assert.Contains(wsl.Calls, call => call.Kind == "whoami" && call.User is null);
+        Assert.All(wsl.Calls.Where(call => call.Kind is "service" or "capture" or "write" or "restart" or "probe:18890"),
+            call => Assert.Equal("gatewayuser", call.User));
+    }
+
+    [Fact]
+    public async Task Settings_ConfigFilePortDisagreesWithRunningListener_UsesTheListener()
+    {
+        using var temp = new TempDirectory();
+        SaveRegistry(temp.Path, ServeUrl);
+        var wsl = new FakeWsl("openclaw", "openclaw") { PortRead = _ => (0, "18891") };
+
+        var run = await InstallFromSettingsAsync(temp.Path, wsl, "openclaw");
+
+        Assert.True(run.Result.Outcome == PipelineOutcome.Success, run.Result.Message);
+        Assert.DoesNotContain(wsl.Calls, call => call.Kind == "port");
+        Assert.Contains(("probe:18890", "openclaw"), wsl.Calls);
     }
 
     [Theory]
@@ -330,6 +369,10 @@ public sealed class TailscaleLocalAiSettingsTests
         public bool FailConfiguration { get; init; }
         public Action<int>? OnPortRead { get; init; }
         public Func<int, (int ExitCode, string Output)> PortRead { get; init; } = _ => (0, "18890");
+        public Func<int, int?> ServicePort { get; init; } = _ => 18890;
+        public Func<int, int?> ServePort { get; init; } = _ => 18890;
+        private int _serviceReads;
+        private int _serveReads;
 
         public Task<CommandResult> RunInWslAsync(string distroName, string command, TimeSpan timeout,
             IReadOnlyDictionary<string, string>? environment = null, CancellationToken ct = default,
@@ -337,6 +380,36 @@ public sealed class TailscaleLocalAiSettingsTests
         {
             Assert.Equal(Distro, distroName);
             var ownsGateway = (user ?? defaultUser) == gatewayUser;
+            if (command.Contains("is-active openclaw-gateway.service"))
+            {
+                Calls.Add(("active", user));
+                return ownsGateway ? Result(0, "active\n") : Result(3, "inactive\n");
+            }
+            if (command.Contains("whoami", StringComparison.Ordinal))
+            {
+                Calls.Add(("whoami", user));
+                return Result(0, defaultUser + "\n");
+            }
+            if (command.Contains("openclaw-gateway-listen-port", StringComparison.Ordinal))
+            {
+                Calls.Add(("service", user));
+                _serviceReads++;
+                OnPortRead?.Invoke(_serviceReads);
+                var port = ServicePort(_serviceReads);
+                return ownsGateway && port is int listening
+                    ? Result(0, listening.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n")
+                    : Result(1);
+            }
+            if (command.Contains("tailscale serve status --json", StringComparison.Ordinal))
+            {
+                Calls.Add(("serve", user));
+                _serveReads++;
+                var port = ServePort(_serveReads);
+                return port is int listening
+                    ? Result(0, "{\"Web\":{\"gateway.tailnet.ts.net:443\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:" +
+                        listening.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\"}}}}}")
+                    : Result(1);
+            }
             if (command.Contains("config get gateway.port"))
             {
                 Calls.Add(("port", user));

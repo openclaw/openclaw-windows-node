@@ -332,7 +332,7 @@ public sealed class ConfigureLocalAiGatewayStep : SetupStep
             string script = $"set -e\n{ctx.WslPathPrefix}\n{string.Join("\n", unset)}\necho LOCAL_AI_GATEWAY_UNSET";
             CommandResult result = await ctx.Commands.RunInWslAsync(
                 ctx.DistroName!, script, TimeSpan.FromMinutes(2), ct: ct,
-                user: ctx.Config.Wsl.User, inputViaStdin: true);
+                user: ctx.LocalAiRecoveryUser ?? ctx.Config.Wsl.User, inputViaStdin: true);
             if (result.ExitCode != 0 || result.TimedOut)
             {
                 if (recoveryOriginal is not null)
@@ -491,7 +491,7 @@ public sealed class ConfigureLocalAiGatewayStep : SetupStep
             string script = $"set -e\n{ctx.WslPathPrefix}\n{string.Join("\n", unset)}\necho LOCAL_AI_GATEWAY_UNSET";
             CommandResult result = await ctx.Commands.RunInWslAsync(
                 ctx.DistroName!, script, TimeSpan.FromMinutes(2), ct: ct,
-                user: ctx.Config.Wsl.User, inputViaStdin: true);
+                user: ctx.LocalAiRecoveryUser ?? ctx.Config.Wsl.User, inputViaStdin: true);
             if (result.ExitCode != 0 || result.TimedOut ||
                 !result.Stdout.Contains("LOCAL_AI_GATEWAY_UNSET", StringComparison.Ordinal))
             {
@@ -548,7 +548,7 @@ public sealed class ConfigureLocalAiGatewayStep : SetupStep
             """;
         return ctx.Commands.RunInWslAsync(
             ctx.DistroName!, script, TimeSpan.FromMinutes(1), ct: ct,
-            user: ctx.Config.Wsl.User, inputViaStdin: true);
+            user: ctx.LocalAiRecoveryUser ?? ctx.Config.Wsl.User, inputViaStdin: true);
     }
 
     /// <summary>
@@ -592,7 +592,7 @@ public sealed class ConfigureLocalAiGatewayStep : SetupStep
             """;
         return ctx.Commands.RunInWslAsync(
             ctx.DistroName!, script, TimeSpan.FromMinutes(2), environment, ct,
-            user: ctx.Config.Wsl.User, inputViaStdin: true);
+            user: ctx.LocalAiRecoveryUser ?? ctx.Config.Wsl.User, inputViaStdin: true);
     }
 
     private static LocalAiGatewayPriorState ParseSnapshot(string stdout)

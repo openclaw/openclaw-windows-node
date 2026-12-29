@@ -129,6 +129,80 @@ public static partial class TailscaleSetupPolicy
     public static bool ServeStatusRoutesToPort(string status, int port) =>
         TryParseServeStatus(status, port, out var parsed) && parsed.RoutesToGateway;
 
+    /// <summary>
+    /// The one loopback HTTP port Serve proxies to. Zero proxies, or two different
+    /// ports, are not an effective listener.
+    /// </summary>
+    public static bool TryReadUniqueLoopbackProxyPort(string status, out int port)
+    {
+        port = 0;
+        int? found = null;
+        try
+        {
+            using var document = JsonDocument.Parse(status);
+            if (!document.RootElement.TryGetProperty("Web", out var web) ||
+                web.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            foreach (var webEndpoint in web.EnumerateObject())
+            {
+                if (!webEndpoint.Value.TryGetProperty("Handlers", out var handlers) ||
+                    handlers.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                foreach (var handler in handlers.EnumerateObject())
+                {
+                    if (handler.Value.ValueKind != JsonValueKind.Object ||
+                        !handler.Value.TryGetProperty("Proxy", out var proxy) ||
+                        proxy.ValueKind != JsonValueKind.String ||
+                        !TryReadLoopbackHttpPort(proxy.GetString(), out var candidate))
+                    {
+                        continue;
+                    }
+
+                    if (found is null)
+                        found = candidate;
+                    else if (found != candidate)
+                        return false;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (found is not int value || value is < 1 or > 65535)
+            return false;
+
+        port = value;
+        return true;
+    }
+
+    private static bool TryReadLoopbackHttpPort(string? proxy, out int port)
+    {
+        port = 0;
+        if (!Uri.TryCreate(proxy, UriKind.Absolute, out var uri) ||
+            !uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+            uri.Port is < 1 or > 65535)
+        {
+            return false;
+        }
+
+        if (!uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) &&
+            !uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        port = uri.Port;
+        return true;
+    }
+
     public static bool ServeStatusEnablesFunnel(string status, int port) =>
         TryParseServeStatus(status, port, out var parsed) && parsed.FunnelEnabled;
 

@@ -187,17 +187,20 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
                 "The existing app-managed gateway is unavailable. Close recovery and run full setup.");
         }
 
-        var read = await ctx.Commands.RunInWslAsync(
-            ctx.Config.DistroName,
-            $"{ctx.WslPathPrefix}\nopenclaw config get gateway.port --json",
-            GatewayPortReadTimeout, ct: ct, user: ctx.Config.Wsl.User, inputViaStdin: true);
+        var account = await ResolveInstalledGatewayAccountAsync(ctx, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        // The CLI can print banner lines before the value.
-        var value = read.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .LastOrDefault();
-        if (read.TimedOut || read.ExitCode != 0 ||
-            !int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var port) ||
-            port is < 1 or > 65535 or TailscaleServePort ||
+        if (account is null)
+        {
+            return StepResult.Terminal(
+                "OpenClaw could not verify the managed gateway listener port. Close recovery and review Connection settings.");
+        }
+
+        var servicePort = await ReadServiceListenPortAsync(ctx, account, ct).ConfigureAwait(false);
+        var servePort = await ReadServeListenPortAsync(ctx, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        // The config file can name a port the running service and Serve are not using.
+        // Those two have to agree before any provider write or restart.
+        if (servicePort is not int port || servePort != port || port is < 1 or > 65535 or TailscaleServePort ||
             (_finalCheck && port != ctx.Config.GatewayPort))
         {
             return StepResult.Terminal(
@@ -216,8 +219,91 @@ public sealed class ValidateLocalAiRecoveryGatewayStep : SetupStep
 
         ctx.Config.GatewayPort = port;
         ctx.Config.GatewayUrl = null;
-        ctx.LocalAiRecoveryUser = ctx.Config.Wsl.User;
+        ctx.LocalAiRecoveryUser = account;
         return StepResult.Ok("Existing app-managed gateway verified for Local AI recovery.");
+    }
+
+    private async Task<string?> ResolveInstalledGatewayAccountAsync(SetupContext ctx, CancellationToken ct)
+    {
+        const string active = "systemctl --user is-active openclaw-gateway.service";
+        var configured = ctx.Config.Wsl.User;
+        if (await ServiceIsActiveAsync(ctx, active, configured, ct).ConfigureAwait(false))
+            return configured;
+
+        if (!await ServiceIsActiveAsync(ctx, active, user: null, ct).ConfigureAwait(false))
+            return null;
+
+        var who = await ctx.Commands.RunInWslAsync(
+            ctx.Config.DistroName, "whoami", GatewayPortReadTimeout, ct: ct, inputViaStdin: true)
+            .ConfigureAwait(false);
+        var name = who.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .LastOrDefault();
+        return who.ExitCode == 0 && !who.TimedOut && WslConfig.IsValidLinuxUserName(name) ? name : null;
+    }
+
+    private static async Task<bool> ServiceIsActiveAsync(
+        SetupContext ctx, string command, string? user, CancellationToken ct)
+    {
+        var read = await ctx.Commands.RunInWslAsync(
+            ctx.Config.DistroName, command, GatewayPortReadTimeout, ct: ct, user: user, inputViaStdin: true)
+            .ConfigureAwait(false);
+        return !read.TimedOut && read.ExitCode == 0;
+    }
+
+    private async Task<int?> ReadServiceListenPortAsync(SetupContext ctx, string account, CancellationToken ct)
+    {
+        const string command = """
+            # openclaw-gateway-listen-port
+            pid=$(systemctl --user show openclaw-gateway.service -p MainPID --value 2>/dev/null) || exit 1
+            case "$pid" in ''|0|*[!0-9]*) exit 1 ;; esac
+            ss -ltnpH | grep -F "pid=${pid},"
+            """;
+        var read = await ctx.Commands.RunInWslAsync(
+            ctx.Config.DistroName, command, GatewayPortReadTimeout, ct: ct, user: account, inputViaStdin: true)
+            .ConfigureAwait(false);
+        return read.TimedOut || read.ExitCode != 0 ? null : ParseSingleListenPort(read.Stdout);
+    }
+
+    private async Task<int?> ReadServeListenPortAsync(SetupContext ctx, CancellationToken ct)
+    {
+        var read = await ctx.Commands.RunInWslAsync(
+            ctx.Config.DistroName,
+            "/usr/bin/tailscale serve status --json",
+            GatewayPortReadTimeout,
+            ct: ct,
+            user: "root",
+            inputViaStdin: true).ConfigureAwait(false);
+        if (read.TimedOut || read.ExitCode != 0)
+            return null;
+        return TailscaleSetupPolicy.TryReadUniqueLoopbackProxyPort(read.Stdout, out var port) ? port : null;
+    }
+
+    private static int? ParseSingleListenPort(string stdout)
+    {
+        int? found = null;
+        foreach (var line in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int candidate;
+            if (int.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out var bare))
+                candidate = bare;
+            else
+            {
+                var colon = line.LastIndexOf(':');
+                var end = colon < 0 ? -1 : line.IndexOf(' ', colon);
+                var text = colon < 0 ? "" : end < 0 ? line[(colon + 1)..] : line[(colon + 1)..end];
+                if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out candidate))
+                    continue;
+            }
+
+            if (candidate is < 1 or > 65535)
+                return null;
+            if (found is null)
+                found = candidate;
+            else if (found != candidate)
+                return null;
+        }
+
+        return found;
     }
 
     private static IReadOnlyList<GatewayRecord> LoadGatewayRecords(string dataDir)
