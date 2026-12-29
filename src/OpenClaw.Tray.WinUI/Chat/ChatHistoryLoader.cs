@@ -24,6 +24,21 @@ internal sealed record ChatHistoryLoadResult(
 /// </summary>
 internal sealed class ChatHistoryLoader : IDisposable
 {
+    // The separate input_text can precede or follow the audio. Compare only complete, unphased
+    // text runs whose combined text matches the Gateway message, not independent signed blocks.
+    private static string? TextBeforeSpeechInput(ChatHistoryReplayPart part)
+    {
+        var message = part.Message;
+        if (part.AssistantContentParts is not [{ IsInputTextOnly: true } input] ||
+            message.OutputTruncated || message.Presentation.Phase is not null ||
+            message.ContentParts is not [{ Kind: ChatMessageContentPartKind.Text, Text: { Length: > 0 } text } first, _, _] ||
+            ReferenceEquals(first, input) ||
+            !message.ContentParts.Any(block => block.Media?.Kind == ChatMediaContentKind.Audio) ||
+            message.ContentParts.Any(block => block.Phase is not null || block.TextSignatureId is not null))
+            return null;
+        return message.Text == text + "\n" + input.Text ? text : null;
+    }
+
     private static IReadOnlyList<ChatAttachmentPresentation> HistoryMediaPresentations(
         ChatMessageInfo message)
     {
@@ -765,6 +780,7 @@ internal sealed class ChatHistoryLoader : IDisposable
             {
                 Presentation = replayPart.Presentation,
                 IsSpeechCaption = role == "assistant" && replayPart.AssistantContentParts is [{ IsSpeechCaption: true }],
+                TextBeforeSpeechInput = role == "assistant" ? TextBeforeSpeechInput(replayPart) : null,
                 TranscriptSessionId = role == "user" || role == "assistant" && !message.Presentation.IsImported &&
                     !message.Presentation.IsIndependent && message.PersistedRunId is not null ? history.SessionId : null,
                 TranscriptRunId = role == "assistant" ? message.PersistedRunId : null,

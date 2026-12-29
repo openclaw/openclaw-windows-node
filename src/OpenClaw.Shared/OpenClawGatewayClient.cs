@@ -1641,6 +1641,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         string? textPhase = null;
         string? textId = null;
         var textCaption = false;
+        var inputTextOnly = false;
         // Gateway history appends a speech supplement's input_text caption and audio after the text of the assistant
         // reply it voices. Only input_text after the reply's own text, in a message with audio after that text, is kept
         // apart as its caption, and only when replay can tell the rows apart by the message id; any other text stays
@@ -1655,11 +1656,13 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         var toolIndex = 0;
         var structuredToolCount = 0;
 
-        void AppendTextBlock(string? value, string? phase = null, string? id = null, bool caption = false)
+        void AppendTextBlock(string? value, string? phase = null, string? id = null, bool input = false)
         {
+            var caption = input && ownTextAt >= 0 && speechAt > ownTextAt;
             phase ??= messagePhase;
             if (textPhase != phase || textId != id || textCaption != caption)
                 FlushTextRun();
+            inputTextOnly = input && (textRun.Length == 0 || inputTextOnly);
             textPhase = phase;
             textId = id;
             textCaption = caption;
@@ -1677,6 +1680,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 part.Phase = textPhase;
                 part.TextSignatureId = textId;
                 part.IsSpeechCaption = textCaption && part.Kind == ChatMessageContentPartKind.Text;
+                part.IsInputTextOnly = inputTextOnly && part.Kind == ChatMessageContentPartKind.Text;
                 parts.Add(part);
             }
             textRun.Clear();
@@ -1708,7 +1712,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                     var text = textElement.GetString();
                     var signature = ReadTextSignature(item);
                     var input = normalizedType == "inputtext";
-                    AppendTextBlock(text, signature.Phase, signature.Id, input && ownTextAt >= 0 && speechAt > ownTextAt);
+                    AppendTextBlock(text, signature.Phase, signature.Id, input);
                     if (ownTextAt < 0 && !input && !string.IsNullOrWhiteSpace(text))
                         ownTextAt = blockIndex;
                 }

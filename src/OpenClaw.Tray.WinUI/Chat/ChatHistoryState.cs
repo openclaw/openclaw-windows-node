@@ -350,21 +350,33 @@ internal sealed class ChatHistoryState
             }
             // The loaded reply stays where it is; its fetched copy only marks where the rest of the page belongs.
             // Speech saved into the message after it streamed is still added unless its turn shows it: its media
-            // anywhere in the turn, and its caption, which a reply's own text never carries, on a row showing that media.
+            // anywhere in the turn, and its caption on a row showing that media.
             var unseenCaption = false;
             if (entry.Kind == ChatTimelineItemKind.Assistant && detail?.GatewayMessageId is { Length: > 0 } fetchedId &&
                 TranscriptPosition(entry, detail) is { } fetchedPosition &&
                 presented.TryGetValue((fetchedId, fetchedPosition), out var turn))
             {
+                // The same saved blocks can mean a mixed reply plus audio or a reply plus a new caption.
+                // Match whole occurrences on the identified stream, not a line that could occur twice.
+                var caption = detail.IsSpeechCaption;
+                if (detail.TextBeforeSpeechInput is { } before && turn is [var streamed] &&
+                    (streamed.Presentation ?? priorMetadata.GetValueOrDefault(streamed.Id)?.Presentation)
+                        is { Phase: null, BlockId: null })
+                {
+                    if (streamed.Text == before)
+                        caption = true;
+                    else if (streamed.Text == before + "\n" + entry.Text)
+                        caption = false;
+                }
                 if (MediaOf(plan.Metadata, entry).All(media =>
                         turn.SelectMany(row => MediaOf(priorMetadata, row)).Any(shown => IsSameMedia(shown, media))) &&
-                    (!detail.IsSpeechCaption || ShowsCaption(turn, entry.Text, fetchedId, fetchedPosition)))
+                    (!caption || ShowsCaption(turn, entry.Text, fetchedId, fetchedPosition)))
                 {
                     page.Add((null, fetchedPosition));
                     continue;
                 }
                 // A caption the reply's turn does not show is new, even when the streamed reply has its words and time.
-                unseenCaption = detail.IsSpeechCaption;
+                unseenCaption = caption;
             }
             if (!unseenCaption && detail?.Timestamp is { } timestamp && prior.Entries.Any(existing =>
                 existing.Kind == entry.Kind && existing.Text == entry.Text &&

@@ -2015,6 +2015,9 @@ public class ChatMessageContentPartInfo
     /// reply's own text, in a message with a Gateway id and speech audio after that text.
     /// </summary>
     public bool IsSpeechCaption { get; set; }
+
+    // Source shape, independent of whether history could identify this run as a caption.
+    internal bool IsInputTextOnly { get; set; }
 }
 
 /// <summary>

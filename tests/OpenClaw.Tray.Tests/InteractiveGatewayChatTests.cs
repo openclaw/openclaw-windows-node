@@ -1565,6 +1565,10 @@ public sealed class InteractiveGatewayChatTests
     [InlineData("saved caption")]
     [InlineData("live caption")]
     [InlineData("saved same caption")]
+    [InlineData("projected-input")]
+    [InlineData("projected-mixed")]
+    [InlineData("projected-caption")]
+    [InlineData("projected-equal")]
     public async Task DailyResetInSameSession_LoadEarlierKeepsOneStreamedReplyFromKeptTail(string speech)
     {
         const string key = GatewayScenario.EmptySessionKey;
@@ -1576,7 +1580,19 @@ public sealed class InteractiveGatewayChatTests
         server.OverrideSessionListRead(_ => new { sessions = new[] { new { key, sessionId, status = "done", hasActiveRun = false } } });
         var yesterday = DateTimeOffset.UtcNow.AddHours(-22).ToUnixTimeMilliseconds();
         var lastWeek = yesterday - 6 * 86_400_000L;
-        const string reply = "Two files changed today.";
+        var reply = speech switch
+        {
+            "projected-input" or "projected-caption" or "projected-equal" => "Answer",
+            "projected-mixed" => "Answer\nDetail",
+            _ => "Two files changed today.",
+        };
+        object[] original = speech switch
+        {
+            "projected-input" or "projected-equal" => [new { type = "input_text", text = "Answer" }],
+            "projected-mixed" => [new { type = "text", text = "Answer" }, new { type = "input_text", text = "Detail" }],
+            _ => [new { type = "text", text = reply }],
+        };
+        var sameTime = speech == "saved same caption" || speech.StartsWith("projected-", StringComparison.Ordinal);
         object Row(string id, string role, string text, long timestamp, int rawSeq, int seq) => role == "reset"
             ? new
             {
@@ -1637,13 +1653,13 @@ public sealed class InteractiveGatewayChatTests
         });
         await server.PublishChatRunEventAsync(key, "fixture-chat-1", "lifecycle", new { phase = "start" });
         await server.PublishChatContentAsync(key, "fixture-chat-1", [new { type = "text", text = reply }], isFinal: false,
-            timestamp: speech == "saved same caption" ? yesterday + 61_000 : null);
+            timestamp: sameTime ? yesterday + 61_000 : null);
         await server.PublishTranscriptEventAsync("session.message", new
         {
             sessionKey = key, runId = "fixture-chat-1", messageId = "day1-evening-reply", messageSeq = 6,
             message = new
             {
-                role = "assistant", timestamp = yesterday + 61_000, content = new[] { new { type = "text", text = reply } },
+                role = "assistant", timestamp = yesterday + 61_000, content = original,
                 __openclaw = new { id = "day1-evening-reply", seq = 6, transcriptPosition = new { source, rawSeq = 17 } },
             },
         });
@@ -1655,8 +1671,15 @@ public sealed class InteractiveGatewayChatTests
         Assert.Equal(earlierDay, await Rows());
 
         const string audioId = "3f2b8c1e-4d5a-4b6c-8e7f-9a0b1c2d3e4f";
-        var caption = speech == "saved same caption" ? reply
-            : speech.EndsWith("caption", StringComparison.Ordinal) ? "Spoken summary of the changes" : null;
+        var caption = speech switch
+        {
+            "saved same caption" => reply,
+            "projected-input" => "Caption",
+            "projected-equal" => "Answer",
+            "projected-caption" => "Detail",
+            "saved caption" or "live caption" => "Spoken summary of the changes",
+            _ => null,
+        };
         var audioUrl = $"/api/chat/media/outgoing/{Uri.EscapeDataString(key)}/{audioId}/full";
         var audio = new
         {
@@ -1690,26 +1713,31 @@ public sealed class InteractiveGatewayChatTests
 
         // After the reset the latest page is truncated past the kept tail; the cursor page brings it back.
         var today = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // The mixed reply and the later Detail caption have identical history. Only the streamed text differs.
+        object[] savedContent = speech switch
+        {
+            "projected-input" or "projected-equal" => [.. original, audio, new { type = "input_text", text = caption }],
+            _ when caption is not null => [.. original, new { type = "input_text", text = caption }, audio],
+            _ => [.. original, audio],
+        };
         var savedReply = speech == "none"
             ? Row("day1-evening-reply", "assistant", reply, yesterday + 61_000, 17, 2)
             : new
             {
                 role = "assistant", timestamp = yesterday + 61_000,
-                content = caption is null
-                    ? new object[] { new { type = "text", text = reply }, audio }
-                    : [new { type = "text", text = reply }, new { type = "input_text", text = caption }, audio],
+                content = savedContent,
                 __openclaw = new { id = "day1-evening-reply", seq = 2, transcriptPosition = new { source, rawSeq = 17 } },
             };
+        object[] kept =
+        [
+            .. earlier, Row("day1-evening-prompt", "user", "Evening recap", yesterday + 60_000, 15, 1), savedReply,
+            Row("day2-reset", "reset", "Reset", today, 19, 3),
+        ];
         Volatile.Write(ref older, new
         {
             sessionKey = key, sessionId,
-            messages = new[]
-            {
-                unseen[0], unseen[1], earlier[0], earlier[1],
-                Row("day1-evening-prompt", "user", "Evening recap", yesterday + 60_000, 15, 1),
-                savedReply,
-                Row("day2-reset", "reset", "Reset", today, 19, 3),
-            },
+            olderCursor = sameTime ? "before-day1" : null,
+            messages = sameTime ? kept : [.. unseen, .. kept],
         });
         Volatile.Write(ref window, new
         {
@@ -1724,21 +1752,57 @@ public sealed class InteractiveGatewayChatTests
         string[] reloaded = [.. earlierDay, .. newDay];
         await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
         Assert.Equal(reloaded, await Rows());
+        if (sameTime)
+        {
+            var streamed = Assert.Single((await provider.LoadAsync()).Timelines[key].Entries, row => row.Text == reply);
+            var detail = provider.GetEntryMetadata(key)[streamed.Id];
+            Assert.Null(detail.GatewayMessageId);
+            Assert.Equal("day1-evening-reply", detail.Presentation?.MessageId ?? streamed.Presentation?.MessageId);
+            Assert.Equal(new ChatTranscriptPosition(source, 17),
+                detail.Presentation?.TranscriptPosition ?? streamed.Presentation?.TranscriptPosition);
+            Assert.Equal(yesterday + 61_000, detail.Timestamp?.ToUnixTimeMilliseconds());
+        }
 
         await provider.LoadOlderHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
         Assert.Equal("before-day2", Volatile.Read(ref requestedCursor));
         string[] media = speech == "none" ? [] : ["reply.mp3"];
         // Saved without a live supplement, the caption and audio are new; the reply's streamed text is not repeated.
-        string[] savedOnly = speech switch { "saved" => [""], "saved caption" or "saved same caption" => [caption!, ""], _ => [] };
+        string[] savedOnly = speech switch
+        {
+            "saved" or "projected-mixed" => [""],
+            "saved caption" or "saved same caption" => [caption!, ""],
+            "projected-input" => ["", "Caption"],
+            "projected-equal" => ["", "Answer"],
+            "projected-caption" => ["Detail", ""],
+            _ => [],
+        };
         string[] paged = ["What changed last week?", reply, .. earlierDay, .. savedOnly, "Reset", .. newDay];
         async Task<string[]> Media() => (await provider.LoadAsync()).Timelines[key].Entries
             .SelectMany(row => provider.GetEntryMetadata(key).GetValueOrDefault(row.Id)?.AssistantContent?.Media ?? [])
             .Select(item => item.Reference.FileName ?? "").ToArray();
+        if (sameTime)
+        {
+            string[] firstPage = [.. earlierDay, .. savedOnly, "Reset", .. newDay];
+            Assert.Equal(firstPage, await Rows());
+            Assert.Equal(media, await Media());
+            // A second, overlapping page adds an independent same-text reply, not another copy of the kept tail.
+            Volatile.Write(ref older, new { sessionKey = key, sessionId, messages = unseen.Concat(kept).ToArray() });
+            await provider.LoadOlderHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+            Assert.Equal("before-day1", Volatile.Read(ref requestedCursor));
+        }
         Assert.Equal(paged, await Rows());
         Assert.Equal(media, await Media());
         await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
         Assert.Equal(paged, await Rows());
         Assert.Equal(media, await Media());
+        if (sameTime)
+        {
+            Volatile.Write(ref requestedCursor, null);
+            await provider.LoadOlderHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+            Assert.Equal("before-day2", Volatile.Read(ref requestedCursor));
+            Assert.Equal(paged, await Rows());
+            Assert.Equal(media, await Media());
+        }
         Assert.Empty(server.UnexpectedRequests);
         await client.DisconnectAsync();
     }
