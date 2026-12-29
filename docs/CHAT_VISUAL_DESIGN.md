@@ -1275,8 +1275,11 @@ anchor content while a scroll animates, so rows of uneven height could otherwise
 realized and recycled in turn until the frame failed with a layout cycle
 ([upstream issue](https://github.com/microsoft/microsoft-ui-xaml/issues/12490)).
 After such a failure WinUI draws no window on that thread again until a restart.
-The layout stops where the rows on screen are back where they started, and measures
-once more when the scroll view becomes idle.
+The layout stops where the rows on screen are back where they started. If that
+origin does not return within six more changes, it stops anyway and rows can shift
+once. Until the scroll view becomes idle and the layout measures again, WinUI picks
+rows to realize from one origin and arranges them from another, so a fast scroll
+can briefly show a gap.
 Normal bottom anchoring uses the nearest representable ratio below `1.0`
 (`Math.BitDecrement(1.0)`). This selects native content anchoring at the bottom,
 not WinUI's special extent-edge mode at exactly `1.0`, which can undo an offset

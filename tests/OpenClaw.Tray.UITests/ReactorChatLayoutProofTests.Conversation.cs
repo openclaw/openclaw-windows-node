@@ -1026,7 +1026,7 @@ public sealed partial class ReactorChatLayoutProofTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ScrollingUnevenMessages_KeepsDrawingWithoutGaps(bool arrowKeys)
+    public async Task ScrollingUnevenMessages_KeepsDrawingAndFillsTheViewportWhenIdle(bool arrowKeys)
     {
         await WithChatAsync(800, async (surface, _, _, provider) =>
         {
