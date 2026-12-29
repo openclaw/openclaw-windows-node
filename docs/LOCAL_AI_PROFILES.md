@@ -75,8 +75,10 @@ make Local AI unavailable when another supported profile fits.
 
 `LocalManagedInferenceProfile` binds a model, its runtime family, launch recipe,
 GPU vendor and memory requirement, system RAM floor, and free-disk floor. NVIDIA
-CUDA facts determine GPU capacity. Free VRAM indicates a busy GPU and never
-causes an automatic model downgrade. Unknown required facts remain retryable.
+CUDA facts determine GPU capacity. Low free GPU memory reports a busy GPU on RTX
+Spark only, because other cards already report less free than total memory when
+idle. It never causes an automatic model downgrade. Unknown required facts remain
+retryable.
 Existing installed receipts do not require download space again. Explicit model
 requests and installed receipts are not silently switched to another model.
 RTX Spark uses a per-SKU table instead, which recommends Qwen4 35B-A3B on the 48,
