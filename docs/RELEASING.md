@@ -943,7 +943,8 @@ unpublished `vX.Y.Z-alpha.N` tag and dispatches **Build and Test** on that tag
 with the release GitHub App token. A `GITHUB_TOKEN` dispatch would start no
 `workflow_run` follow-ups, so the completed alpha could not request its
 [Store Development flight](MICROSOFT_STORE.md#development-flight) publication.
-The full CI Gate and release-signing environment still gate publication.
+The full CI Gate still gates publication. Alpha/beta skip release-manager
+approval; other releases require `stable-signing-approval` before signing.
 The release stays a public pre-release with `make_latest: false`.
 Existing 30-day alpha retention applies to its submission assets too.
 
@@ -1056,7 +1057,7 @@ registration should have a federated credential for:
 
 On release tags and alpha promotion builds, `sign-cleanup-host` first builds the
 AnyCPU .NET Framework cleanup executable and signs it through the existing
-protected `release-signing` environment. The x64, ARM64 and Store/Dev MSIX build
+`release-signing` credential environment. The x64, ARM64 and Store/Dev MSIX build
 jobs download that same signed artifact before compiling SetupEngine.
 `OpenClawSignedCleanupHostPath` selects those bytes instead of rebuilding the
 helper through its project reference. Non-dev Release builds default to
@@ -1196,3 +1197,24 @@ requests to `openclaw/releases`; it does not hold Store publishing authority.
 Automatic requests remain off until the repository variable `MSSTORE_ENABLED`
 is `true`. The stable-promotion approval, MSIX version reservations, unsigned
 x64/ARM64 artifacts, and release witness remain unchanged.
+
+
+## Stable-only signing approval rollout
+
+Signing jobs retain the existing `release-signing` environment and Azure OIDC
+subject. Only non-alpha/beta release builds enter the separate
+`stable-signing-approval` job before signing. Stable corrections and promotion
+builds retain that approval; the final `stable-release` promotion gate is unchanged.
+
+This requires a GitHub protection-policy cutover, not new credentials or Azure
+trust. Before merging, a repository administrator uses the central
+[`Set-WindowsReleaseApprovalPolicy.ps1`](https://github.com/openclaw/releases/blob/main/scripts/Set-WindowsReleaseApprovalPolicy.ps1)
+command in the matching releases PR to prepare the protected stable-only gate.
+After merging, pause release dispatch and drain active release workflows, then
+run its `-Repository openclaw/openclaw-windows-node -Phase cutover -Apply` mode.
+It verifies the merged dependency and stable reviewers before removing reviewers
+and wait timers from `release-signing`, preserving existing branch policies and
+credentials. The default mode previews without changing GitHub. Follow the
+[central rollout](https://github.com/openclaw/releases/blob/main/docs/windows-store-publishing.md#stable-only-approval-rollout)
+for the complete prepare/merge/cutover order, including the downstream Store gate.
+Do not remove reviewers from the shared signing environment before that cutover.
