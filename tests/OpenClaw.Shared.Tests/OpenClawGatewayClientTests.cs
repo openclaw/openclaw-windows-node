@@ -5010,30 +5010,45 @@ public class OpenClawGatewayClientTests
         Assert.Equal("envelope", live.RunId);
     }
 
-    // Gateway history appends a speech supplement's input_text caption after the text of the assistant reply it voices.
+    // Gateway history appends a speech supplement's input_text caption and audio after the text of the reply it voices.
+    // Only that shape splits the caption out; other input_text stays joined with the message's text as before.
     [Fact]
-    public void ChatHistory_KeepsAnAssistantInputTextCaptionApartFromItsReply()
+    public void ChatHistory_KeepsAnAssistantSpeechCaptionApartFromItsReply()
     {
+        const string audio = """{"type":"audio","url":"https://media.example/reply.mp3"}""";
+        const string attachedAudio = """{"type":"attachment","attachment":{"kind":"audio","label":"reply.mp3","mimeType":"audio/mpeg"}}""";
+        const string image = """{"type":"image","url":"https://media.example/chart.png"}""";
+        static string Text(string type, string text) => $$"""{"type":"{{type}}","text":"{{text}}"}""";
+        static string Message(string role, string? id, params string[] blocks) =>
+            "{\"role\":\"" + role + "\"," + (id is null ? "" : "\"__openclaw\":{\"id\":\"" + id + "\"},") +
+            "\"content\":[" + string.Join(",", blocks) + "]}";
         var helper = new GatewayClientTestHelper();
-        var messages = helper.ParseChatHistoryPayload("""
+        var messages = helper.ParseChatHistoryPayload($$"""
             {"messages":[
-              {"role":"assistant","__openclaw":{"id":"reply"},"content":[
-                {"type":"text","text":"same"},{"type":"input_text","text":"caption"},{"type":"text","text":"more"}]},
-              {"role":"user","__openclaw":{"id":"ask"},"content":[
-                {"type":"input_text","text":"ask"},{"type":"text","text":"again"}]},
-              {"role":"assistant","content":[{"type":"text","text":"same"},{"type":"input_text","text":"same"}]},
-              {"role":"assistant","__openclaw":{"id":"only"},"content":[
-                {"type":"input_text","text":"only"},{"type":"text","text":"after"}]}]}
+              {{Message("assistant", "reply", Text("text", "same"), Text("input_text", "caption"), audio)}},
+              {{Message("assistant", "attached", Text("text", "same"), Text("input_text", "caption"), attachedAudio)}},
+              {{Message("user", "ask", Text("input_text", "ask"), Text("text", "again"))}},
+              {{Message("assistant", null, Text("text", "same"), Text("input_text", "same"), audio)}},
+              {{Message("assistant", "mixed", Text("text", "same"), Text("input_text", "caption"))}},
+              {{Message("assistant", "image", Text("text", "same"), Text("input_text", "caption"), image)}},
+              {{Message("assistant", "inputs", Text("input_text", "only"), Text("input_text", "more"), audio)}},
+              {{Message("assistant", "first", Text("input_text", "only"), Text("text", "after"), audio)}},
+              {{Message("assistant", "blank", Text("text", ""), Text("input_text", "reply"), audio)}}]}
             """).Messages;
+        static IEnumerable<ChatMessageContentPartInfo> Texts(ChatMessageInfo message) =>
+            message.ContentParts.Where(part => part.Kind == ChatMessageContentPartKind.Text);
 
-        Assert.Equal(["same", "caption", "more"], messages[0].ContentParts.Select(part => part.Text));
-        Assert.Equal([false, true, false], messages[0].ContentParts.Select(part => part.IsInputText));
-        // Without the reply's own text first, or an id to keep replayed rows apart, the text stays together.
-        foreach (var (message, text) in new[] { (messages[1], "ask\nagain"), (messages[2], "same\nsame"), (messages[3], "only\nafter") })
+        foreach (var message in messages.Take(2))
         {
-            Assert.Equal(text, Assert.Single(message.ContentParts).Text);
-            Assert.False(message.ContentParts[0].IsInputText);
+            Assert.Equal(["same", "caption"], Texts(message).Select(part => part.Text));
+            Assert.Equal([false, true], Texts(message).Select(part => part.IsSpeechCaption));
+            Assert.Single(message.ContentParts, part => part.Media?.Kind == ChatMediaContentKind.Audio);
         }
+        // A user message, a message without an id to keep replayed rows apart, or one without the reply's own text
+        // before the caption and speech audio after it keeps its text together.
+        string[] joined = ["ask\nagain", "same\nsame", "same\ncaption", "same\ncaption", "only\nmore", "only\nafter", "reply"];
+        Assert.Equal(joined, messages.Skip(2).Select(message => Assert.Single(Texts(message)).Text));
+        Assert.DoesNotContain(messages.Skip(2).SelectMany(Texts), part => part.IsSpeechCaption);
     }
 
     [Fact]

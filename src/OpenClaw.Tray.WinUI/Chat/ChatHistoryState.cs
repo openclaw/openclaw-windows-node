@@ -351,17 +351,22 @@ internal sealed class ChatHistoryState
             // The loaded reply stays where it is; its fetched copy only marks where the rest of the page belongs.
             // Speech saved into the message after it streamed is still added unless its turn shows it: its media
             // anywhere in the turn, and its caption, which a reply's own text never carries, on a row showing that media.
+            var unseenCaption = false;
             if (entry.Kind == ChatTimelineItemKind.Assistant && detail?.GatewayMessageId is { Length: > 0 } fetchedId &&
                 TranscriptPosition(entry, detail) is { } fetchedPosition &&
-                presented.TryGetValue((fetchedId, fetchedPosition), out var turn) &&
-                MediaOf(plan.Metadata, entry).All(media =>
-                    turn.SelectMany(row => MediaOf(priorMetadata, row)).Any(shown => IsSameMedia(shown, media))) &&
-                (!detail.IsInputText || ShowsCaption(turn, entry.Text, fetchedId, fetchedPosition)))
+                presented.TryGetValue((fetchedId, fetchedPosition), out var turn))
             {
-                page.Add((null, fetchedPosition));
-                continue;
+                if (MediaOf(plan.Metadata, entry).All(media =>
+                        turn.SelectMany(row => MediaOf(priorMetadata, row)).Any(shown => IsSameMedia(shown, media))) &&
+                    (!detail.IsSpeechCaption || ShowsCaption(turn, entry.Text, fetchedId, fetchedPosition)))
+                {
+                    page.Add((null, fetchedPosition));
+                    continue;
+                }
+                // A caption the reply's turn does not show is new, even when the streamed reply has its words and time.
+                unseenCaption = detail.IsSpeechCaption;
             }
-            if (detail?.Timestamp is { } timestamp && prior.Entries.Any(existing =>
+            if (!unseenCaption && detail?.Timestamp is { } timestamp && prior.Entries.Any(existing =>
                 existing.Kind == entry.Kind && existing.Text == entry.Text &&
                 priorMetadata.TryGetValue(existing.Id, out var existingDetail) &&
                 existingDetail.Timestamp == timestamp &&

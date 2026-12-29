@@ -1556,13 +1556,15 @@ public sealed class InteractiveGatewayChatTests
     // A reply streamed live knows its transcript id only on its presentation, and its saved timestamp can differ from
     // when it arrived. Load earlier then brings back the kept tail holding the same message. Gateway history merges a
     // speech supplement's audio and caption into the reply it voices; a connected client already showed them on the
-    // supplement's own message, otherwise Load earlier is the first to bring them.
+    // supplement's own message, otherwise Load earlier is the first to bring them. A caption can repeat the reply's
+    // words, and the streamed frame can carry the time the reply was saved.
     [Theory]
     [InlineData("none")]
     [InlineData("saved")]
     [InlineData("live")]
     [InlineData("saved caption")]
     [InlineData("live caption")]
+    [InlineData("saved same caption")]
     public async Task DailyResetInSameSession_LoadEarlierKeepsOneStreamedReplyFromKeptTail(string speech)
     {
         const string key = GatewayScenario.EmptySessionKey;
@@ -1634,7 +1636,8 @@ public sealed class InteractiveGatewayChatTests
             },
         });
         await server.PublishChatRunEventAsync(key, "fixture-chat-1", "lifecycle", new { phase = "start" });
-        await server.PublishChatContentAsync(key, "fixture-chat-1", [new { type = "text", text = reply }], isFinal: false);
+        await server.PublishChatContentAsync(key, "fixture-chat-1", [new { type = "text", text = reply }], isFinal: false,
+            timestamp: speech == "saved same caption" ? yesterday + 61_000 : null);
         await server.PublishTranscriptEventAsync("session.message", new
         {
             sessionKey = key, runId = "fixture-chat-1", messageId = "day1-evening-reply", messageSeq = 6,
@@ -1652,7 +1655,8 @@ public sealed class InteractiveGatewayChatTests
         Assert.Equal(earlierDay, await Rows());
 
         const string audioId = "3f2b8c1e-4d5a-4b6c-8e7f-9a0b1c2d3e4f";
-        var caption = speech.EndsWith("caption", StringComparison.Ordinal) ? "Spoken summary of the changes" : null;
+        var caption = speech == "saved same caption" ? reply
+            : speech.EndsWith("caption", StringComparison.Ordinal) ? "Spoken summary of the changes" : null;
         var audioUrl = $"/api/chat/media/outgoing/{Uri.EscapeDataString(key)}/{audioId}/full";
         var audio = new
         {
@@ -1725,7 +1729,7 @@ public sealed class InteractiveGatewayChatTests
         Assert.Equal("before-day2", Volatile.Read(ref requestedCursor));
         string[] media = speech == "none" ? [] : ["reply.mp3"];
         // Saved without a live supplement, the caption and audio are new; the reply's streamed text is not repeated.
-        string[] savedOnly = speech switch { "saved" => [""], "saved caption" => [caption!, ""], _ => [] };
+        string[] savedOnly = speech switch { "saved" => [""], "saved caption" or "saved same caption" => [caption!, ""], _ => [] };
         string[] paged = ["What changed last week?", reply, .. earlierDay, .. savedOnly, "Reset", .. newDay];
         async Task<string[]> Media() => (await provider.LoadAsync()).Timelines[key].Entries
             .SelectMany(row => provider.GetEntryMetadata(key).GetValueOrDefault(row.Id)?.AssistantContent?.Media ?? [])
@@ -1739,12 +1743,14 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
-    // Replay keeps a reply's rows apart only by its message id, so a caption equal to the reply stays its own row only
-    // when the message has one; without it both lines stay in the reply.
+    // A caption is input_text between the reply's own text and the speech audio Gateway history merged into it. Replay
+    // keeps a reply's rows apart only by its message id, so a caption equal to the reply stays its own row only when
+    // the message has one; without it, or without speech audio, the lines stay together in the reply as before.
     [Theory]
-    [InlineData(null, new[] { "Question", "same\nsame" })]
-    [InlineData("reply", new[] { "Question", "same", "same" })]
-    public async Task HistoryKeepsAReplyCaptionEqualToItsText(string? replyId, string[] expected)
+    [InlineData(null, true, new[] { "Question", "same\nsame", "" })]
+    [InlineData("reply", true, new[] { "Question", "same", "same", "" })]
+    [InlineData("reply", false, new[] { "Question", "same\nsame" })]
+    public async Task HistoryKeepsAReplyCaptionEqualToItsText(string? replyId, bool speech, string[] expected)
     {
         const string key = GatewayScenario.EmptySessionKey;
         const string sessionId = "caption-session";
@@ -1760,7 +1766,13 @@ public sealed class InteractiveGatewayChatTests
                 new
                 {
                     role = "assistant", timestamp = 1795800000002L,
-                    content = new object[] { new { type = "text", text = "same" }, new { type = "input_text", text = "same" } },
+                    content = speech
+                        ? new object[]
+                        {
+                            new { type = "text", text = "same" }, new { type = "input_text", text = "same" },
+                            new { type = "attachment", attachment = new { kind = "audio", label = "reply.mp3", mimeType = "audio/mpeg" } },
+                        }
+                        : [new { type = "text", text = "same" }, new { type = "input_text", text = "same" }],
                     __openclaw = replyId is null ? (object)new { seq = 2 } : new { id = replyId, seq = 2 },
                 },
             },

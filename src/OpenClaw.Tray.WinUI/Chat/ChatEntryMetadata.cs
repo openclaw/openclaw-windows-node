@@ -89,9 +89,9 @@ public sealed record ChatEntryMetadata(
 {
     public OpenClaw.Shared.ChatMessagePresentation? Presentation { get; init; }
 
-    // Saved after the reply streamed, such as a speech caption Gateway history merged into the reply's message.
+    // A speech caption Gateway history merged into the reply's message, saved after the reply streamed.
     [System.Text.Json.Serialization.JsonIgnore]
-    internal bool IsInputText { get; init; }
+    internal bool IsSpeechCaption { get; init; }
     // Live-only correlation follows the entry's reset/history lifetime.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? BackgroundFinalRunId { get; init; }

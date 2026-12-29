@@ -784,9 +784,10 @@ public sealed class ChatStreamingParityTests
             merged.Entries.Sum(entry => metadata.GetValueOrDefault(entry.Id)?.AssistantContent?.Media.Count ?? 0));
     }
 
-    // Saved speech can add a caption to the reply's message. A caption comes from an input_text block, which the
-    // reply's own text never uses, so the reply's saved text is matched by its id and place and never compared with
-    // what streamed. The caption is left out only when a row of the turn showing the same audio shows it as a line.
+    // Saved speech can add a caption to the reply's message. A caption is an input_text block between the reply's own
+    // text and the speech audio, so the reply's saved text is matched by its id and place and never compared with
+    // what streamed. The caption is left out only when a row of the turn showing the same audio shows it as a line,
+    // even when the reply streamed with the same words and the time it was saved.
     [Theory]
     [InlineData("same", "caption", null, false, new[] { "Question", "same", "caption", "", "Latest" })]
     [InlineData("same", "caption", "caption", true, new[] { "Question", "same", "caption", "Latest" })]
@@ -794,9 +795,12 @@ public sealed class ChatStreamingParityTests
     [InlineData("same", "caption", "Audio reply", true, new[] { "Question", "same", "caption", "Audio reply", "Latest" })]
     [InlineData("same", "caption", "caption", false, new[] { "Question", "same", "caption", "", "caption", "Latest" })]
     [InlineData("same", "same", null, false, new[] { "Question", "same", "same", "", "Latest" })]
+    [InlineData("same", "same", null, false, new[] { "Question", "same", "same", "", "Latest" }, true)]
+    [InlineData("same", "same", "same", true, new[] { "Question", "same", "same", "Latest" }, true)]
     [InlineData("sa\n...(truncated)...", null, null, false, new[] { "Question", "same", "", "Latest" })]
     public void OlderPageAddsSavedCaptionTheStreamedReplyDidNotShow(
-        string savedReply, string? savedCaption, string? shownText, bool shownAudio, string[] expected)
+        string savedReply, string? savedCaption, string? shownText, bool shownAudio, string[] expected,
+        bool streamedAtSavedTime = false)
     {
         var question = new ChatTimelineItem("e1", ChatTimelineItemKind.User, "Question");
         var reply = new ChatTimelineItem("live-reply", ChatTimelineItemKind.Assistant, "same");
@@ -810,7 +814,7 @@ public sealed class ChatStreamingParityTests
             new Dictionary<string, ChatEntryMetadata>
             {
                 ["h1"] = Positioned("m-1", "daily", 17),
-                ["h2"] = Positioned("m-1", "daily", 17) with { IsInputText = true },
+                ["h2"] = Positioned("m-1", "daily", 17) with { IsSpeechCaption = true },
                 ["h3"] = Positioned("m-1", "daily", 17) with { AssistantContent = Audio(null, SavedAudio, null) },
             }, 0);
 
@@ -825,7 +829,7 @@ public sealed class ChatStreamingParityTests
             new Dictionary<string, ChatEntryMetadata>
             {
                 ["e1"] = Positioned("q-15", "daily", 15),
-                ["live-reply"] = new(Start.AddSeconds(30), null)
+                ["live-reply"] = new(streamedAtSavedTime ? Start : Start.AddSeconds(30), null)
                 {
                     Presentation = new ChatMessagePresentation(MessageId: "m-1", TranscriptPosition: new("daily", 17)),
                 },

@@ -533,7 +533,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     }
 
     public Task PublishChatContentAsync(string sessionKey, string runId, IReadOnlyList<object> content,
-        bool isFinal, CancellationToken cancellationToken = default)
+        bool isFinal, long? timestamp = null, CancellationToken cancellationToken = default)
     {
         ValidateChatRun(sessionKey, runId);
         ArgumentNullException.ThrowIfNull(content);
@@ -545,7 +545,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             payload = new
             {
                 sessionKey, runId, state = isFinal ? "final" : "delta",
-                message = new { role = "assistant", content }
+                // The Gateway stamps each live frame's message with the time it is sent.
+                message = timestamp is null ? (object)new { role = "assistant", content } : new { role = "assistant", content, timestamp }
             }
         }, cancellationToken);
     }

@@ -1640,26 +1640,28 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         var textRun = new StringBuilder();
         string? textPhase = null;
         string? textId = null;
-        var textInput = false;
-        // Gateway history appends a speech supplement's non-text blocks, such as an input_text caption, after the
-        // text of the assistant reply it voices. Keep that caption apart only when replay can tell its row from the
-        // reply's by the message id; otherwise an equal caption would merge into the reply and lose a line.
-        var splitsCaption = role == "assistant" && !string.IsNullOrWhiteSpace(ExtractOpenClawMetadata(message).Id);
+        var textCaption = false;
+        // Gateway history appends a speech supplement's input_text caption and audio after the text of the assistant
+        // reply it voices. Only input_text between the reply's own text and that audio is kept apart as its caption,
+        // and only when replay can tell the rows apart by the message id; any other text stays joined as before.
+        var speechAt = role == "assistant" && !string.IsNullOrWhiteSpace(ExtractOpenClawMetadata(message).Id)
+            ? LastAudioBlockIndex(content)
+            : -1;
         var hasOwnText = false;
+        var blockIndex = -1;
         var hasExplicitPhases = content.EnumerateArray().Any(item => ReadTextSignature(item).Phase is not null);
         var messagePhase = hasExplicitPhases ? null : NormalizeAssistantPhase(ReadFirstString(message, "phase"));
         var toolIndex = 0;
         var structuredToolCount = 0;
 
-        void AppendTextBlock(string? value, string? phase = null, string? id = null, bool input = false)
+        void AppendTextBlock(string? value, string? phase = null, string? id = null, bool caption = false)
         {
             phase ??= messagePhase;
-            if (textPhase != phase || textId != id || textInput != input)
+            if (textPhase != phase || textId != id || textCaption != caption)
                 FlushTextRun();
             textPhase = phase;
             textId = id;
-            textInput = input;
-            hasOwnText |= !input;
+            textCaption = caption;
             if (textRun.Length > 0)
                 textRun.Append('\n');
             textRun.Append(value);
@@ -1673,7 +1675,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             {
                 part.Phase = textPhase;
                 part.TextSignatureId = textId;
-                part.IsInputText = textInput && part.Kind == ChatMessageContentPartKind.Text;
+                part.IsSpeechCaption = textCaption && part.Kind == ChatMessageContentPartKind.Text;
                 parts.Add(part);
             }
             textRun.Clear();
@@ -1681,6 +1683,7 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
 
         foreach (var item in content.EnumerateArray())
         {
+            blockIndex++;
             if (item.ValueKind == JsonValueKind.String)
             {
                 AppendTextBlock(item.GetString());
@@ -1695,17 +1698,17 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
                 continue;
             }
 
-            var normalizedType = (typeElement.GetString() ?? string.Empty)
-                .Replace("_", string.Empty, StringComparison.Ordinal)
-                .ToLowerInvariant();
+            var normalizedType = NormalizeContentBlockType(typeElement.GetString());
             if (normalizedType is "text" or "inputtext" or "outputtext")
             {
                 if (item.TryGetProperty("text", out var textElement)
                     && textElement.ValueKind == JsonValueKind.String)
                 {
+                    var text = textElement.GetString();
                     var signature = ReadTextSignature(item);
-                    AppendTextBlock(textElement.GetString(), signature.Phase, signature.Id,
-                        splitsCaption && hasOwnText && normalizedType == "inputtext");
+                    var input = normalizedType == "inputtext";
+                    AppendTextBlock(text, signature.Phase, signature.Id, input && hasOwnText && blockIndex < speechAt);
+                    hasOwnText |= !input && !string.IsNullOrWhiteSpace(text);
                 }
                 continue;
             }
@@ -1776,6 +1779,26 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         }
 
         return parts;
+    }
+
+    private static string NormalizeContentBlockType(string? type) =>
+        (type ?? string.Empty).Replace("_", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
+
+    // The index of the last content block that is audio, as speech merged into a reply is; -1 when there is none.
+    private static int LastAudioBlockIndex(JsonElement content)
+    {
+        var last = -1;
+        var index = 0;
+        foreach (var item in content.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Object &&
+                item.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String &&
+                TryParseStructuredMedia(item, NormalizeContentBlockType(type.GetString()), out var media) &&
+                media.Kind == ChatMediaContentKind.Audio)
+                last = index;
+            index++;
+        }
+        return last;
     }
 
     private static bool TryParseStructuredMedia(
