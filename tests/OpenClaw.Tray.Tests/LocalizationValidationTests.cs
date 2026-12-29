@@ -1389,7 +1389,7 @@ public class LocalizationValidationTests
                     // Key-cap label printed on those locales' keyboards; French keyboards print "Échap".
                     "SettingsShell_BackToAppKeyHint" => ["nl-nl", "pt-br", "zh-cn", "zh-tw", "hu-hu"],
                     "ConnectionPage_ViaSSH" => ["fr-fr", "nl-nl", "pt-br"],
-                    // Hungarian keeps these product terms (Gateway, Sandbox, Token, Platform, Worktree,
+                    // Hungarian keeps these product terms (Gateway, Sandbox, Node Sandbox, Token, Platform, Worktree,
                     // Workboard) as in the web Control UI, and these format-only strings need no change.
                     "SettingsTokenTextBox.Header" or "ConnectionStatusWindow_SharedGatewayToken.Header" or
                         "HubWindow_NavigationViewItemHeader_87.Content" or "NotificationsPage_MetadataGateway" or
@@ -1397,7 +1397,7 @@ public class LocalizationValidationTests
                         "HubWindow_NavigationViewItem_Sandbox.Content" or "Inbox_ApprovalHostSandbox" or
                         "ConnectionPage_PreviewGateway" or "ConnectionPage_PreviewToken" or
                         "DebugPage_StatusGatewayFormat" or "Systems_Field_Platform" or
-                        "SessionsHub_FactWorktree" or "SessionsHub_WorktreeOwnerWorkboard" or
+                        "SessionsHub_FactWorktree" or "SessionsHub_WorktreeOwnerWorkboard" or "Chat_Composer_Sandbox_Title" or
                         "ConfigPage_StatusValidationErrorMessageFormat" or "Dashboards_Progress_StepAccessibleFormat" or
                         "Usage_RangeCaptionFormat" or "Usage_Providers_CreditsFormat" or
                         "Onboarding_Steps_ItemName" => ["hu-hu"],

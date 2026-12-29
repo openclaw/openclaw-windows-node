@@ -4290,7 +4290,7 @@ Az MXC ellenőrzése nem sikerült. A parancsok blokkolva vannak. Javítsd a tel
     <value>A rendszerszintű adatvédelmi engedélyeket a Windows kezeli. Nyisd meg a Windows adatvédelmi beállításait az OpenClaw hozzáférésének megadásához vagy visszavonásához.</value>
   </data>
   <data name="SandboxPage_NodeSandboxIsOn.Text" xml:space="preserve">
-    <value>A csomópont-sandbox be van kapcsolva</value>
+    <value>A Node Sandbox be van kapcsolva</value>
   </data>
   <data name="SandboxPage_ProgramsTheAgentRuns.Text" xml:space="preserve">
     <value>Az ügynök által ezen a PC-n futtatott programok el vannak különítve.</value>
@@ -7963,7 +7963,7 @@ A regisztráció után térj vissza a Gépház &gt; Windows Update menüpontra, 
     <value>Összes munkamenet megtekintése</value>
   </data>
   <data name="Chat_Composer_Sandbox_Title" xml:space="preserve">
-    <value>Csomópont sandbox</value>
+    <value>Node Sandbox</value>
   </data>
   <data name="Chat_Composer_Sandbox_OpenSettings" xml:space="preserve">
     <value>Sandbox beállításai</value>
