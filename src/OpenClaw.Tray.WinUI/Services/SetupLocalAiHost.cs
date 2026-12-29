@@ -55,7 +55,11 @@ internal sealed class SetupLocalAiHost(
             runtime.Snapshot is not { Ownership: LocalAiOwnership.CompanionManaged, GatewayRouteRequiresResolution: true })
             return;
         await _authorizeNative!(ct);
-        try { await runtime.EnsureStartedAsync(ct, progress is null ? null : new RuntimeStartProgress(progress, ct)); }
+        try
+        {
+            await runtime.EnsureStartedAsync(ct, progress is null ? null : new RuntimeStartProgress(progress, ct),
+                token => ConfirmNativeTarget(token));
+        }
         finally { nativeLifecycle!.EndEndpointRecovery(); }
     }
 
@@ -263,12 +267,19 @@ internal sealed class SetupLocalAiHost(
         try
         {
             RequireActiveTarget(selected.Target!, mutationStarted: false);
-            if (selected.Target.IsNative)
-                started = await runtime.EnsureStartedAsync(ct, runtimeProgress);
+            var target = selected.Target!;
+            Func<CancellationToken, Task> confirmCurrent = token =>
+            {
+                token.ThrowIfCancellationRequested();
+                RequireActiveTarget(target, mutationStarted: false);
+                return Task.CompletedTask;
+            };
+            if (target.IsNative)
+                started = await runtime.EnsureStartedAsync(ct, runtimeProgress, confirmCurrent);
             else
             {
                 progress?.Report(LocalAiSetupStage.StartingRuntime);
-                started = await runtime.EnsureStartedAsync(ct);
+                started = await runtime.EnsureStartedAsync(ct, null, confirmCurrent);
             }
         }
         finally
@@ -310,6 +321,15 @@ internal sealed class SetupLocalAiHost(
         }
         RequireActiveTarget(selected.Target!, mutationStarted: true);
         return new(selected.Target!.GatewayId, selected.ModelRef!);
+    }
+
+    private Task ConfirmNativeTarget(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_nativeTarget is { } native && _nativeRecord is { } record)
+            RequireActiveTarget(new SetupLocalAiTarget(
+                record.Id, "", 0, null, null, IsNative: true, native.Route.EndpointBinding), false);
+        return Task.CompletedTask;
     }
 
     private void RequireActiveTarget(SetupLocalAiTarget target, bool mutationStarted)

@@ -353,9 +353,16 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
     }
 
     /// <summary>Starts the runtime while reporting startup stages through the supplied progress sink.</summary>
+    public Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
+        IProgress<LocalAiRuntimeStartStage>? progress) =>
+        EnsureStartedAsync(cancellationToken, progress, static _ => Task.CompletedTask);
+
+    /// <summary>Starts the runtime while reporting startup stages through the supplied progress sink.</summary>
     public async Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
-        IProgress<LocalAiRuntimeStartStage>? progress)
+        IProgress<LocalAiRuntimeStartStage>? progress,
+        Func<CancellationToken, Task> confirmCurrent)
     {
+        ArgumentNullException.ThrowIfNull(confirmCurrent);
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         // Held only by this explicit Start under the existing operation gate.
         _explicitStartProgress = progress is null ? null : new(progress, cancellationToken);
@@ -364,6 +371,9 @@ public sealed class LlamaServerRuntimeService : ILocalAiRuntime
         try
         {
             ThrowIfDisposed();
+            // The caller may have checked the selected Gateway before waiting. Recheck
+            // now, before withdrawal or publication, so a newer selection wins.
+            await confirmCurrent(cancellationToken).ConfigureAwait(false);
             _explicitStartProgress?.Report(LocalAiRuntimeStartStage.CheckingConfiguration);
             if (_install is not null || await TryLoadInstallAsync(cancellationToken).ConfigureAwait(false))
                 await _options.EndpointLifecycle.PrepareStartAsync(_install!, cancellationToken).ConfigureAwait(false);

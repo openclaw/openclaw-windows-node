@@ -190,6 +190,18 @@ public interface ILocalAiRuntime : IAsyncDisposable
         progress?.Report(LocalAiRuntimeStartStage.StartingRuntime);
         return EnsureStartedAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// Starts the managed runtime. <paramref name="confirmCurrent"/> runs after this
+    /// start owns the operation gate and before any Gateway withdrawal or publication.
+    /// </summary>
+    Task<LocalAiRuntimeSnapshot> EnsureStartedAsync(CancellationToken cancellationToken,
+        IProgress<LocalAiRuntimeStartStage>? progress,
+        Func<CancellationToken, Task> confirmCurrent)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return EnsureStartedAsync(cancellationToken, progress);
+    }
     /// <summary>Resumes an eligible stopped runtime.</summary>
     Task<LocalAiRuntimeSnapshot> ResumeAsync(CancellationToken cancellationToken = default);
     /// <summary>Reconciles a stopped runtime with its durable Gateway route.</summary>

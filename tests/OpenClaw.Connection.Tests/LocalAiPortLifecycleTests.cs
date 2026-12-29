@@ -30,6 +30,46 @@ public sealed partial class LocalAiPortLifecycleTests
         Assert.NotEqual(key, Key(receipt, plan with { PresetContent = plan.PresetContent + "different template" }));
     }
 
+    [Fact]
+    public async Task ExplicitStart_RejectsAChangedSelectionBeforeGatewayWithdrawal()
+    {
+        using var temp = new TempDirectory("local-ai-stale-start-");
+        var paths = await PrepareInstallAsync(temp);
+        var events = new SynchronizedEventLog();
+        var platform = new FakePlatform();
+        var host = new FakeProcessHost(platform, events, selectedPort: 28_764);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var preparations = 0;
+        var lifecycle = new FakeLifecycle(events)
+        {
+            PrepareStartHandler = ct =>
+            {
+                preparations++;
+                entered.SetResult();
+                return release.Task.WaitAsync(ct);
+            }
+        };
+        await using var runtime = CreateRuntime(paths, host, platform, new FakeClient(events), lifecycle);
+        var first = runtime.EnsureStartedAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var selectionCurrent = false;
+        var second = runtime.EnsureStartedAsync(CancellationToken.None, null, ct =>
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!selectionCurrent)
+                throw new InvalidOperationException("The selected Gateway changed.");
+            return Task.CompletedTask;
+        });
+        release.SetException(new InvalidOperationException("The first start was abandoned."));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => first);
+        var rejected = await Assert.ThrowsAsync<InvalidOperationException>(() => second);
+        Assert.Equal("The selected Gateway changed.", rejected.Message);
+        Assert.Equal(1, preparations);
+        Assert.DoesNotContain(events, entry => entry.StartsWith("quiesce:", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
