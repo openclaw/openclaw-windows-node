@@ -450,7 +450,7 @@ try {
         "Start-Process .\tools\vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'",
         "pwsh -NoProfile -Command `"Start-Process -FilePath vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'`"",
         "& ('MS' + 'Bu' + 'ild.exe')",
-        "Get-Command -Name ('do' + 'tnet')",
+        "& (Get-Command -Name ('do' + 'tnet'))",
         '& ("vs" + "test.console.exe")',
         "& Start-Process -FilePath ('vs' + 'test.console.exe')",
         "Start-Process -FilePath:('vs' + 'test.console.exe')",
@@ -475,6 +475,7 @@ try {
     $ordinaryHostCommands = @(
         "Get-Command signtool.exe",
         "& (Get-Date)",
+        "Get-Command -Name ('MS' + 'Build') | Select-Object -ExpandProperty Source",
         '$lookup = @{ Name = ''Get-Item'' }; & (Get-Command @lookup (''C:\artifacts\vs'' + ''test.console.log''))',
         "Write-Output ('file'+'name')",
         "Get-Item -LiteralPath 'C:\artifacts\MS+Build.log'",

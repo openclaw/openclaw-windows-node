@@ -440,6 +440,7 @@ function Test-InvokedGetCommandName {
     }
 
     $elements = @($CommandAst.CommandElements)
+    $namedArgument = $null
     $positional = $null
     for ($index = 1; $index -lt $elements.Count; $index++) {
         $element = $elements[$index]
@@ -448,11 +449,23 @@ function Test-InvokedGetCommandName {
             return $false
         }
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
-            return $false
+            if (-not $element.ParameterName.Equals("Name", [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $false
+            }
+            $namedArgument = $element.Argument
+            if ($null -eq $namedArgument -and
+                ($index + 1) -lt $elements.Count -and
+                $elements[$index + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+                $namedArgument = $elements[$index + 1]
+            }
+            continue
         }
         if ($null -eq $positional) {
-            $positional = $elements[$index]
+            $positional = $element
         }
+    }
+    if ($null -ne $namedArgument) {
+        return Test-SelectedConstantContains $namedArgument $Expression
     }
     return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
 }
@@ -479,17 +492,12 @@ function Get-UnwrappedExpression {
 function Test-WrapperSelectorContains {
     param($CommandName, $Elements, $Expression)
 
-    # FilePath and Name are written in the command. Aliases, abbreviations,
-    # switches, splats, and positionals are PowerShell's binding, not this check.
-    $selectorName = $null
-    if ($CommandName -in @("Start-Process", "start", "saps")) {
-        $selectorName = "FilePath"
-    } elseif ($CommandName -eq "Get-Command") {
-        $selectorName = "Name"
-    }
-    if ([string]::IsNullOrEmpty($selectorName)) {
+    # -FilePath is written on the command. A Get-Command -Name lookup is
+    # discovery unless a call operator invokes its result.
+    if ($CommandName -notin @("Start-Process", "start", "saps")) {
         return $false
     }
+    $selectorName = "FilePath"
 
     for ($index = 1; $index -lt $Elements.Count; $index++) {
         $element = $Elements[$index]
