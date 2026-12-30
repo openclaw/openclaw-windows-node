@@ -146,51 +146,67 @@ internal static class ConfigEditorModel
     }
 
     /// <summary>
-    /// Returns the first pending path that replaced a Gateway-hidden secret with a legacy placeholder.
-    /// Unchanged hidden values are not reported, so the Gateway can restore them.
+    /// Returns the first path where <paramref name="updated"/> replaced a Gateway-hidden secret
+    /// with a legacy placeholder. Unchanged hidden values are not reported, so the Gateway can restore them.
     /// </summary>
-    public static string? FindPlaceholderReplacement(
-        JsonElement loadedRoot, IReadOnlyDictionary<string, object?> changes)
+    public static string? FindPlaceholderReplacement(JsonElement loaded, JsonElement updated) =>
+        FindPlaceholderReplacement(loaded, updated, "");
+
+    private static string? FindPlaceholderReplacement(JsonElement loaded, JsonElement updated, string path)
     {
-        foreach (var (path, value) in changes)
-        {
-            if (string.IsNullOrWhiteSpace(path))
-                continue;
-            if (!TryGetPath(loadedRoot, path, out var loaded) || !IsHiddenSecret(loaded))
-                continue;
-            var submitted = SubmittedText(value);
-            if (!IsLegacyPlaceholder(submitted))
-                continue;
-            if (loaded.ValueKind == JsonValueKind.String &&
-                string.Equals(loaded.GetString(), submitted, StringComparison.Ordinal))
-                continue;
+        if (IsHiddenSecretString(loaded) &&
+            updated.ValueKind == JsonValueKind.String &&
+            IsLegacyPlaceholder(updated.GetString()) &&
+            !string.Equals(loaded.GetString(), updated.GetString(), StringComparison.Ordinal))
             return path;
+        if (IsHiddenSecretObject(loaded) &&
+            updated.ValueKind == JsonValueKind.String &&
+            IsLegacyPlaceholder(updated.GetString()))
+            return path;
+
+        if (loaded.ValueKind == JsonValueKind.Object && updated.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in updated.EnumerateObject())
+            {
+                if (!loaded.TryGetProperty(property.Name, out var loadedChild))
+                    continue;
+                var childPath = path.Length == 0 ? property.Name : path + "." + property.Name;
+                var hit = FindPlaceholderReplacement(loadedChild, property.Value, childPath);
+                if (hit != null)
+                    return hit;
+            }
+        }
+
+        if (loaded.ValueKind == JsonValueKind.Array && updated.ValueKind == JsonValueKind.Array)
+        {
+            var loadedItems = loaded.EnumerateArray().ToList();
+            var updatedItems = updated.EnumerateArray().ToList();
+            var count = Math.Min(loadedItems.Count, updatedItems.Count);
+            for (var i = 0; i < count; i++)
+            {
+                var hit = FindPlaceholderReplacement(loadedItems[i], updatedItems[i], path + "[" + i + "]");
+                if (hit != null)
+                    return hit;
+            }
         }
 
         return null;
     }
 
-    private static string? SubmittedText(object? value) => value switch
-    {
-        string text => text,
-        JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
-        JsonValue jsonValue when jsonValue.TryGetValue<string>(out var jsonText) => jsonText,
-        _ => null,
-    };
-
     private static bool IsLegacyPlaceholder(string? value) =>
         value != null && LegacyRedactionPlaceholders.Contains(value.Trim());
 
-    private static bool IsHiddenSecret(JsonElement loaded)
+    private static bool IsHiddenSecretString(JsonElement loaded) =>
+        loaded.ValueKind == JsonValueKind.String &&
+        string.Equals(loaded.GetString(), RedactedSentinel, StringComparison.Ordinal);
+
+    private static bool IsHiddenSecretObject(JsonElement loaded)
     {
-        if (loaded.ValueKind == JsonValueKind.String)
-            return string.Equals(loaded.GetString(), RedactedSentinel, StringComparison.Ordinal);
         if (loaded.ValueKind != JsonValueKind.Object)
             return false;
         foreach (var property in loaded.EnumerateObject())
         {
-            if (property.Value.ValueKind == JsonValueKind.String &&
-                string.Equals(property.Value.GetString(), RedactedSentinel, StringComparison.Ordinal))
+            if (IsHiddenSecretString(property.Value))
                 return true;
         }
 

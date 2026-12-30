@@ -752,7 +752,7 @@ public sealed partial class ConfigPage : Page
                     InfoBarSeverity.Warning);
                 return;
             }
-            var blockedPath = ConfigEditorModel.FindPlaceholderReplacement(saveBase.Root, _pendingChanges);
+            var blockedPath = ConfigEditorModel.FindPlaceholderReplacement(saveBase.Root, plan.Updated);
             if (blockedPath != null)
             {
                 ShowStatus(

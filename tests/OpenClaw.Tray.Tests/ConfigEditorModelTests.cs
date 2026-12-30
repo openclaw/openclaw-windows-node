@@ -676,7 +676,7 @@ public class ConfigEditorModelTests
         Assert.Contains("if (plan.Conflicts.Count > 0)", source);
         Assert.Contains("if (plan.ShiftedRedactions.Count > 0)", source);
         Assert.Contains("requireReplacePaths: plan.RemovesId", source);
-        Assert.Contains("ConfigEditorModel.FindPlaceholderReplacement(saveBase.Root, _pendingChanges)", source);
+        Assert.Contains("ConfigEditorModel.FindPlaceholderReplacement(saveBase.Root, plan.Updated)", source);
         Assert.Contains("ConfigPage_StatusSaveBlockedSentinelFormat", source);
     }
 
@@ -689,8 +689,7 @@ public class ConfigEditorModelTests
           "gateway": { "mode": "local" }
         }
         """);
-
-        var path = ConfigEditorModel.FindPlaceholderReplacement(
+        var updated = ConfigEditorModel.ApplyChanges(
             document.RootElement,
             new Dictionary<string, object?>
             {
@@ -698,7 +697,9 @@ public class ConfigEditorModelTests
                 ["gateway.mode"] = "remote",
             });
 
-        Assert.Equal("channels.feishu.encryptKey", path);
+        Assert.Equal(
+            "channels.feishu.encryptKey",
+            ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
     }
 
     [Fact]
@@ -713,12 +714,39 @@ public class ConfigEditorModelTests
           }
         }
         """);
-
-        var path = ConfigEditorModel.FindPlaceholderReplacement(
+        var updated = ConfigEditorModel.ApplyChanges(
             document.RootElement,
             new Dictionary<string, object?> { ["channels.feishu.appSecret"] = "***" });
 
-        Assert.Equal("channels.feishu.appSecret", path);
+        Assert.Equal(
+            "channels.feishu.appSecret",
+            ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_ReportsAMaskedSecretInsideAStagedJsonObject()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "models": {
+            "providers": {
+              "custom": { "apiKey": "__OPENCLAW_REDACTED__", "baseUrl": "https://api.example" }
+            }
+          }
+        }
+        """);
+        using var providers = JsonDocument.Parse("""
+        {
+          "custom": { "apiKey": "***", "baseUrl": "https://api.example" }
+        }
+        """);
+        var updated = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?> { ["models.providers"] = providers.RootElement.Clone() });
+
+        Assert.Equal(
+            "models.providers.custom.apiKey",
+            ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
     }
 
     [Fact]
@@ -730,17 +758,19 @@ public class ConfigEditorModelTests
           "gateway": { "mode": "local", "note": "visible" }
         }
         """);
-
-        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(
+        var ordinary = ConfigEditorModel.ApplyChanges(
             document.RootElement,
             new Dictionary<string, object?>
             {
                 ["gateway.mode"] = "remote",
                 ["gateway.note"] = "***",
-            }));
-        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(
+            });
+        var unchanged = ConfigEditorModel.ApplyChanges(
             document.RootElement,
-            new Dictionary<string, object?> { ["channels.feishu.encryptKey"] = "__OPENCLAW_REDACTED__" }));
+            new Dictionary<string, object?> { ["channels.feishu.encryptKey"] = "__OPENCLAW_REDACTED__" });
+
+        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, ordinary));
+        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, unchanged));
     }
 
     [Fact]
