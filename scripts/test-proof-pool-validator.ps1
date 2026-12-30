@@ -505,6 +505,8 @@ try {
         "Start-Process -WorkingDirectory ('C:\work\dot' + 'net') notepad.exe",
         "Start-Process -RedirectStandardOutput ('C:\artifacts\dot' + 'net') whoami.exe",
         "Start-Process -RSO ('C:\artifacts\dot' + 'net') whoami.exe",
+        "Start-Process -ErrorVariable ('dot' + 'net') whoami.exe",
+        '$launch = @{Wait=$true}; $launch[''FilePath''] = ''notepad.exe''; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
         'if ($true) { $launch = @{FilePath=''notepad.exe''}; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
         '$launch = @{FilePath=''notepad.exe''}; if ($true) { Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
         '$wait = @{Wait=$true}; $launch = @{FilePath=''notepad.exe''}; if ($true) { Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @wait @launch }',

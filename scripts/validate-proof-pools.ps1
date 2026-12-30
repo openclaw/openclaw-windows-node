@@ -559,18 +559,22 @@ function Test-WrapperSelectorContains {
     $selectorArgument = $null
     $sawSelector = $false
     $sawEnvironment = $false
+    $sawUnknownParameter = $false
     $positional = $null
     for ($index = 1; $index -lt $Elements.Count; $index++) {
         $element = $Elements[$index]
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
             $isSelector = Test-ParameterNameIs $element @("FilePath", "PSPath", "Path", "FileP")
             $isEnvironment = Test-ParameterNameIs $element @("Environment")
+            $isKnownSwitch = Test-ParameterNameIs $element @(
+                "Wait", "Verbose", "vb", "Debug", "db", "WhatIf", "wi", "Confirm", "cf", "PassThru")
             $takesValue = $isSelector -or $isEnvironment -or
                 (Test-ParameterNameIs $element @(
                     "ArgumentList", "Args", "ProgressAction", "WorkingDirectory", "WD",
                     "RedirectStandardOutput", "RSO",
                     "RedirectStandardError", "RSE",
-                    "RedirectStandardInput", "RSI"))
+                    "RedirectStandardInput", "RSI",
+                    "ErrorVariable", "ev"))
             $argument = $element.Argument
             $hasSeparateArgument = $null -eq $argument -and
                 ($index + 1) -lt $Elements.Count -and
@@ -584,6 +588,10 @@ function Test-WrapperSelectorContains {
                 $sawSelector = $true
             } elseif ($isEnvironment) {
                 $sawEnvironment = $true
+            } elseif (-not $takesValue -and -not $isKnownSwitch) {
+                # -ErrorVariable and an abbreviation such as -ErrorV take a value.
+                # The following token is not established as FilePath.
+                $sawUnknownParameter = $true
             }
             continue
         }
@@ -595,7 +603,7 @@ function Test-WrapperSelectorContains {
     if ($sawSelector) {
         return $null -ne $selectorArgument -and (Test-SelectedConstantContains $selectorArgument $Expression)
     }
-    if (Test-SplatSuppliesFilePath $Elements[0].Parent) {
+    if ($sawUnknownParameter -or (Test-SplatSuppliesFilePath $Elements[0].Parent)) {
         return $false
     }
     return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
@@ -623,6 +631,43 @@ function Test-SplatSuppliesFilePath {
         if (Test-VariableSplatSuppliesFilePath $CommandAst $CommandAst $variableName) {
             return $true
         }
+    }
+    return $false
+}
+
+function Test-VariableIndexAssigned {
+    param($CommandAst, [string]$VariableName)
+
+    # $launch['FilePath'] = 'notepad.exe' changes the hashtable after initialization.
+    $node = $CommandAst
+    while ($null -ne $node) {
+        while ($null -ne $node -and
+            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
+            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
+            $node = $node.Parent
+        }
+        if ($null -eq $node) {
+            return $false
+        }
+        foreach ($statement in @($node.Statements)) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
+                $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
+                continue
+            }
+            $target = $null
+            if ($statement.Left -is [System.Management.Automation.Language.IndexExpressionAst]) {
+                $target = $statement.Left.Target
+            } elseif ($statement.Left -is [System.Management.Automation.Language.MemberExpressionAst]) {
+                $target = $statement.Left.Expression
+            }
+            if ($target -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $target.VariablePath.UserPath.Equals(
+                    $VariableName,
+                    [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+        }
+        $node = $node.Parent
     }
     return $false
 }
@@ -656,6 +701,9 @@ function Test-VariableSplatSuppliesFilePath {
             $latest = $statement
         }
         if ($null -ne $latest) {
+            if (Test-VariableIndexAssigned $CommandAst $VariableName) {
+                return $true
+            }
             return Test-HashtableSuppliesFilePath $latest.Right
         }
         $node = $node.Parent
