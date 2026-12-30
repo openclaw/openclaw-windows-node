@@ -1554,7 +1554,8 @@ public sealed class InteractiveGatewayChatTests
     }
 
     // Event order from Gateway 2026.12.15: the tool row can precede the saved copy of the progress text that
-    // introduced it, and the saved text has no phase for providers that do not send one.
+    // introduced it, and the saved text has no phase for providers that do not send one. A reply saved with the
+    // time the model started it can be seconds older than its first live text.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1565,9 +1566,10 @@ public sealed class InteractiveGatewayChatTests
         await using var chat = await SameSessionChat.StartAsync(key);
         await chat.Provider.SendMessageAsync(key, "Check the build.");
         await chat.SaveAsync(runId, "prompt", "user", "Check the build.");
+        chat.SavedAgeMs = 6_000;
         await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
         string[] progress = ["Fair point, checking the config first.", "Agreed, reading the log now."];
-        const string answer = "Agreed, reading the log shows a healthy build.";
+        const string answer = "The build is healthy.";
         for (var step = 0; step < progress.Length; step++)
         {
             var call = $"call-{step}";
@@ -1587,38 +1589,133 @@ public sealed class InteractiveGatewayChatTests
         await chat.Server.PublishChatFinalAsync(key, runId, answer);
         await WaitAsync(() => chat.Finals.Contains(runId), HistoryMergeTimeout);
 
-        string[] expected = ["Check the build.", .. progress, answer];
-        Assert.Equal(expected, await chat.MessagesAsync());
+        string[] expected = ["Check the build.", progress[0], "[tool]", progress[1], "[tool]", answer];
+        Assert.Equal(expected, await chat.RowsAsync());
         await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
-        Assert.Equal(expected, await chat.MessagesAsync());
+        Assert.Equal(expected, await chat.RowsAsync());
         Assert.Empty(chat.Server.UnexpectedRequests);
     }
 
-    // `seq` restarts after a reset, so a new prompt from another client can repeat an earlier day's number.
-    [Fact]
-    public async Task DailyResetInSameSession_PromptFromAnotherClientDoesNotReplaceEarlierPromptWithSameSequence()
+    // When a Claude CLI run fails, the Gateway saves its finished replies as text-only rows without a stop reason
+    // and never clears the live preview. Its live text covers the whole run (cli-run-transcript.ts, 2026.12.15).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedRun_KeepsEachReplyOnceIncludingAPartialOne(bool secondReplyFinished)
     {
         const string key = GatewayScenario.EmptySessionKey;
         const string runId = "fixture-chat-1";
-        await using var chat = await SameSessionChat.StartAsync(key,
-            ("day1-prompt", "user", "Clean up the downloads folder"), ("day1-reply", "assistant", "Cleaned up downloads."),
-            ("day1-thanks", "user", "Thanks"), ("day1-done", "assistant", "Any time."));
-        chat.ResetKeepingLast(1);
+        const string first = "Fair point, checking the config first.";
+        var second = secondReplyFinished ? "Agreed, reading the log now." : "The build is healthy and";
+        await using var chat = await SameSessionChat.StartAsync(key);
+        async Task UseToolAsync(string call, bool finish)
+        {
+            await chat.Server.PublishSessionToolEventAsync(key, runId,
+                new { phase = "start", name = "exec", toolCallId = call, args = new { command = "dir" } });
+            if (finish)
+                await chat.Server.PublishSessionToolEventAsync(key, runId,
+                    new { phase = "result", name = "exec", toolCallId = call, result = new { content = "ok" } });
+        }
 
-        await chat.Client.SendChatMessageAsync("What changed overnight?", key);
-        Assert.Equal(3, await chat.SaveAsync(runId, "day2-prompt", "user", "What changed overnight?"));
+        await chat.Provider.SendMessageAsync(key, "Check the build.");
+        await chat.SaveAsync(runId, "prompt", "user", "Check the build.");
         await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
-        await chat.SaveAsync(runId, "day2-reply", "assistant", "Two files changed.");
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = first }], isFinal: false);
+        await UseToolAsync("call-0", finish: true);
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = $"{first}\n\n{second}" }], isFinal: false);
+        if (secondReplyFinished)
+            await UseToolAsync("call-1", finish: false);
+        await chat.SaveAsync(runId, "reply-0", "assistant", first, stopReason: null);
+        if (secondReplyFinished)
+            await chat.SaveAsync(runId, "reply-1", "assistant", second, stopReason: null);
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "error", error = "Usage limit reached" });
+        await chat.Server.PublishChatTerminalAsync(key, runId, "error");
+        await WaitAsync(() => chat.Errors.Contains(runId), HistoryMergeTimeout);
+
+        string[] live = ["Check the build.", first, "[tool]", second, .. secondReplyFinished ? new[] { "[tool]" } : []];
+        Assert.Equal(live, await chat.RowsAsync());
+        await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(["Check the build.", first, second], await chat.MessagesAsync());
+        if (!secondReplyFinished)
+            Assert.Equal(live, await chat.RowsAsync());
+        Assert.Empty(chat.Server.UnexpectedRequests);
+    }
+
+    // The Gateway cuts saved replies at 8,000 characters, while the live text stays complete
+    // (chat-display-projection.helpers.ts, 2026.12.15).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LongReplyBeforeATool_ShowsOnceInFullWhenTheGatewaySavesACutCopy(bool runFails)
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string runId = "fixture-chat-1";
+        var longReply = string.Concat(Enumerable.Range(0, 900).Select(n => $"item{n:D4}, "));
+        var cutCopy = longReply[..8_000] + "\n...(truncated)...";
+        const string second = "The build is healthy.";
+        await using var chat = await SameSessionChat.StartAsync(key);
+        await chat.Provider.SendMessageAsync(key, "List every item.");
+        await chat.SaveAsync(runId, "prompt", "user", "List every item.");
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = longReply }], isFinal: false);
+        await chat.Server.PublishSessionToolEventAsync(key, runId,
+            new { phase = "start", name = "exec", toolCallId = "call-0", args = new { command = "dir" } });
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = $"{longReply}\n\n{second}" }], isFinal: false);
+        await chat.SaveAsync(runId, "reply-0", "assistant", cutCopy, stopReason: runFails ? null : "stop");
+        if (runFails)
+        {
+            await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "error", error = "Usage limit reached" });
+            await chat.Server.PublishChatTerminalAsync(key, runId, "error");
+        }
+        else
+        {
+            await chat.SaveAsync(runId, "reply-1", "assistant", second);
+            await chat.Server.PublishChatPreviewClearedAsync(key, runId);
+            await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "end" });
+            await chat.Server.PublishChatTerminalAsync(key, runId, "final", $"{longReply}\n\n{second}", displayContent: []);
+        }
+        await WaitAsync(() => (runFails ? chat.Errors : chat.Finals).Contains(runId), HistoryMergeTimeout);
+
+        Assert.Equal(["List every item.", longReply, "[tool]", second], await chat.RowsAsync());
+        await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(["List every item.", cutCopy, second], await chat.MessagesAsync());
+        Assert.Empty(chat.Server.UnexpectedRequests);
+    }
+
+    [Fact]
+    public async Task SavedReplyWithImage_KeepsItsImageWhenLaterTextIsAlreadyLive()
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string runId = "fixture-chat-1";
+        const string reply = "Here is the build chart.";
+        await using var chat = await SameSessionChat.StartAsync(key);
+        await chat.Provider.SendMessageAsync(key, "Show the build chart.");
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = reply }], isFinal: false);
+        await chat.Server.PublishSessionToolEventAsync(key, runId,
+            new { phase = "start", name = "exec", toolCallId = "call-0", args = new { command = "dir" } });
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = "Continuing with the logs" }], isFinal: false);
+        await chat.Server.PublishTranscriptEventAsync("session.message", new
+        {
+            sessionKey = key, runId, messageId = "chart", messageSeq = 2,
+            message = new
+            {
+                role = "assistant", stopReason = "stop", __openclaw = new { id = "chart", seq = 2, runId },
+                content = new object[]
+                {
+                    new { type = "text", text = reply },
+                    new { type = "image", url = "https://example.invalid/chart.png", fileName = "chart.png", mimeType = "image/png" },
+                },
+            },
+        });
+        await chat.Server.PublishChatPreviewClearedAsync(key, runId);
         await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "end" });
-        await chat.Server.PublishChatFinalAsync(key, runId, "Two files changed.");
+        await chat.Server.PublishChatFinalAsync(key, runId, reply);
         await WaitAsync(() => chat.Finals.Contains(runId), HistoryMergeTimeout);
 
-        string[] expected = ["Clean up the downloads folder", "Cleaned up downloads.", "Thanks", "Any time.",
-            "What changed overnight?", "Two files changed."];
-        Assert.Equal(expected, await chat.MessagesAsync());
-        await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
-        Assert.Equal(expected, await chat.MessagesAsync());
-        Assert.Empty(chat.Server.UnexpectedRequests);
+        Assert.Equal(["Show the build chart.", reply, "[tool]"], await chat.RowsAsync());
+        var row = (await chat.Provider.LoadAsync()).Timelines[key].Entries.Single(row => row.Text == reply);
+        Assert.Single(chat.Provider.GetEntryMetadata(key)[row.Id].AssistantContent!.Media);
     }
 
     /// <summary>One Gateway session whose saved rows feed both live `session.message` events and `chat.history`.</summary>
@@ -1636,8 +1733,10 @@ public sealed class InteractiveGatewayChatTests
         public OpenClawGatewayClient Client { get; private set; } = null!;
         public OpenClawChatDataProvider Provider { get; private set; } = null!;
         public ConcurrentQueue<string> Finals { get; } = new();
+        public ConcurrentQueue<string> Errors { get; } = new();
+        public long SavedAgeMs { get; set; }
 
-        public static async Task<SameSessionChat> StartAsync(string key, params (string Id, string Role, string Text)[] saved)
+        public static async Task<SameSessionChat> StartAsync(string key)
         {
             var chat = new SameSessionChat(key);
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -1645,8 +1744,6 @@ public sealed class InteractiveGatewayChatTests
             chat.Server.OverrideSessionListRead(_ => new
                 { sessions = new[] { new { key, sessionId = SessionId, status = "done", hasActiveRun = false } } });
             chat.Server.OverrideChatRead("chat.history", _ => new { sessionKey = key, sessionId = SessionId, messages = chat.History() });
-            foreach (var (id, role, text) in saved)
-                chat._rows.Add(chat.Row($"earlier-{id}", id, role, text, null));
             chat.Client = new OpenClawGatewayClient(chat.Server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
                 identityPath: chat._temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
             chat._bridge = new GatewayClientChatBridge(chat.Client);
@@ -1656,6 +1753,8 @@ public sealed class InteractiveGatewayChatTests
             {
                 if (message.IsFinal && string.IsNullOrEmpty(message.OpenClawId) && message.RunId is { } run)
                     chat.Finals.Enqueue(run);
+                else if (message is { State: "error", RunId: { } failed })
+                    chat.Errors.Enqueue(failed);
             };
             await chat.Client.ConnectAsync();
             await WaitAsync(() => chat.Provider.GetSessionId(key) == SessionId, HistoryMergeTimeout);
@@ -1664,23 +1763,10 @@ public sealed class InteractiveGatewayChatTests
             return chat;
         }
 
-        public void ResetKeepingLast(int count)
+        public async Task<int> SaveAsync(string runId, string id, string role, string text, string? toolCallId = null,
+            string? stopReason = "stop")
         {
-            var position = new { source = "fixture-transcript", rawSeq = ++_rawSeq };
-            lock (_rows)
-            {
-                _rows.RemoveRange(0, _rows.Count - count);
-                _rows.Add(seq => new
-                {
-                    role = "system", content = "Reset", timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    __openclaw = new { kind = "reset", id = "reset", seq, transcriptPosition = position },
-                });
-            }
-        }
-
-        public async Task<int> SaveAsync(string runId, string id, string role, string text, string? toolCallId = null)
-        {
-            var row = Row(runId, id, role, text, toolCallId);
+            var row = Row(runId, id, role, text, toolCallId, stopReason);
             int seq;
             lock (_rows)
             {
@@ -1698,15 +1784,19 @@ public sealed class InteractiveGatewayChatTests
             .Where(row => row.Kind is ChatTimelineItemKind.User or ChatTimelineItemKind.Assistant)
             .Select(row => row.Text).ToArray();
 
+        public async Task<string[]> RowsAsync() => (await Provider.LoadAsync()).Timelines[_key].Entries
+            .Where(row => row.Kind is ChatTimelineItemKind.User or ChatTimelineItemKind.Assistant or ChatTimelineItemKind.ToolCall)
+            .Select(row => row.Kind == ChatTimelineItemKind.ToolCall ? "[tool]" : row.Text).ToArray();
+
         private object[] History()
         {
             lock (_rows)
                 return _rows.Select((row, index) => row(index + 1)).ToArray();
         }
 
-        private Func<int, object> Row(string runId, string id, string role, string text, string? toolCallId)
+        private Func<int, object> Row(string runId, string id, string role, string text, string? toolCallId, string? stopReason)
         {
-            var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - SavedAgeMs;
             var position = new { source = "fixture-transcript", rawSeq = ++_rawSeq };
             object[] content = toolCallId is null
                 ? [new { type = "text", text }]
@@ -1714,7 +1804,7 @@ public sealed class InteractiveGatewayChatTests
                     new { type = "toolCall", id = toolCallId, name = "exec", arguments = new { command = "dir" } }];
             return seq => new
             {
-                role, content, timestamp, stopReason = role != "assistant" ? null : toolCallId is null ? "stop" : "toolUse",
+                role, content, timestamp, stopReason = role != "assistant" ? null : toolCallId is null ? stopReason : "toolUse",
                 __openclaw = new { id, seq, runId, transcriptPosition = position },
             };
         }

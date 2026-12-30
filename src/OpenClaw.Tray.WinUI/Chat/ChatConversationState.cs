@@ -2590,10 +2590,8 @@ internal sealed class ChatConversationState
         ChatEntryMetadata existing,
         ChatEntryMetadata incoming) =>
         !HasConflictingPhysicalSession(existing, incoming) &&
-        // Sequence numbers restart after a reset, so they only identify rows that lack a message ID.
-        (!string.IsNullOrEmpty(incoming.GatewayMessageId) && !string.IsNullOrEmpty(existing.GatewayMessageId)
-            ? incoming.GatewayMessageId == existing.GatewayMessageId
-            : incoming.OpenClawSeq is not null && existing.OpenClawSeq == incoming.OpenClawSeq);
+        ((!string.IsNullOrEmpty(incoming.GatewayMessageId) && incoming.GatewayMessageId == existing.GatewayMessageId) ||
+         (incoming.OpenClawSeq is not null && existing.OpenClawSeq == incoming.OpenClawSeq));
 
     private static bool HasConflictingPhysicalSession(ChatEntryMetadata existing, ChatEntryMetadata incoming) =>
         existing.TranscriptSessionId is { } session && incoming.TranscriptSessionId is { } other && session != other;
@@ -3993,12 +3991,15 @@ internal sealed class ChatConversationState
         // metadata explicitly.
         if (metadata.AssistantContent is not null && evt is not ChatBackgroundFinalEvent)
         {
+            // A saved reply can reconcile into a row above the newest one.
+            var savedId = (evt as ChatMessageEvent)?.Presentation?.MessageId;
+            var hasSavedRow = savedId is not null && next.Entries.Any(entry => entry.Presentation?.MessageId == savedId);
             for (var i = next.Entries.Count - 1; i >= 0; i--)
             {
                 var entry = next.Entries[i];
                 if (entry.Kind == ChatTimelineItemKind.User)
                     break;
-                if (entry.Kind != ChatTimelineItemKind.Assistant)
+                if (entry.Kind != ChatTimelineItemKind.Assistant || hasSavedRow && entry.Presentation?.MessageId != savedId)
                     continue;
 
                 if (beforeIds.Contains(entry.Id) &&

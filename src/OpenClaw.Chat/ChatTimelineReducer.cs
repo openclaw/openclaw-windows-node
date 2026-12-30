@@ -1466,9 +1466,16 @@ public static class ChatTimelineReducer
                 var adoptsPreamble = candidate.Presentation is
                     { MessageId: null, StreamItemId: not null, RunId: not null, IsImported: false } live &&
                     !incoming.IsImported && live.RunId == incoming.RunId && live.StreamItemId == incoming.StreamItemId;
+                // A saved row takes over the live reply it repeats exactly, or as the Gateway's cut copy.
+                const string cutMarker = "\n...(truncated)...";
+                var adoptsReply = incoming.MessageId is not null &&
+                    candidate.Presentation is { MessageId: null, StreamItemId: null, RunId: { } liveRun } &&
+                    liveRun == incoming.RunId && (candidate.Presentation.Phase ?? incoming.Phase) == incoming.Phase &&
+                    (candidate.Text == text || text.Length > cutMarker.Length && text.EndsWith(cutMarker, StringComparison.Ordinal) &&
+                        candidate.Text.StartsWith(text[..^cutMarker.Length], StringComparison.Ordinal));
                 if (candidate.Kind == ChatTimelineItemKind.Assistant &&
                     SameAssistantSegment(candidate.Presentation, incoming, ignorePhase: true) &&
-                    (adoptsPreamble || (incoming.MessageId is null || candidate.Presentation?.MessageId == incoming.MessageId) &&
+                    (adoptsPreamble || adoptsReply || (incoming.MessageId is null || candidate.Presentation?.MessageId == incoming.MessageId) &&
                         candidate.Presentation?.BlockId == incoming.BlockId) &&
                     candidate.Presentation?.StreamItemId == incoming.StreamItemId)
                 {
@@ -1476,7 +1483,7 @@ public static class ChatTimelineReducer
                     {
                         Entries = state.Entries.SetItem(index, candidate with
                         {
-                            Text = text, IsStreaming = streaming,
+                            Text = adoptsReply ? candidate.Text : text, IsStreaming = streaming,
                             Presentation = incoming with { Phase = incoming.Phase ?? candidate.Presentation?.Phase },
                         }),
                     };
@@ -1535,7 +1542,7 @@ public static class ChatTimelineReducer
                     {
                         Text = fastPathText,
                         IsStreaming = streaming,
-                        Presentation = presentation ?? existing.Presentation,
+                        Presentation = KeepSavedId(existing, presentation, fastPathText),
                     })
                 };
             }
@@ -1615,7 +1622,7 @@ public static class ChatTimelineReducer
                         {
                             Text = mergedText,
                             IsStreaming = streaming,
-                            Presentation = presentation ?? candidate.Presentation,
+                            Presentation = KeepSavedId(candidate, presentation, mergedText),
                         })
                     };
                 }
@@ -1684,6 +1691,12 @@ public static class ChatTimelineReducer
         left?.AutomationRunId == right?.AutomationRunId &&
         (right?.TurnBoundary != true || left?.MessageId is not null && left.MessageId == right.MessageId);
 
+    // The final live frame repeats a saved reply without its ID; a reload still needs that ID to match the row.
+    private static OpenClaw.Shared.ChatMessagePresentation? KeepSavedId(
+        ChatTimelineItem entry, OpenClaw.Shared.ChatMessagePresentation? incoming, string text) =>
+        incoming is { MessageId: null } && entry.Presentation?.MessageId is { } savedId && entry.Text == text
+            ? incoming with { MessageId = savedId } : incoming ?? entry.Presentation;
+
     // Live text has no message ID. Unless it still begins with the saved row's text, it is the next
     // reply and must not overwrite that row.
     private static bool StartsReplyAfterSavedRow(
@@ -1708,7 +1721,7 @@ public static class ChatTimelineReducer
     {
         // Explicit segments carry their own text, not the legacy flattened turn.
         // Stripping another phase/run's prefix would silently remove authored text.
-        if (presentation is { Phase: not null } or { BlockId: not null } or { StreamItemId: not null } or { MessageId: not null } ||
+        if (presentation is { Phase: not null } or { BlockId: not null } or { StreamItemId: not null } ||
             presentation?.TurnBoundary == true || presentation?.IsIndependent == true)
             return text;
         // Only the current turn can be peeled. Earlier turns' runs must not disable

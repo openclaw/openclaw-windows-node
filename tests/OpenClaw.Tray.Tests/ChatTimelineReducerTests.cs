@@ -122,6 +122,19 @@ public class ChatTimelineReducerTests
     }
 
     [Fact]
+    public void SavedFinalAnswer_DoesNotTakeOverCommentaryWithTheSameText()
+    {
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatMessageEvent("All good now.",
+            IsStreaming: true, Presentation: new(Phase: "commentary", RunId: "r")));
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("read", "read", ToolCallId: "t", RunId: "r"));
+
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("All good now.",
+            Presentation: new(Phase: "final_answer", RunId: "r", MessageId: "saved-final")));
+
+        Assert.Equal(["commentary", null, "final_answer"], state.Entries.Select(entry => entry.Presentation?.Phase));
+    }
+
+    [Fact]
     public void StreamRetirement_RemovesUnpersistedPreviewAcrossToolButKeepsSavedRow()
     {
         var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(),

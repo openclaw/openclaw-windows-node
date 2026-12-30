@@ -638,8 +638,11 @@ internal sealed class ChatHistoryState
                     persistedTimes.RemoveAll(value => value.Entry.Id == persisted.Id);
                 continue;
             }
-            if (!string.IsNullOrEmpty(metadata?.GatewayMessageId) &&
-                messageIds.TryGetValue(metadata.GatewayMessageId, out var matchingId))
+            // A streamed reply learns its transcript id only on its presentation, and its saved time can differ.
+            if ((!string.IsNullOrEmpty(metadata?.GatewayMessageId) &&
+                    messageIds.TryGetValue(metadata.GatewayMessageId, out var matchingId)) ||
+                ((metadata?.Presentation?.MessageId ?? entry.Presentation?.MessageId) is { Length: > 0 } presentedId &&
+                    messageIds.TryGetValue(presentedId, out matchingId) && matchingId.Kind == entry.Kind))
             {
                 remappedEntryIds[entry.Id] = matchingId.Id;
                 PreserveMatchedUsage(matchingId, entry.Kind, metadata);
@@ -654,19 +657,6 @@ internal sealed class ChatHistoryState
             if (windowStart is { } start && TranscriptPosition(entry, metadata) is { } position &&
                 position.Source == start.Source && position.RawSeq < start.RawSeq)
             {
-                // A streamed reply learns its transcript id only on its presentation; the kept tail can repeat it.
-                if ((metadata?.Presentation?.MessageId ?? entry.Presentation?.MessageId) is { Length: > 0 } presentedId &&
-                    messageIds.TryGetValue(presentedId, out var presented) && presented.Kind == entry.Kind)
-                {
-                    remappedEntryIds[entry.Id] = presented.Id;
-                    PreserveMatchedUsage(presented, entry.Kind, metadata);
-                    PreserveTranscriptRun(presented, metadata);
-                    PreserveToolResultFacts(presented, entry);
-                    ConsumeAnyTimestamp(
-                        contentTimestamps,
-                        ContentKey(entry.Kind, entry.Text));
-                    continue;
-                }
                 if (!authoritative || hasEarlierHistory)
                     retainedOlderRows.Add(ReserveEntry(entry, metadata));
                 continue;
