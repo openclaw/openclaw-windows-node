@@ -395,10 +395,60 @@ function Test-ConcatenationNamesCommand {
         if ($elements[0] -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
             $literalName = $elements[0].Value
         }
+        if (Test-InvokedGetCommandName $command $Expression) {
+            return $true
+        }
         return Test-WrapperSelectorContains $literalName $elements $Expression
     }
 
+    if (Test-InvokedGetCommandName $command $Expression) {
+        return $true
+    }
     return Test-WrapperSelectorContains $command.GetCommandName() $elements $Expression
+}
+
+function Test-InvokedGetCommandName {
+    param($CommandAst, $Expression)
+
+    # & (Get-Command ('do' + 'tnet')) invokes the concatenated name.
+    # A named parameter other than Name is not that command name.
+    if ($CommandAst.GetCommandName() -ne "Get-Command") {
+        return $false
+    }
+    $pipeline = $CommandAst.Parent
+    if ($pipeline -isnot [System.Management.Automation.Language.PipelineAst] -or
+        @($pipeline.PipelineElements).Count -ne 1) {
+        return $false
+    }
+    $paren = $pipeline.Parent
+    if ($paren -isnot [System.Management.Automation.Language.ParenExpressionAst]) {
+        return $false
+    }
+    $call = $paren.Parent
+    if ($call -isnot [System.Management.Automation.Language.CommandAst]) {
+        return $false
+    }
+    $operator = $call.InvocationOperator
+    if ($operator -ne [System.Management.Automation.Language.TokenKind]::Ampersand -and
+        $operator -ne [System.Management.Automation.Language.TokenKind]::Dot) {
+        return $false
+    }
+    $callElements = @($call.CommandElements)
+    if ($callElements.Count -eq 0 -or -not (Test-AstContainsNode $callElements[0] $paren)) {
+        return $false
+    }
+
+    $elements = @($CommandAst.CommandElements)
+    $positional = $null
+    for ($index = 1; $index -lt $elements.Count; $index++) {
+        if ($elements[$index] -is [System.Management.Automation.Language.CommandParameterAst]) {
+            return $false
+        }
+        if ($null -eq $positional) {
+            $positional = $elements[$index]
+        }
+    }
+    return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
 }
 
 function Get-UnwrappedExpression {
@@ -420,351 +470,40 @@ function Get-UnwrappedExpression {
     return $node
 }
 
-function Get-SelectorParameterNames {
-    param([string]$CommandName)
-
-    $names = @()
-    foreach ($entry in @(Get-CommandParameterCatalog $CommandName)) {
-        if ($entry.Name -notin @("FilePath", "Name")) {
-            continue
-        }
-        $names += $entry.Name
-        $names += @($entry.Aliases)
-    }
-    return $names
-}
-
-function Get-HashtableKeyNames {
-    param($Hashtable)
-
-    $names = @()
-    foreach ($pair in @($Hashtable.KeyValuePairs)) {
-        $key = $pair.Item1
-        if ($key -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
-            $names += $key.Value
-        }
-    }
-    return $names
-}
-
-function Test-SplatHidesPositionalSelector {
-    param($CommandAst, [string]$CommandName)
-
-    # A visible splat binds the executable only when one of its keys is the
-    # selector. @{Wait=$true} leaves the positional expression as FilePath.
-    # A splat whose hashtable is not visible can still bind FilePath.
-    $selectorNames = @(Get-SelectorParameterNames $CommandName)
-    $splattedNames = @()
-    foreach ($element in @($CommandAst.CommandElements)) {
-        if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
-            $element.Splatted) {
-            $splattedNames += $element.VariablePath.UserPath
-        }
-    }
-    if ($splattedNames.Count -eq 0) {
-        return $false
-    }
-
-    $root = $CommandAst
-    while ($null -ne $root.Parent) {
-        $root = $root.Parent
-    }
-    $hide = $false
-    foreach ($variableName in $splattedNames) {
-        $latest = $null
-        foreach ($assignment in @($root.FindAll({
-            param($node)
-            $node -is [System.Management.Automation.Language.AssignmentStatementAst]
-        }, $true))) {
-            if ($assignment.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
-                continue
-            }
-            $left = $assignment.Left
-            if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst]) {
-                continue
-            }
-            if (-not $left.VariablePath.UserPath.Equals($variableName, [System.StringComparison]::OrdinalIgnoreCase)) {
-                continue
-            }
-            $latest = $assignment
-        }
-        $right = $null
-        if ($null -ne $latest) {
-            $right = $latest.Right
-            if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) {
-                $right = $right.Expression
-            }
-        }
-        if ($right -isnot [System.Management.Automation.Language.HashtableAst]) {
-            return $true
-        }
-        foreach ($key in @(Get-HashtableKeyNames $right)) {
-            foreach ($selector in $selectorNames) {
-                if ($key.Equals($selector, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    $hide = $true
-                }
-            }
-        }
-    }
-    return $hide
-}
-
 function Test-WrapperSelectorContains {
     param($CommandName, $Elements, $Expression)
 
-    if ($null -eq (Get-CommandParameterCatalog $CommandName)) {
+    # FilePath and Name are written in the command. Aliases, abbreviations,
+    # switches, splats, and positionals are PowerShell's binding, not this check.
+    $selectorName = $null
+    if ($CommandName -in @("Start-Process", "start", "saps")) {
+        $selectorName = "FilePath"
+    } elseif ($CommandName -eq "Get-Command") {
+        $selectorName = "Name"
+    }
+    if ([string]::IsNullOrEmpty($selectorName)) {
         return $false
     }
 
-    # Named parameters bind before positionals, including ones written later
-    # and values attached with -FilePath:value.
-    $namedSelectorSeen = $false
-    foreach ($element in $Elements) {
-        if ($element -isnot [System.Management.Automation.Language.CommandParameterAst] -or
-            -not (Resolve-SelectorParameter $CommandName $element.ParameterName)) {
-            continue
-        }
-        $namedSelectorSeen = $true
-        if ($null -ne $element.Argument -and (Test-SelectedConstantContains $element.Argument $Expression)) {
-            return $true
-        }
-    }
-
-    $selectorHiddenBySplat = Test-SplatHidesPositionalSelector $Elements[0].Parent $CommandName
-
-    $boundToParameter = $false
-    $boundSelectsTool = $false
-    $usedPositional = $false
     for ($index = 1; $index -lt $Elements.Count; $index++) {
         $element = $Elements[$index]
-        if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
-            # An attached argument does not consume the next element.
-            # A switch such as -Wait does not consume the next positional executable.
-            # -Pa is PassThru on Windows PowerShell 5.1 and also matches PowerShell 7's
-            # Path alias. An ambiguous spelling must not steal the next argument.
-            # -F is FullyQualifiedModule on Windows PowerShell 5.1 and also matches
-            # FuzzyMinimumDistance. Both take a value and neither names the tool,
-            # so the next argument stays a module filter.
-            # An unrecognized name such as -ProgressAction or -Type still takes a
-            # value. The following positional expression is the executable.
-            $resolved = Resolve-CommandParameter $CommandName $element.ParameterName
-            $ambiguousFilter = $null -eq $resolved -and
-                $null -eq $element.Argument -and
-                (Test-AmbiguousNonSelectorValue $CommandName $element.ParameterName)
-            $unknownValue = -not $ambiguousFilter -and
-                $null -eq $resolved -and
-                $null -eq $element.Argument -and
-                @(Get-CommandParameterChoices $CommandName $element.ParameterName).Count -eq 0
-            $boundToParameter = $ambiguousFilter -or $unknownValue -or (
-                $null -ne $resolved -and
-                -not (Test-SwitchParameter $CommandName $element.ParameterName) -and
-                $null -eq $element.Argument)
-            $boundSelectsTool = $boundToParameter -and
-                -not $ambiguousFilter -and
-                -not $unknownValue -and
-                (Resolve-SelectorParameter $CommandName $element.ParameterName)
+        if ($element -isnot [System.Management.Automation.Language.CommandParameterAst] -or
+            -not $element.ParameterName.Equals(
+                $selectorName,
+                [System.StringComparison]::OrdinalIgnoreCase)) {
             continue
         }
-        # CmdletSet (-Verb or -Noun) has no Name parameter. The first
-        # positional value is ArgumentList, not the command being discovered.
-        $selectsTool = $boundSelectsTool -or
-            (-not $selectorHiddenBySplat -and -not $boundToParameter -and
-                -not $usedPositional -and -not $namedSelectorSeen -and
-                -not (Test-GetCommandCmdletSet $CommandName $Elements))
-        if (-not $boundToParameter) {
-            $usedPositional = $true
+        $argument = $element.Argument
+        if ($null -eq $argument -and
+            ($index + 1) -lt $Elements.Count -and
+            $Elements[$index + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+            $argument = $Elements[$index + 1]
         }
-        $boundToParameter = $false
-        $boundSelectsTool = $false
-        if ($selectsTool -and (Test-SelectedConstantContains $element $Expression)) {
+        if ($null -ne $argument -and (Test-SelectedConstantContains $argument $Expression)) {
             return $true
         }
     }
     return $false
-}
-
-function Get-CommonCommandParameters {
-    # Common parameters are on every command. Switches do not take the next value.
-    return @(
-        @{ Name = "Debug"; Aliases = @("db"); Switch = $true; Common = $true },
-        @{ Name = "Verbose"; Aliases = @("vb"); Switch = $true; Common = $true },
-        @{ Name = "ErrorAction"; Aliases = @("ea"); Common = $true },
-        @{ Name = "ErrorVariable"; Aliases = @("ev"); Common = $true },
-        @{ Name = "WarningAction"; Aliases = @("wa"); Common = $true },
-        @{ Name = "WarningVariable"; Aliases = @("wv"); Common = $true },
-        @{ Name = "InformationAction"; Aliases = @("infa"); Common = $true },
-        @{ Name = "InformationVariable"; Aliases = @("iv"); Common = $true },
-        @{ Name = "OutVariable"; Aliases = @("ov"); Common = $true },
-        @{ Name = "OutBuffer"; Aliases = @("ob"); Common = $true },
-        @{ Name = "PipelineVariable"; Aliases = @("pv"); Common = $true },
-        @{ Name = "WhatIf"; Aliases = @("wi"); Switch = $true; Common = $true },
-        @{ Name = "Confirm"; Aliases = @("cf"); Switch = $true; Common = $true }
-    )
-}
-
-function Get-CommandParameterCatalog {
-    param([string]$CommandName)
-
-    # Names and aliases from the Windows PowerShell 5.1 parameter sets.
-    # A token binds only when it is a unique prefix of one of these labels.
-    $common = @(Get-CommonCommandParameters)
-    switch ($CommandName) {
-        { $_ -in @("Start-Process", "start", "saps") } {
-            return @(
-                @{ Name = "ArgumentList"; Aliases = @("Args") },
-                @{ Name = "Credential"; Aliases = @("RunAs") },
-                # PowerShell 7.4. A named hashtable, not the executable.
-                @{ Name = "Environment"; Aliases = @() },
-                @{ Name = "FilePath"; Aliases = @("PSPath", "Path") },
-                @{ Name = "LoadUserProfile"; Aliases = @("Lup"); Switch = $true },
-                @{ Name = "NoNewWindow"; Aliases = @("nnw"); Switch = $true },
-                @{ Name = "PassThru"; Aliases = @(); Switch = $true },
-                @{ Name = "RedirectStandardError"; Aliases = @("RSE") },
-                @{ Name = "RedirectStandardInput"; Aliases = @("RSI") },
-                @{ Name = "RedirectStandardOutput"; Aliases = @("RSO") },
-                @{ Name = "UseNewEnvironment"; Aliases = @(); Switch = $true },
-                @{ Name = "Verb"; Aliases = @() },
-                @{ Name = "Wait"; Aliases = @(); Switch = $true },
-                @{ Name = "WindowStyle"; Aliases = @() },
-                @{ Name = "WorkingDirectory"; Aliases = @("WD") }
-            ) + $common
-        }
-        "Get-Command" {
-            return @(
-                @{ Name = "All"; Aliases = @(); Switch = $true },
-                @{ Name = "ArgumentList"; Aliases = @("Args") },
-                @{ Name = "CommandType"; Aliases = @() },
-                @{ Name = "FullyQualifiedModule"; Aliases = @("FQM") },
-                @{ Name = "ListImported"; Aliases = @("li"); Switch = $true },
-                @{ Name = "Module"; Aliases = @("PSSnapin") },
-                # PowerShell 7.6. A module filter, not the command name.
-                @{ Name = "ExcludeModule"; Aliases = @() },
-                @{ Name = "Name"; Aliases = @() },
-                @{ Name = "Noun"; Aliases = @() },
-                @{ Name = "ParameterName"; Aliases = @() },
-                @{ Name = "ParameterType"; Aliases = @() },
-                @{ Name = "ShowCommandInfo"; Aliases = @(); Switch = $true },
-                @{ Name = "Syntax"; Aliases = @(); Switch = $true },
-                @{ Name = "TotalCount"; Aliases = @() },
-                @{ Name = "Verb"; Aliases = @() },
-                # PowerShell 7 parameters. Static analysis must honor them on 5.1 too.
-                @{ Name = "UseAbbreviationExpansion"; Aliases = @(); Switch = $true },
-                @{ Name = "UseFuzzyMatching"; Aliases = @(); Switch = $true },
-                @{ Name = "FuzzyMinimumDistance"; Aliases = @() }
-            ) + $common
-        }
-        default { return $null }
-    }
-}
-
-function Get-CommandParameterChoices {
-    param([string]$CommandName, [string]$Token)
-
-    $catalog = @(Get-CommandParameterCatalog $CommandName)
-    if ($catalog.Count -eq 0 -or [string]::IsNullOrEmpty($Token)) {
-        return @()
-    }
-
-    # An exact name or alias wins over a prefix. -Verb is Verb, not Verbose.
-    $exact = @()
-    $prefix = @()
-    foreach ($entry in $catalog) {
-        $labels = @($entry.Name) + @($entry.Aliases)
-        $matchedExact = $false
-        foreach ($label in $labels) {
-            if ($label.Equals($Token, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $exact += $entry
-                $matchedExact = $true
-                break
-            }
-        }
-        if ($matchedExact) {
-            continue
-        }
-        foreach ($label in $labels) {
-            if ($label.StartsWith($Token, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $prefix += $entry
-                break
-            }
-        }
-    }
-
-    # A declared parameter wins a prefix over common parameters.
-    # -E is ExcludeModule, not ErrorAction or ErrorVariable.
-    $declaredPrefix = @($prefix | Where-Object { -not ($_.ContainsKey("Common") -and $_.Common) })
-    $chosen = if ($exact.Count -gt 0) {
-        $exact
-    } elseif ($declaredPrefix.Count -gt 0) {
-        $declaredPrefix
-    } else {
-        $prefix
-    }
-    return @($chosen)
-}
-
-function Resolve-CommandParameter {
-    param([string]$CommandName, [string]$Token)
-
-    $chosen = @(Get-CommandParameterChoices $CommandName $Token)
-    $names = @($chosen | ForEach-Object { $_.Name } | Select-Object -Unique)
-    if ($names.Count -ne 1) {
-        return $null
-    }
-    return @($chosen | Where-Object { $_.Name -eq $names[0] })[0]
-}
-
-function Test-AmbiguousNonSelectorValue {
-    param([string]$CommandName, [string]$Token)
-
-    # Several versions can share one abbreviation. When every match takes a
-    # value and none of them names the tool, the next argument is a filter.
-    $chosen = @(Get-CommandParameterChoices $CommandName $Token)
-    $names = @($chosen | ForEach-Object { $_.Name } | Select-Object -Unique)
-    if ($names.Count -lt 2) {
-        return $false
-    }
-    foreach ($entry in $chosen) {
-        if ($entry.ContainsKey("Switch") -and $entry.Switch) {
-            return $false
-        }
-        if ($entry.Name -in @("FilePath", "Name")) {
-            return $false
-        }
-    }
-    return $true
-}
-
-function Resolve-SelectorParameter {
-    param([string]$CommandName, [string]$Token)
-
-    $entry = Resolve-CommandParameter $CommandName $Token
-    return $null -ne $entry -and $entry.Name -in @("FilePath", "Name")
-}
-
-function Test-GetCommandCmdletSet {
-    param([string]$CommandName, $Elements)
-
-    if ($CommandName -ne "Get-Command") {
-        return $false
-    }
-
-    foreach ($element in $Elements) {
-        if ($element -isnot [System.Management.Automation.Language.CommandParameterAst]) {
-            continue
-        }
-        $entry = Resolve-CommandParameter $CommandName $element.ParameterName
-        if ($null -ne $entry -and $entry.Name -in @("Verb", "Noun")) {
-            return $true
-        }
-    }
-    return $false
-}
-
-function Test-SwitchParameter {
-    param([string]$CommandName, [string]$Token)
-
-    $entry = Resolve-CommandParameter $CommandName $Token
-    return $null -ne $entry -and $entry.ContainsKey("Switch") -and $entry.Switch
 }
 
 function Test-FoldedSelectorNamesTestTool {
