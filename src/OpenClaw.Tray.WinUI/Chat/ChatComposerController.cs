@@ -476,6 +476,13 @@ internal sealed partial class ChatComposerController : IDisposable
             return result.Succeeded;
         }
 
+        // The model list may have changed since this effort was chosen. Unknown levels, as after a reconnect, keep the choice.
+        if (draft?.ThinkingLevel is { } level && _vm.ThinkingProfile?.Levels?.Any(option => option.Id == level) == false)
+        {
+            draft.SetThinkingLevel(null);
+            DraftChanged?.Invoke();
+        }
+
         using var placementSend = _placement?.BeginSend(threadId);
         if (_placement is not null && placementSend is null)
             return false;
@@ -671,7 +678,7 @@ internal sealed partial class ChatComposerController : IDisposable
 
         if (FindDraft(threadId) is { } draft)
         {
-            draft.SetModel(model);
+            draft.SetModel(model, _vm.ModelChoices?.FirstOrDefault(choice => choice.SelectionId == model));
             DraftChanged?.Invoke();
         }
         else FireAndForget(_ => _port.SetModelAsync(threadId, model, _lifetimeToken));

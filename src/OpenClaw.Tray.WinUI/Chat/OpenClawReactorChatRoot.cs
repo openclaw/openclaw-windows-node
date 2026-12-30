@@ -321,7 +321,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             ?? CreateComposeOnlyThread(props.Provider, snapshot, props.Compact ? selectedId : null);
         var draft = props.ComposerSession.Controller.FindDraft(effectiveThread?.Id);
         if (draft is not null && effectiveThread is not null)
-            effectiveThread = draft.Project(effectiveThread);
+            effectiveThread = draft.Project(effectiveThread, nativeProvider?.DefaultAgentId);
         if (selectedMaterializedThread is { } selected && string.Equals(_pendingSelectedThreadId, selected.Id, StringComparison.Ordinal))
             _pendingSelectedThreadId = null;
 

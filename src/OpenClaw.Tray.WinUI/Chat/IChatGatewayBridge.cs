@@ -36,6 +36,8 @@ public interface IChatGatewayBridge : IDisposable
     string? MainSessionKey { get; }
     /// <summary><see cref="MainSessionKey"/> with a legacy alias expanded under the advertised default agent.</summary>
     string? CanonicalMainSessionKey => MainSessionKey;
+    /// <summary>The default agent, which the shared model list describes; null when unknown or not a real default.</summary>
+    string? DefaultAgentId => null;
     /// <summary>True once the gateway handshake has resolved session defaults.</summary>
     bool HasHandshakeSnapshot { get; }
     IChatPlacementGateway? PlacementGateway => null;
@@ -435,6 +437,8 @@ public sealed class GatewayClientChatBridge : IChatGatewayBridge, IChatQuestionG
     public ConnectionStatus CurrentStatus => _currentStatus;
     public string? MainSessionKey => _client.MainSessionKey;
     public string? CanonicalMainSessionKey => _client.CanonicalMainSessionKey;
+    public string? DefaultAgentId =>
+        _client.SessionDefaults is { SelectionRequired: false } defaults ? defaults.DefaultAgentId : null;
     public bool HasHandshakeSnapshot => _client.HasHandshakeSnapshot;
     public SessionInfo[] GetSessionList() => _client.GetSessionList();
     public ModelsListInfo? GetCurrentModelsList() => _currentModels;

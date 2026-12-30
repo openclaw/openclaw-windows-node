@@ -1773,6 +1773,11 @@ Repeated profiles compare by their ordered options and default, not immutable-ar
 storage identity, so unchanged session/default/catalog metadata does not invalidate
 the composer. Unknown and explicitly empty profiles remain distinct.
 
+An unsent new chat uses the chosen model's catalog entry. Until a model is chosen,
+Effort stays disabled because the default model's choices are not known. Choosing a
+different model clears the draft's effort. The shared model list describes only the
+Gateway's default agent, so Effort also stays disabled in new chats for other agents.
+
 Without advertised choices the current value remains visible and the Effort
 row is disabled. With no override, the menu checks the advertised default and
 the gauge reflects its position without persisting an override. Unknown explicit

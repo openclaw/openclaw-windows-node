@@ -272,6 +272,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             _persistence.SaveSelectedState(state);
     }
 
+    internal string? DefaultAgentId => _bridge.DefaultAgentId;
+
     internal bool SupportsSessionScopedModelCatalog =>
         _bridge.SupportsSessionScopedModelCatalog;
 
