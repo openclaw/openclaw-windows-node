@@ -248,7 +248,7 @@ public sealed partial class SchemaConfigEditor : UserControl
                 value => StageValue(path, value, schema, required, errorBlock),
                 schema.TryGetProperty("default", out var arrayDefault) ? arrayDefault : default);
         }
-        else if (type == "object")
+        else if (type == "object" || (effectiveConfig.ValueKind == JsonValueKind.Object && !isSensitive))
         {
             control = RenderJsonObjectField(path, headerText, description, effectiveConfig, errorBlock,
                 value => StageValue(path, value, schema, required, errorBlock));

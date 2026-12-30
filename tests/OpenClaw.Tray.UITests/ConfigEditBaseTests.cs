@@ -359,6 +359,83 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Theory]
+    [InlineData("""{"primary":"demo/one","fallbacks":["demo/two","demo/three"]}""")]
+    [InlineData("""{"name":"demo/one","private_key":"__OPENCLAW_REDACTED__"}""")]
+    [InlineData("\"demo/one\"")]
+    public async Task ASettingThatCanBeTextOrAnObjectIsSavedTheWayItWasStored(string stored)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowTextOrObjectSetting(page, stored);
+                var shown = ShownText(page, "model");
+                Assert.Empty(Pending(page));
+
+                var box = FieldBox(page, "model");
+                box.Text = box.Text.Replace("demo/one", "demo/new", StringComparison.Ordinal);
+                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the edited field to be staged");
+                await Save(page);
+
+                var sent = Assert.Single(gateway.Patches).Config.GetProperty("a").GetProperty("model");
+                using var expected = JsonDocument.Parse(stored.Replace("demo/one", "demo/new", StringComparison.Ordinal));
+                Assert.True(JsonElement.DeepEquals(expected.RootElement, sent), sent.GetRawText());
+                using var value = JsonDocument.Parse(stored);
+                Assert.Equal(value.RootElement.ValueKind == JsonValueKind.Object ? Indented(value.RootElement) : "demo/one", shown);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task InvalidJsonInATextOrObjectSettingIsRefused()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowTextOrObjectSetting(page, """{"primary":"demo/one","fallbacks":["demo/two"]}""");
+                var editor = Assert.Single(Detail(page).Children.OfType<SchemaConfigEditor>());
+
+                FieldBox(page, "model").Text = """{"primary":"demo/new" """;
+                await WaitForRenderedConditionAsync(() => editor.GetChanges().Count > 0, "the edit to be checked");
+
+                Assert.StartsWith("Invalid JSON: ", Assert.Contains("model", editor.GetValidationErrors()));
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private async Task<ConfigSaveGatewayProxy> ShowTextOrObjectSetting(ConfigPage page, string stored)
+    {
+        UnlockEditing(page);
+        var gateway = UseGateway(page);
+        using var schema = JsonDocument.Parse("""
+            {"type":"object","properties":{"a":{"type":"object","properties":{
+              "model":{"anyOf":[{"type":"string"},{"type":"object","properties":{"primary":{"type":"string"}}}]}}}}}
+            """);
+        page.UpdateConfigSchema(schema.RootElement);
+        using var response = JsonDocument.Parse("""{"hash":"h","parsed":{"a":{"model":STORED}}}""".Replace("STORED", stored, StringComparison.Ordinal));
+        page.UpdateConfig(response.RootElement);
+        await ShowDetail(page, "a", response.RootElement.GetProperty("parsed").GetProperty("a"));
+        Detail(page).UpdateLayout();
+        await ui.YieldToRenderAsync();
+        return gateway;
+    }
+
     [Fact]
     public async Task AConflictMovesAStaleSaveBaseToTheLatestConfigSoTheNextSaveCanProceed()
     {
