@@ -454,10 +454,11 @@ function Test-WrapperSelectorContains {
             $boundSelectsTool = $boundToParameter -and (Resolve-SelectorParameter $CommandName $element.ParameterName)
             continue
         }
-        # A named FilePath or Name already consumed the selector. A later
-        # positional value is ArgumentList or another ordinary argument.
+        # CmdletSet (-Verb or -Noun) has no Name parameter. The first
+        # positional value is ArgumentList, not the command being discovered.
         $selectsTool = $boundSelectsTool -or
-            (-not $boundToParameter -and -not $usedPositional -and -not $namedSelectorSeen)
+            (-not $boundToParameter -and -not $usedPositional -and -not $namedSelectorSeen -and
+                -not (Test-GetCommandCmdletSet $CommandName $Elements))
         if (-not $boundToParameter) {
             $usedPositional = $true
         }
@@ -585,6 +586,25 @@ function Resolve-SelectorParameter {
 
     $entry = Resolve-CommandParameter $CommandName $Token
     return $null -ne $entry -and $entry.Name -in @("FilePath", "Name")
+}
+
+function Test-GetCommandCmdletSet {
+    param([string]$CommandName, $Elements)
+
+    if ($CommandName -ne "Get-Command") {
+        return $false
+    }
+
+    foreach ($element in $Elements) {
+        if ($element -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+            continue
+        }
+        $entry = Resolve-CommandParameter $CommandName $element.ParameterName
+        if ($null -ne $entry -and $entry.Name -in @("Verb", "Noun")) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function Test-SwitchParameter {
