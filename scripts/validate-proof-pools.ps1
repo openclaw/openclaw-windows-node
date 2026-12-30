@@ -679,12 +679,17 @@ function Test-ExtentContainsCommand {
 function Test-ConstantComparisonValue {
     param($Node)
 
-    # 1 -eq 2 is false. 1 -ne 2 is true. A comparison with a variable is not established.
-    $isEqual = $Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
-        $Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Ieq
-    $isNotEqual = $Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
-        $Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Ine
-    if (-not $isEqual -and -not $isNotEqual) {
+    # 1 -eq 2 is false, 1 -ne 2 is true, and 1 -lt 2 is true.
+    # A comparison with a variable is not established.
+    if ($Node -isnot [System.Management.Automation.Language.BinaryExpressionAst]) {
+        return $null
+    }
+    $operator = $Node.Operator
+    $supported = @(
+        [System.Management.Automation.Language.TokenKind]::Ieq,
+        [System.Management.Automation.Language.TokenKind]::Ine,
+        [System.Management.Automation.Language.TokenKind]::Ilt)
+    if ($operator -notin $supported) {
         return $null
     }
     $leftNode = Get-UnwrappedExpression $Node.Left
@@ -696,11 +701,15 @@ function Test-ConstantComparisonValue {
     if (-not $leftIsConstant -or -not $rightIsConstant) {
         return $null
     }
-    $equal = ($leftNode.Value -eq $rightNode.Value)
-    if ($isNotEqual) {
-        return -not $equal
+    $left = $leftNode.Value
+    $right = $rightNode.Value
+    if ($operator -eq [System.Management.Automation.Language.TokenKind]::Ine) {
+        return ($left -ne $right)
     }
-    return $equal
+    if ($operator -eq [System.Management.Automation.Language.TokenKind]::Ilt) {
+        return ($left -lt $right)
+    }
+    return ($left -eq $right)
 }
 
 function Get-ConstantConditionValue {
@@ -759,18 +768,23 @@ function Get-StatementsBeforeCommand {
                 $found += @(Get-StatementsBeforeCommand $launchBody.Statements $CommandAst)
                 continue
             }
-            $takenConstantTrue = $false
             $allConstantFalse = $true
+            $blockedByUnknown = $false
             foreach ($clause in @($statement.Clauses)) {
-                $conditionValue = Get-ConstantConditionValue $clause.Item1
-                if ($conditionValue -ne $true) {
-                    if ($conditionValue -ne $false) {
-                        # A runtime condition is not a definitive assignment.
-                        $allConstantFalse = $false
-                    }
+                if ($blockedByUnknown) {
+                    # elseif runs only after the earlier conditions are false.
+                    $allConstantFalse = $false
                     continue
                 }
-                $takenConstantTrue = $true
+                $conditionValue = Get-ConstantConditionValue $clause.Item1
+                if ($conditionValue -eq $false) {
+                    continue
+                }
+                if ($conditionValue -ne $true) {
+                    $blockedByUnknown = $true
+                    $allConstantFalse = $false
+                    continue
+                }
                 $allConstantFalse = $false
                 $body = $clause.Item2
                 if ($null -ne $body) {
@@ -892,7 +906,10 @@ function Test-HashtableSuppliesFilePath {
 function Get-FirstArrayElementExpression {
     param($ArrayAst)
 
-    # (@('notepad.exe')) is still the array. Parentheses do not change FilePath.
+    # [string[]]@('notepad.exe') and (@('notepad.exe')) are still the array.
+    while ($ArrayAst -is [System.Management.Automation.Language.ConvertExpressionAst]) {
+        $ArrayAst = $ArrayAst.Child
+    }
     if ($ArrayAst -is [System.Management.Automation.Language.CommandExpressionAst]) {
         $ArrayAst = $ArrayAst.Expression
     }
