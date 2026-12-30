@@ -867,6 +867,148 @@ public sealed class LocalAiInstallRecoveryTests
         Assert.Empty(Directory.EnumerateFileSystemEntries(paths.StagingDirectory));
     }
 
+    [Fact]
+    public async Task ArtifactInstall_WaitsForABriefHoldOnStagedFiles()
+    {
+        using var temp = new TempDirectory();
+
+        LocalAiSetupPaths paths = await InstallWithHeldStagingFileAsync(
+            temp.Path,
+            // test-timing-exception: releases the simulated scanner hold while the installer is waiting
+            held => _ = Task.Delay(200).ContinueWith(_ => held.Dispose(), TaskScheduler.Default),
+            CancellationToken.None);
+
+        Assert.Equal("server", await File.ReadAllTextAsync(Path.Combine(paths.InstallDirectory, "llama-server.exe")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(paths.StagingDirectory));
+    }
+
+    [Fact]
+    public async Task ArtifactInstall_PermanentHoldKeepsOriginalErrorAndInstallsNothing()
+    {
+        using var temp = new TempDirectory();
+        FileStream? held = null;
+        try
+        {
+            IOException error = await Assert.ThrowsAsync<IOException>(() =>
+                InstallWithHeldStagingFileAsync(temp.Path, stream => held = stream, CancellationToken.None));
+
+            Assert.Equal(unchecked((int)0x80070005), error.HResult);
+            AssertNothingInstalled(temp.Path);
+        }
+        finally
+        {
+            held?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ArtifactInstall_CancellationStopsWaitingForHeldStagingFile()
+    {
+        using var temp = new TempDirectory();
+        using var cancellation = new CancellationTokenSource();
+        FileStream? held = null;
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                InstallWithHeldStagingFileAsync(
+                    temp.Path,
+                    stream =>
+                    {
+                        held = stream;
+                        // test-timing-exception: cancels while the installer waits on a file that is never released
+                        cancellation.CancelAfter(TimeSpan.FromMilliseconds(200));
+                    },
+                    cancellation.Token));
+
+            AssertNothingInstalled(temp.Path);
+        }
+        finally
+        {
+            held?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ArtifactInstall_RechecksPathsAfterWaitingForHeldStagingFile()
+    {
+        using var temp = new TempDirectory();
+        string outside = Directory.CreateDirectory(Path.Combine(temp.Path, "outside")).FullName;
+        string installParent = Path.GetDirectoryName(ResolveTestPaths(temp.Path).InstallDirectory)!;
+
+        FileStream? held = null;
+        try
+        {
+            await Assert.ThrowsAsync<LocalAiArtifactInstallException>(() =>
+                InstallWithHeldStagingFileAsync(
+                    temp.Path,
+                    stream =>
+                    {
+                        held = stream;
+                        Directory.Delete(installParent);
+                        CreateJunction(installParent, outside);
+                    },
+                    CancellationToken.None));
+
+            Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
+        }
+        finally
+        {
+            held?.Dispose();
+            Directory.Delete(installParent);
+        }
+    }
+
+    // Opens a staged file just before promotion, sharing everything, as a virus scanner does.
+    // Windows refuses to move a directory while any file inside it is open.
+    private static async Task<LocalAiSetupPaths> InstallWithHeldStagingFileAsync(
+        string localDataDirectory,
+        Action<FileStream> onHeld,
+        CancellationToken cancellationToken)
+    {
+        byte[] archiveBytes = CreateZip(("llama-server.exe", "server"u8.ToArray()));
+        using var client = new HttpClient(new DelegateHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(archiveBytes) }));
+        LocalAiSetupPaths paths = ResolveTestPaths(localDataDirectory);
+        var installer = new LocalAiArtifactInstaller(client, archiveCacheEnabled: false);
+        installer.ProgressChanged += (_, value) =>
+        {
+            if (value.Phase == LocalAiArtifactInstallPhase.Promoting)
+                onHeld(new FileStream(
+                    Directory.EnumerateFiles(paths.StagingDirectory, "llama-server.exe", SearchOption.AllDirectories).Single(),
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete));
+        };
+
+        await installer.InstallAsync(
+            localDataDirectory,
+            TestComponent(),
+            [new LocalAiPinnedArchive(
+                "runtime.zip",
+                new Uri("https://github.com/owner/repo/releases/download/v1/runtime.zip"),
+                archiveBytes.Length,
+                Sha256(archiveBytes))],
+            progress: null,
+            cancellationToken);
+        return paths;
+    }
+
+    private static LocalAiSetupPaths ResolveTestPaths(string localDataDirectory)
+    {
+        Assert.True(LocalAiPathPolicy.TryResolve(
+            localDataDirectory,
+            TestComponent(),
+            out LocalAiSetupPaths paths,
+            out string pathError), pathError);
+        return paths;
+    }
+
+    private static void AssertNothingInstalled(string localDataDirectory)
+    {
+        LocalAiSetupPaths paths = ResolveTestPaths(localDataDirectory);
+        Assert.False(Directory.Exists(paths.InstallDirectory));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(paths.StagingDirectory));
+    }
     [Theory]
     [InlineData((int)FileAttributes.ReparsePoint, "reparse point")]
     [InlineData(unchecked((int)0xA1FF0000), "symbolic link")]
