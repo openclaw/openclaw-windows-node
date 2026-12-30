@@ -426,7 +426,7 @@ jobs:
     - name: Install GitVersion
       uses: gittools/actions/gitversion/setup@389fe43e6b0189b98c40c43553070ac029304635 # v5.0.0
       with:
-        versionSpec: '7.0.1'
+        versionSpec: '7.0.2'
 
     - name: Determine Version
       id: gitversion
