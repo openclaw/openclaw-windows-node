@@ -464,6 +464,11 @@ try {
         '$launch = @{FilePath=''notepad.exe''}; Start-Process -FilePath (''vs'' + ''test.console.exe'') @launch',
         "& ('vs' + 'test.exe')",
         "& (Get-Command ('do'+'tnet')) test",
+        "& (Get-Command ('do' + 'tnet') -Verbose)",
+        "& ((Get-Command ('do' + 'tnet')))",
+        '$launch = @{Wait=$true}; Start-Process (''vs'' + ''test.console.exe'') @launch',
+        "Start-Process -ProgressAction SilentlyContinue ('vs' + 'test.console.exe')",
+        "Start-Process ('vs' + 'test.console.exe')",
         'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
@@ -495,13 +500,12 @@ try {
         "Start-Process ('C:\artifacts\vs' + 'test.console.log') -FilePath notepad.exe",
         "Start-Process ('C:\artifacts\vs' + 'test.console.log') -PSPath notepad.exe",
         "Start-Process ('C:\artifacts\vs' + 'test.console.log') -FileP notepad.exe",
+        "Start-Process -Environment @{ EXAMPLE = '1' } ('C:\artifacts\vs' + 'test.console.log') -FileP notepad.exe",
         "Start-Process ('C:\artifacts\dot' + 'net.exe') -Path notepad.exe",
         "Start-Process -Verbose notepad.exe ('C:\artifacts\vs' + 'test.console.log')",
         "Start-Process -Pa notepad.exe ('C:\artifacts\vs' + 'test.console.exe')",
         '$launch = @{FilePath=''notepad.exe''}; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
         '$launch = @{FilePath=''notepad.exe''}; function Unused { $launch = @{Wait=$true} }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
-        '$launch = @{Wait=$true}; Start-Process (''vs'' + ''test.console.exe'') @launch',
-        "Start-Process -ProgressAction SilentlyContinue ('vs' + 'test.console.exe')",
         "Get-Command -Type Application ('do' + 'tnet')",
         "Get-Command -F ('MS' + 'Build') ('do' + 'tnet')",
         "Get-Command -UseAbbreviationExpansion Get-Item ('C:\artifacts\vs' + 'test.console.log')",

@@ -407,6 +407,39 @@ function Test-ConcatenationNamesCommand {
     return Test-WrapperSelectorContains $command.GetCommandName() $elements $Expression
 }
 
+function Test-CallOperatorInvokes {
+    param($CommandAst)
+
+    # & ((Get-Command ...)) is still a call. Grouping parentheses are transparent.
+    # A pipeline with more than one command is discovery, not invocation.
+    $node = $CommandAst.Parent
+    while ($null -ne $node) {
+        if ($node -is [System.Management.Automation.Language.PipelineAst]) {
+            if (@($node.PipelineElements).Count -ne 1) {
+                return $false
+            }
+            $node = $node.Parent
+            continue
+        }
+        if ($node -is [System.Management.Automation.Language.ParenExpressionAst] -or
+            $node -is [System.Management.Automation.Language.CommandExpressionAst]) {
+            $node = $node.Parent
+            continue
+        }
+        if ($node -is [System.Management.Automation.Language.CommandAst]) {
+            $operator = $node.InvocationOperator
+            if ($operator -ne [System.Management.Automation.Language.TokenKind]::Ampersand -and
+                $operator -ne [System.Management.Automation.Language.TokenKind]::Dot) {
+                return $false
+            }
+            $callElements = @($node.CommandElements)
+            return $callElements.Count -gt 0 -and (Test-AstContainsNode $callElements[0] $CommandAst)
+        }
+        return $false
+    }
+    return $false
+}
+
 function Test-InvokedGetCommandName {
     param($CommandAst, $Expression)
 
@@ -417,26 +450,7 @@ function Test-InvokedGetCommandName {
     if ($CommandAst.GetCommandName() -ne "Get-Command") {
         return $false
     }
-    $pipeline = $CommandAst.Parent
-    if ($pipeline -isnot [System.Management.Automation.Language.PipelineAst] -or
-        @($pipeline.PipelineElements).Count -ne 1) {
-        return $false
-    }
-    $paren = $pipeline.Parent
-    if ($paren -isnot [System.Management.Automation.Language.ParenExpressionAst]) {
-        return $false
-    }
-    $call = $paren.Parent
-    if ($call -isnot [System.Management.Automation.Language.CommandAst]) {
-        return $false
-    }
-    $operator = $call.InvocationOperator
-    if ($operator -ne [System.Management.Automation.Language.TokenKind]::Ampersand -and
-        $operator -ne [System.Management.Automation.Language.TokenKind]::Dot) {
-        return $false
-    }
-    $callElements = @($call.CommandElements)
-    if ($callElements.Count -eq 0 -or -not (Test-AstContainsNode $callElements[0] $paren)) {
+    if (-not (Test-CallOperatorInvokes $CommandAst)) {
         return $false
     }
 
@@ -453,6 +467,11 @@ function Test-InvokedGetCommandName {
             continue
         }
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+            $isSwitch = $element.ParameterName.Equals("Verbose", [System.StringComparison]::OrdinalIgnoreCase) -or
+                $element.ParameterName.Equals("vb", [System.StringComparison]::OrdinalIgnoreCase)
+            if ($isSwitch) {
+                continue
+            }
             $isName = $element.ParameterName.Equals("Name", [System.StringComparison]::OrdinalIgnoreCase)
             $argument = $element.Argument
             $hasSeparateArgument = $null -eq $argument -and
@@ -542,9 +561,10 @@ function Test-WrapperSelectorContains {
     for ($index = 1; $index -lt $Elements.Count; $index++) {
         $element = $Elements[$index]
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
-            $isSelector = Test-ParameterNameIs $element @("FilePath", "PSPath", "Path")
+            $isSelector = Test-ParameterNameIs $element @("FilePath", "PSPath", "Path", "FileP")
             $isEnvironment = Test-ParameterNameIs $element @("Environment")
-            $takesValue = $isSelector -or $isEnvironment -or (Test-ParameterNameIs $element @("ArgumentList", "Args"))
+            $takesValue = $isSelector -or $isEnvironment -or
+                (Test-ParameterNameIs $element @("ArgumentList", "Args", "ProgressAction"))
             $argument = $element.Argument
             $hasSeparateArgument = $null -eq $argument -and
                 ($index + 1) -lt $Elements.Count -and
@@ -569,8 +589,72 @@ function Test-WrapperSelectorContains {
     if ($sawSelector) {
         return $null -ne $selectorArgument -and (Test-SelectedConstantContains $selectorArgument $Expression)
     }
-    if ($sawEnvironment) {
-        return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
+    if (Test-SplatSuppliesFilePath $Elements[0].Parent) {
+        return $false
+    }
+    return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
+}
+
+function Test-SplatSuppliesFilePath {
+    param($CommandAst)
+
+    # Only assignments in the command's own statement list count.
+    # A hashtable inside an uncalled function is a different variable.
+    $names = @()
+    foreach ($element in @($CommandAst.CommandElements)) {
+        if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $element.Splatted) {
+            $names += $element.VariablePath.UserPath
+        }
+    }
+    if ($names.Count -eq 0) {
+        return $false
+    }
+    $block = $CommandAst
+    while ($null -ne $block -and
+        $block -isnot [System.Management.Automation.Language.NamedBlockAst]) {
+        $block = $block.Parent
+    }
+    if ($null -eq $block) {
+        return $false
+    }
+    foreach ($variableName in $names) {
+        $latest = $null
+        foreach ($statement in @($block.Statements)) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
+                $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
+                continue
+            }
+            $left = $statement.Left
+            if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
+                -not $left.VariablePath.UserPath.Equals(
+                    $variableName,
+                    [System.StringComparison]::OrdinalIgnoreCase)) {
+                continue
+            }
+            $latest = $statement
+        }
+        if ($null -eq $latest) {
+            continue
+        }
+        $right = $latest.Right
+        if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) {
+            $right = $right.Expression
+        }
+        if ($right -isnot [System.Management.Automation.Language.HashtableAst]) {
+            continue
+        }
+        foreach ($pair in @($right.KeyValuePairs)) {
+            $key = $pair.Item1
+            if ($key -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                continue
+            }
+            foreach ($selector in @("FilePath", "PSPath", "Path", "FileP")) {
+                if ($key.Value.Equals($selector, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return $true
+                }
+            }
+        }
     }
     return $false
 }
