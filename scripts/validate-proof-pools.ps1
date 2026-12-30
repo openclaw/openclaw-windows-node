@@ -410,10 +410,10 @@ function Test-ConcatenationNamesCommand {
 function Test-InvokedGetCommandName {
     param($CommandAst, $Expression)
 
-    # & (Get-Command ('do' + 'tnet') -CommandType Application) still invokes
-    # that positional name. -Type is the same filter. -ErrorAction does not
-    # replace an explicit -Name. A splat can supply Name, so a positional
-    # path beside a splat is not the command.
+    # & (Get-Command ('do' + 'tnet') -CommandType Application -ErrorAction Stop)
+    # still invokes that positional name. -Type is the same filter.
+    # -ErrorAction does not replace it. A splat can supply Name, so a
+    # positional path beside a splat is not the command.
     if ($CommandAst.GetCommandName() -ne "Get-Command") {
         return $false
     }
@@ -468,10 +468,13 @@ function Test-InvokedGetCommandName {
                     "CommandType",
                     [System.StringComparison]::OrdinalIgnoreCase) -or
                 $element.ParameterName.Equals("Type", [System.StringComparison]::OrdinalIgnoreCase)
+            $isErrorAction = $element.ParameterName.Equals(
+                "ErrorAction",
+                [System.StringComparison]::OrdinalIgnoreCase)
             if ($isName) {
                 $namedArgument = $argument
                 $sawName = $true
-            } elseif (-not $isApplicationFilter) {
+            } elseif (-not $isApplicationFilter -and -not $isErrorAction) {
                 $blockPositional = $true
             }
             continue
