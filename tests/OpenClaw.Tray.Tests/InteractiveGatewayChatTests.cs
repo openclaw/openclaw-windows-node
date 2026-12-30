@@ -1354,6 +1354,64 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
+    // `seq` restarts after a reset, so a new prompt from another client can repeat an earlier day's number.
+    [Fact]
+    public async Task DailyResetInSameSession_PromptFromAnotherClientDoesNotReplaceEarlierPromptWithSameSequence()
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string sessionId = "daily-session";
+        const string source = "fixture-daily-transcript";
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(), token);
+        server.OverrideSessionListRead(_ => new { sessions = new[] { new { key, sessionId, status = "done", hasActiveRun = false } } });
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var yesterday = now - 86_400_000L;
+        object Row(string id, string role, string text, long timestamp, int rawSeq, int seq) => role == "reset"
+            ? new { role = "system", content = text, timestamp, __openclaw = new { kind = "reset", id, seq, transcriptPosition = new { source, rawSeq } } }
+            : new { role, content = text, timestamp, __openclaw = new { id, seq, transcriptPosition = new { source, rawSeq } } };
+        object[] window =
+        [
+            Row("day1-prompt", "user", "Clean up the downloads folder", yesterday, 1, 1),
+            Row("day1-reply", "assistant", "Cleaned up downloads.", yesterday + 1_000, 2, 2),
+            Row("day1-thanks", "user", "Thanks", yesterday + 60_000, 3, 3),
+            Row("day1-done", "assistant", "Any time.", yesterday + 61_000, 4, 4),
+        ];
+        server.OverrideChatRead("chat.history", _ => new { sessionKey = key, sessionId, messages = Volatile.Read(ref window) });
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        using var bridge = new GatewayClientChatBridge(client);
+        await using var provider = new OpenClawChatDataProvider(bridge, null, temp.Combine("tools.json"),
+            temp.Combine("attachments.json"), temp.Combine("last-chat.json"));
+        await client.ConnectAsync();
+        await WaitAsync(() => provider.GetSessionId(key) == sessionId, HistoryMergeTimeout);
+        await provider.LoadAsync();
+        await provider.LoadHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+
+        // The reset keeps yesterday's last reply, so today's first prompt is third, like yesterday's "Thanks".
+        var prompt = Row("day2-prompt", "user", "What changed overnight?", now, 6, 3);
+        var reply = Row("day2-reply", "assistant", "Two files changed.", now + 1_000, 7, 4);
+        Volatile.Write(ref window, [Row("day1-done", "assistant", "Any time.", yesterday + 61_000, 4, 1),
+            Row("day2-reset", "reset", "Reset", now - 1_000, 5, 2), prompt, reply]);
+        var received = new ConcurrentQueue<string?>();
+        client.ChatMessageReceived += (_, message) => received.Enqueue(message.OpenClawId);
+        await server.PublishTranscriptEventAsync("session.message",
+            new { sessionKey = key, sessionId, runId = "other-client-run", messageId = "day2-prompt", messageSeq = 3, message = prompt });
+        await server.PublishTranscriptEventAsync("session.message",
+            new { sessionKey = key, sessionId, runId = "other-client-run", messageId = "day2-reply", messageSeq = 4, message = reply });
+        await WaitAsync(() => received.Contains("day2-reply"), HistoryMergeTimeout);
+
+        async Task<string[]> Messages() => (await provider.LoadAsync()).Timelines[key].Entries
+            .Where(row => row.Kind is ChatTimelineItemKind.User or ChatTimelineItemKind.Assistant).Select(row => row.Text).ToArray();
+        string[] expected = ["Clean up the downloads folder", "Cleaned up downloads.", "Thanks", "Any time.",
+            "What changed overnight?", "Two files changed."];
+        Assert.Equal(expected, await Messages());
+        await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(expected, await Messages());
+        Assert.Empty(server.UnexpectedRequests);
+        await client.DisconnectAsync();
+    }
+
     // A truncated post-reset page leaves earlier-day rows above it; with short earlier-day `seq` values,
     // main already kept them above. The older page holds the kept tail, reset row and early new rows.
     [Theory]
