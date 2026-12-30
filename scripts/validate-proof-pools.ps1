@@ -637,6 +637,11 @@ function Test-WrapperSelectorContains {
     if ($sawArrayFilePath) {
         return $sawArrayTool
     }
+    # A splat whose value is not a hashtable or array does not establish
+    # FilePath. The following document path is not the executable.
+    if (Test-CommandHasUnestablishedSplat $Elements[0].Parent) {
+        return $false
+    }
     return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
 }
 
@@ -659,7 +664,7 @@ function Test-SplatSuppliesFilePath {
     # The nearest assignment for each variable wins, including one before if.
     # A hashtable inside an uncalled function is not in those statement lists.
     foreach ($variableName in $names) {
-        if (Test-VariableSplatSuppliesFilePath $CommandAst $CommandAst $variableName) {
+        if (Test-VariableSplatSuppliesFilePath $CommandAst $variableName) {
             return $true
         }
     }
@@ -837,55 +842,24 @@ function Test-VariableIndexAssigned {
 }
 
 function Test-VariableSplatSuppliesFilePath {
-    param($CommandAst, $StartNode, [string]$VariableName)
+    param($CommandAst, [string]$VariableName)
 
-    $node = $StartNode
-    while ($null -ne $node) {
-        while ($null -ne $node -and
-            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
-            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
-            $node = $node.Parent
-        }
-        if ($null -eq $node) {
-            return $false
-        }
-        $latest = $null
-        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
-            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
-                continue
-            }
-            $left = $statement.Left
-            if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
-                -not $left.VariablePath.UserPath.Equals(
-                    $VariableName,
-                    [System.StringComparison]::OrdinalIgnoreCase)) {
-                continue
-            }
-            $latest = $statement
-        }
-        if ($null -ne $latest) {
-            if (Test-VariableIndexAssigned $CommandAst $VariableName) {
-                return $true
-            }
-            return Test-HashtableSuppliesFilePath $latest.Right
-        }
-        $node = $node.Parent
+    if (Test-VariableIndexAssigned $CommandAst $VariableName) {
+        return $true
     }
-    return $false
+    $value = Resolve-AssignedExpression $CommandAst $VariableName
+    if ($null -eq $value) {
+        return $false
+    }
+    return Test-HashtableSuppliesFilePath $value
 }
 
 function Test-HashtableSuppliesFilePath {
     param($Right)
 
-    if ($Right -is [System.Management.Automation.Language.CommandExpressionAst]) {
-        $Right = $Right.Expression
-    }
     # (@{FilePath='notepad.exe'}) is still the hashtable. Parentheses do not
     # change which argument binds to FilePath.
-    $unwrapped = Get-UnwrappedExpression $Right
-    if ($null -ne $unwrapped) {
-        $Right = $unwrapped
-    }
+    $Right = Expand-StaticExpression $Right
     if ($Right -isnot [System.Management.Automation.Language.HashtableAst]) {
         return $false
     }
@@ -903,20 +877,128 @@ function Test-HashtableSuppliesFilePath {
     return $false
 }
 
+function Expand-StaticExpression {
+    param($Expression)
+
+    # ([string[]]@('notepad.exe')) is still the array. A cast may sit
+    # inside parentheses, and parentheses may sit inside a cast.
+    $node = $Expression
+    for ($hop = 0; $hop -lt 8 -and $null -ne $node; $hop++) {
+        if ($node -is [System.Management.Automation.Language.ConvertExpressionAst]) {
+            $node = $node.Child
+            continue
+        }
+        if ($node -is [System.Management.Automation.Language.CommandExpressionAst]) {
+            $node = $node.Expression
+            continue
+        }
+        $unwrapped = Get-UnwrappedExpression $node
+        if ($null -eq $unwrapped -or
+            ($unwrapped.Extent.StartOffset -eq $node.Extent.StartOffset -and
+                $unwrapped.Extent.EndOffset -eq $node.Extent.EndOffset)) {
+            break
+        }
+        $node = $unwrapped
+    }
+    return $node
+}
+
+function Get-LatestVariableAssignment {
+    param($CommandAst, [string]$VariableName)
+
+    $node = $CommandAst
+    while ($null -ne $node) {
+        while ($null -ne $node -and
+            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
+            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
+            $node = $node.Parent
+        }
+        if ($null -eq $node) {
+            return $null
+        }
+        $latest = $null
+        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
+                continue
+            }
+            $left = $statement.Left
+            if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
+                -not $left.VariablePath.UserPath.Equals(
+                    $VariableName,
+                    [System.StringComparison]::OrdinalIgnoreCase)) {
+                continue
+            }
+            $latest = $statement
+        }
+        if ($null -ne $latest) {
+            return $latest
+        }
+        $node = $node.Parent
+    }
+    return $null
+}
+
+function Resolve-AssignedExpression {
+    param($CommandAst, [string]$VariableName)
+
+    # $launch = $options keeps the hashtable assigned to $options.
+    $name = $VariableName
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    for ($hop = 0; $hop -lt 8; $hop++) {
+        if (-not $seen.Add($name)) {
+            return $null
+        }
+        $assignment = Get-LatestVariableAssignment $CommandAst $name
+        if ($null -eq $assignment) {
+            return $null
+        }
+        $expr = Expand-StaticExpression $assignment.Right
+        if ($expr -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            -not $expr.Splatted) {
+            $name = $expr.VariablePath.UserPath
+            continue
+        }
+        return $expr
+    }
+    return $null
+}
+
+function Test-ExpressionIsEstablishedSplatValue {
+    param($Expression)
+
+    $node = Expand-StaticExpression $Expression
+    if ($null -eq $node) {
+        return $false
+    }
+    if ($node -is [System.Management.Automation.Language.HashtableAst] -or
+        $node -is [System.Management.Automation.Language.ArrayExpressionAst] -or
+        $node -is [System.Management.Automation.Language.ArrayLiteralAst]) {
+        return $true
+    }
+    return $node -is [System.Management.Automation.Language.UnaryExpressionAst] -and
+        $node.Operator -eq [System.Management.Automation.Language.TokenKind]::Comma
+}
+
+function Test-CommandHasUnestablishedSplat {
+    param($CommandAst)
+
+    foreach ($element in @($CommandAst.CommandElements)) {
+        if ($element -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
+            -not $element.Splatted) {
+            continue
+        }
+        $value = Resolve-AssignedExpression $CommandAst $element.VariablePath.UserPath
+        if (-not (Test-ExpressionIsEstablishedSplatValue $value)) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Get-FirstArrayElementExpression {
     param($ArrayAst)
 
-    # [string[]]@('notepad.exe') and (@('notepad.exe')) are still the array.
-    while ($ArrayAst -is [System.Management.Automation.Language.ConvertExpressionAst]) {
-        $ArrayAst = $ArrayAst.Child
-    }
-    if ($ArrayAst -is [System.Management.Automation.Language.CommandExpressionAst]) {
-        $ArrayAst = $ArrayAst.Expression
-    }
-    $unwrapped = Get-UnwrappedExpression $ArrayAst
-    if ($null -ne $unwrapped) {
-        $ArrayAst = $unwrapped
-    }
+    $ArrayAst = Expand-StaticExpression $ArrayAst
 
     # , 'notepad.exe' is a one-element array, the same binding as @('notepad.exe').
     if ($ArrayAst -is [System.Management.Automation.Language.UnaryExpressionAst] -and
@@ -978,11 +1060,7 @@ function Test-ArraySplatNamesTestTool {
             $latest = $statement
         }
         if ($null -ne $latest) {
-            $right = $latest.Right
-            if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) {
-                $right = $right.Expression
-            }
-            $element = Get-FirstArrayElementExpression $right
+            $element = Get-FirstArrayElementExpression (Resolve-AssignedExpression $CommandAst $VariableName)
             if ($null -eq $element) {
                 return $null
             }
