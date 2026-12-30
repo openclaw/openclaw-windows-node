@@ -560,6 +560,7 @@ function Get-WrapperParameterRole {
         "RedirectStandardOutput", "RSO", "RedirectStandardError", "RSE",
         "RedirectStandardInput", "RSI", "ErrorVariable", "ev",
         "WarningVariable", "wv", "OutVariable", "ov",
+        "InformationVariable", "iv",
         "ErrorAction", "ea", "WindowStyle", "Environment")
     $selectorHits = @($selectors | Where-Object {
         $_.StartsWith($written, [System.StringComparison]::OrdinalIgnoreCase)
@@ -628,6 +629,11 @@ function Test-WrapperSelectorContains {
 
     if ($sawSelector) {
         return $null -ne $selectorArgument -and (Test-SelectedConstantContains $selectorArgument $Expression)
+    }
+    # A branch that can still assign FilePath leaves the executable unknown.
+    # The following path is an argument when that assignment runs.
+    if (Test-SplattedFilePathIsUnresolved $Elements[0].Parent) {
+        return $false
     }
     $splatExecutable = Get-SplatExecutableExpression $Elements[0].Parent
     if ($null -ne $splatExecutable) {
@@ -856,10 +862,152 @@ function Get-HashtableFilePathExpression {
     return $null
 }
 
-function Test-HashtableSuppliesFilePath {
-    param($Right)
+function Test-AssignmentSuppliesBoundFilePath {
+    param($Statement, $Holders)
 
-    return $null -ne (Get-HashtableFilePathExpression $Right)
+    if ($Statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
+        return $false
+    }
+    foreach ($holder in @($Holders)) {
+        if ($Statement.Extent.StartOffset -le $holder.Offset) {
+            continue
+        }
+        if (Test-AssignmentWritesFilePath $Statement $holder.Name) {
+            return $true
+        }
+        $left = $Statement.Left
+        if ($left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $left.VariablePath.UserPath.Equals(
+                $holder.Name,
+                [System.StringComparison]::OrdinalIgnoreCase) -and
+            $null -ne (Get-HashtableFilePathExpression $Statement.Right)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-StatementsSupplyBoundFilePath {
+    param($Statements, $Holders)
+
+    foreach ($statement in @($Statements)) {
+        if (Test-AssignmentSuppliesBoundFilePath $statement $Holders) {
+            return $true
+        }
+        if ($statement -isnot [System.Management.Automation.Language.IfStatementAst]) {
+            continue
+        }
+        foreach ($clause in @($statement.Clauses)) {
+            $conditionValue = Get-ConstantConditionValue $clause.Item1
+            if ($conditionValue -eq $false) {
+                continue
+            }
+            $body = $clause.Item2
+            if ($null -ne $body -and
+                (Test-StatementsSupplyBoundFilePath $body.Statements $Holders)) {
+                return $true
+            }
+            if ($conditionValue -eq $true) {
+                break
+            }
+        }
+    }
+    return $false
+}
+
+function Test-UnknownBranchSuppliesFilePath {
+    param($CommandAst, $Holders, [int]$LatestWriteOffset)
+
+    # A constant true arm is already in scope. A constant false arm is not.
+    # Any other arm can still write FilePath, so the executable is unknown.
+    $node = $CommandAst
+    while ($null -ne $node) {
+        while ($null -ne $node -and
+            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
+            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
+            $node = $node.Parent
+        }
+        if ($null -eq $node) {
+            return $false
+        }
+        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
+            if ($statement -isnot [System.Management.Automation.Language.IfStatementAst]) {
+                continue
+            }
+            if ($statement.Extent.EndOffset -le $LatestWriteOffset) {
+                continue
+            }
+            $containsCommand = $false
+            foreach ($clause in @($statement.Clauses)) {
+                $body = $clause.Item2
+                if ($null -ne $body -and (Test-ExtentContainsCommand $body.Extent $CommandAst)) {
+                    $containsCommand = $true
+                    break
+                }
+            }
+            if (-not $containsCommand -and $null -ne $statement.ElseClause -and
+                (Test-ExtentContainsCommand $statement.ElseClause.Extent $CommandAst)) {
+                $containsCommand = $true
+            }
+            if ($containsCommand) {
+                continue
+            }
+            $blockedByUnknown = $false
+            foreach ($clause in @($statement.Clauses)) {
+                if ($blockedByUnknown) {
+                    continue
+                }
+                $conditionValue = Get-ConstantConditionValue $clause.Item1
+                if ($conditionValue -eq $false) {
+                    continue
+                }
+                if ($conditionValue -eq $true) {
+                    break
+                }
+                $blockedByUnknown = $true
+                $body = $clause.Item2
+                if ($null -ne $body -and
+                    (Test-StatementsSupplyBoundFilePath $body.Statements $Holders)) {
+                    return $true
+                }
+            }
+            if ($blockedByUnknown -and $null -ne $statement.ElseClause -and
+                (Test-StatementsSupplyBoundFilePath $statement.ElseClause.Statements $Holders)) {
+                return $true
+            }
+        }
+        $node = $node.Parent
+    }
+    return $false
+}
+
+function Test-SplattedFilePathIsUnresolved {
+    param($CommandAst)
+
+    if ($null -eq $CommandAst) {
+        return $false
+    }
+    foreach ($element in @($CommandAst.CommandElements)) {
+        if ($element -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
+            -not $element.Splatted) {
+            continue
+        }
+        $binding = Resolve-AssignedExpression $CommandAst $element.VariablePath.UserPath
+        if ($null -eq $binding) {
+            continue
+        }
+        $latest = -1
+        foreach ($holder in @($binding.Holders)) {
+            $write = Get-LatestFilePathWriteValue $CommandAst $holder.Name $holder.Offset
+            if ($null -ne $write -and $write.Offset -gt $latest) {
+                $latest = $write.Offset
+            }
+        }
+        if (Test-UnknownBranchSuppliesFilePath $CommandAst $binding.Holders $latest) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function Get-LatestFilePathWriteValue {
@@ -922,43 +1070,59 @@ function Get-SplatExecutableExpression {
 
     # The latest FilePath write wins, including a write through another name
     # for the same map. The first positional array is FilePath. A later array
-    # is ArgumentList.
+    # is ArgumentList, as is an array after a plain positional argument.
     $namedFilePath = $null
     $namedOffset = -1
     $arrayElement = $null
-    foreach ($element in @($CommandAst.CommandElements)) {
-        if ($element -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
-            -not $element.Splatted) {
-            continue
-        }
-        $binding = Resolve-AssignedExpression $CommandAst $element.VariablePath.UserPath
-        if ($null -eq $binding) {
-            continue
-        }
-        $effective = $null
-        $effectiveOffset = -1
-        foreach ($holder in @($binding.Holders)) {
-            $write = Get-LatestFilePathWriteValue $CommandAst $holder.Name $holder.Offset
-            if ($null -ne $write -and $write.Offset -gt $effectiveOffset) {
-                $effective = $write.Value
-                $effectiveOffset = $write.Offset
+    $sawPositional = $false
+    $elements = @($CommandAst.CommandElements)
+    for ($index = 1; $index -lt $elements.Count; $index++) {
+        $element = $elements[$index]
+        if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+            $role = Get-WrapperParameterRole $element
+            $argument = $element.Argument
+            $hasSeparateArgument = $null -eq $argument -and
+                ($index + 1) -lt $elements.Count -and
+                $elements[$index + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]
+            if (($role -eq "Selector" -or $role -eq "Value") -and
+                $hasSeparateArgument) {
+                $index++
             }
-        }
-        if ($null -eq $effective) {
-            $effective = Get-HashtableFilePathExpression $binding.Expression
-            $effectiveOffset = 0
-        }
-        if ($null -ne $effective -and $effectiveOffset -ge $namedOffset) {
-            $namedFilePath = $effective
-            $namedOffset = $effectiveOffset
             continue
         }
-        if ($null -eq $namedFilePath -and $null -eq $arrayElement) {
-            $candidate = Get-FirstArrayElementExpression $binding.Expression
-            if ($null -ne $candidate) {
-                $arrayElement = $candidate
+        if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $element.Splatted) {
+            $binding = Resolve-AssignedExpression $CommandAst $element.VariablePath.UserPath
+            if ($null -eq $binding) {
+                continue
             }
+            $effective = $null
+            $effectiveOffset = -1
+            foreach ($holder in @($binding.Holders)) {
+                $write = Get-LatestFilePathWriteValue $CommandAst $holder.Name $holder.Offset
+                if ($null -ne $write -and $write.Offset -gt $effectiveOffset) {
+                    $effective = $write.Value
+                    $effectiveOffset = $write.Offset
+                }
+            }
+            if ($null -eq $effective) {
+                $effective = Get-HashtableFilePathExpression $binding.Expression
+                $effectiveOffset = 0
+            }
+            if ($null -ne $effective -and $effectiveOffset -ge $namedOffset) {
+                $namedFilePath = $effective
+                $namedOffset = $effectiveOffset
+                continue
+            }
+            if (-not $sawPositional -and $null -eq $namedFilePath -and $null -eq $arrayElement) {
+                $candidate = Get-FirstArrayElementExpression $binding.Expression
+                if ($null -ne $candidate) {
+                    $arrayElement = $candidate
+                }
+            }
+            continue
         }
+        $sawPositional = $true
     }
     if ($null -ne $namedFilePath) {
         return $namedFilePath
@@ -986,6 +1150,9 @@ function Test-ScriptSplatExecutableContains {
             }
         }
         if ($hasExplicitSelector) {
+            continue
+        }
+        if (Test-SplattedFilePathIsUnresolved $command) {
             continue
         }
         $executable = Get-SplatExecutableExpression $command
