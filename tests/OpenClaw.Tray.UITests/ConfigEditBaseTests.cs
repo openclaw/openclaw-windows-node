@@ -322,6 +322,69 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Theory]
+    [InlineData("talk.realtime", "Instructions", "Model",
+        """{"talk":{"realtime":{"instructions":"Speak slowly.\n\nNever read links aloud.","model":"demo"}}}""")]
+    [InlineData("talk.realtime", "Instructions", "Model",
+        """{"talk":{"realtime":{"instructions":"Speak slowly.\r\n\r\nNever read links aloud.","model":"demo"}}}""")]
+    [InlineData("channels.telegram.groups", "System Prompt", "Agent Id",
+        """{"channels":{"telegram":{"groups":{"-1001":{"topics":{"7":{"systemPrompt":"Speak slowly.\n\nNever read links aloud.","agentId":"demo"}}}}}}}""")]
+    public async Task TextWithLineBreaksIsShownWholeAndSavedWithTheSameLineBreaks(
+        string section, string label, string otherLabel, string config)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{
+                      "talk":{"type":"object","properties":{"realtime":{"type":"object","properties":{
+                        "instructions":{"type":"string"},"model":{"type":"string"}}}}},
+                      "channels":{"type":"object","properties":{"telegram":{"type":"object","properties":{
+                        "groups":{"type":"object","additionalProperties":{"type":"object"}}}}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                using var response = JsonDocument.Parse($$"""{"hash":"h","parsed":{{config}}}""");
+                page.UpdateConfig(response.RootElement);
+                await ShowDetail(page, section, section.Split('.').Aggregate(
+                    response.RootElement.GetProperty("parsed"), (element, name) => element.GetProperty(name)));
+
+                async Task<TextBox> FindBox(string header)
+                {
+                    Detail(page).UpdateLayout();
+                    await ui.YieldToRenderAsync();
+                    return TestSupport.FindDescendants<TextBox>(Detail(page)).Single(box => Equals(box.Header, header));
+                }
+
+                async Task EditAndSave(TextBox box, string from, string to)
+                {
+                    box.Text = box.Text.Replace(from, to, StringComparison.Ordinal);
+                    await TestSupport.WaitForRenderedConditionAsync(
+                        () => Pending(page).Values.OfType<string>().Any(value => value.Contains(to, StringComparison.Ordinal)),
+                        "the edited field to be staged");
+                    await Save(page);
+                    config = config.Replace(from, to, StringComparison.Ordinal);
+                    using var expected = JsonDocument.Parse(config);
+                    var sent = gateway.Patches[^1].Config;
+                    Assert.True(JsonElement.DeepEquals(expected.RootElement, sent), sent.GetRawText());
+                }
+
+                var text = await FindBox(label);
+                Assert.Equal("Speak slowly.\n\nNever read links aloud.", text.Text.ReplaceLineEndings("\n"));
+                Assert.Empty(Pending(page));
+                await EditAndSave(await FindBox(otherLabel), "demo", "other");
+                await EditAndSave(await FindBox(label), "slowly", "clearly");
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
     [Fact]
     public async Task RemovingAnIdKeyedEntryFromAListWithAHiddenTokenSavesWithoutAPush()
     {
