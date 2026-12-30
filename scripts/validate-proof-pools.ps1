@@ -411,7 +411,8 @@ function Test-InvokedGetCommandName {
     param($CommandAst, $Expression)
 
     # & (Get-Command ('do' + 'tnet')) invokes the concatenated name.
-    # A named parameter other than Name is not that command name.
+    # A splat or another named parameter can supply Name, so the positional
+    # value is not the command.
     if ($CommandAst.GetCommandName() -ne "Get-Command") {
         return $false
     }
@@ -441,7 +442,12 @@ function Test-InvokedGetCommandName {
     $elements = @($CommandAst.CommandElements)
     $positional = $null
     for ($index = 1; $index -lt $elements.Count; $index++) {
-        if ($elements[$index] -is [System.Management.Automation.Language.CommandParameterAst]) {
+        $element = $elements[$index]
+        if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $element.Splatted) {
+            return $false
+        }
+        if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
             return $false
         }
         if ($null -eq $positional) {

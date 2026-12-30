@@ -456,6 +456,7 @@ try {
         "Start-Process -FilePath:('vs' + 'test.console.exe')",
         '$launch = @{FilePath=''notepad.exe''}; Start-Process -FilePath (''vs'' + ''test.console.exe'') @launch',
         "& ('vs' + 'test.exe')",
+        "& (Get-Command ('do'+'tnet')) test",
         'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
@@ -474,6 +475,7 @@ try {
     $ordinaryHostCommands = @(
         "Get-Command signtool.exe",
         "& (Get-Date)",
+        '$lookup = @{ Name = ''Get-Item'' }; & (Get-Command @lookup (''C:\artifacts\vs'' + ''test.console.log''))',
         "Write-Output ('file'+'name')",
         "Get-Item -LiteralPath 'C:\artifacts\MS+Build.log'",
         'Get-Item -LiteralPath "C:\artifacts\VSTest''+''.console.log"',
@@ -653,17 +655,6 @@ try {
     Assert-RejectedByAllModes `
         -Name "invalid-case project-build output option" `
         -TestInventoryPath $invalidCaseProjectBuildPath `
-        -TestSchemaPath $schemaPath `
-        -ExpectedMessage "must use kind 'proof-test' instead of invoking dotnet directly"
-
-    $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
-    $inventory.pools[2].authoritativeCommands[0].command =
-        "& (Get-Command ('do'+'tnet')) test"
-    $concatenatedDotnetPath = Join-Path $tempRoot "concatenated-dotnet.json"
-    Write-JsonFile -Value $inventory -Path $concatenatedDotnetPath
-    Assert-RejectedByAllModes `
-        -Name "concatenated dotnet call" `
-        -TestInventoryPath $concatenatedDotnetPath `
         -TestSchemaPath $schemaPath `
         -ExpectedMessage "must use kind 'proof-test' instead of invoking dotnet directly"
 
