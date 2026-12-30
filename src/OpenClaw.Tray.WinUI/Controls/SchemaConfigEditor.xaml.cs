@@ -359,20 +359,31 @@ public sealed partial class SchemaConfigEditor : UserControl
     private UIElement RenderStringField(string path, string label,
         JsonElement config, Action<object?> onChanged)
     {
-        var textBox = new TextBox { Header = label, HorizontalAlignment = HorizontalAlignment.Stretch };
-        if (config.ValueKind == JsonValueKind.String)
-            textBox.Text = config.GetString() ?? "";
-        else if (config.ValueKind != JsonValueKind.Undefined
-                 && config.ValueKind != JsonValueKind.Null)
-            textBox.Text = config.ToString();
+        var textBox = CreateTextBox(label, config.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? "" : config.ToString());
 
         textBox.TextChanged += (s, e) =>
         {
             if (_loading) return;
-            onChanged(textBox.Text);
+            onChanged(ReadText(textBox));
         };
         return textBox;
     }
+
+    private static TextBox CreateTextBox(string label, string text)
+    {
+        var hasLineBreaks = text.Contains('\n') || text.Contains('\r');
+        return new TextBox
+        {
+            Header = label,
+            AcceptsReturn = hasLineBreaks,
+            TextWrapping = hasLineBreaks ? TextWrapping.Wrap : TextWrapping.NoWrap,
+            Text = text,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+    }
+
+    // TextBox.Text reports every line break as '\r'; stored config uses '\n'.
+    private static string ReadText(TextBox textBox) => textBox.Text.Replace('\r', '\n');
 
     private UIElement RenderSensitiveField(string path, string label,
         JsonElement config, Action<object?> onChanged)
@@ -1054,11 +1065,11 @@ public sealed partial class SchemaConfigEditor : UserControl
                     }
                     else
                     {
-                        var textBox = new TextBox { Header = GetLabel(childPath, prop.Name), Text = value.GetString() ?? "", HorizontalAlignment = HorizontalAlignment.Stretch };
+                        var textBox = CreateTextBox(GetLabel(childPath, prop.Name), value.GetString() ?? "");
                         textBox.TextChanged += (s, e) =>
                         {
                             if (_loading) return;
-                            _changes[childPath] = textBox.Text;
+                            _changes[childPath] = ReadText(textBox);
                             ConfigChanged?.Invoke(this, new SchemaConfigChangedEventArgs(GetChanges(), GetValidationErrors()));
                         };
                         parent.Children.Add(textBox);
