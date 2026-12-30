@@ -2,12 +2,14 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using OpenClaw.Shared;
 using OpenClawTray.Controls;
 using OpenClawTray.Pages;
+using static OpenClaw.Tray.UITests.TestSupport;
 
 namespace OpenClaw.Tray.UITests;
 
@@ -546,6 +548,115 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Theory]
+    [InlineData("a.providers", "https://alpha.example.test", "https://edited.example.test")]
+    [InlineData("a.mappings", "/first", "/edited")]
+    [InlineData("a.note", "stored note", "edited note")]
+    public async Task JsonBoxesShowTheWholeStoredValueAndASaveChangesOnlyTheEditedField(
+        string field, string stored, string edited)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{"a":{"type":"object","properties":{
+                      "providers":{"type":"object"},
+                      "mappings":{"type":"array","items":{"type":"object"}},
+                      "note":{"type":"string"}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                const string config = """
+                    {"a":{
+                      "providers":{
+                        "alpha":{"baseUrl":"https://alpha.example.test","apiKey":"__OPENCLAW_REDACTED__","models":[{"id":"m1"},{"id":"m2"}]},
+                        "beta":{"baseUrl":"https://beta.example.test","apiKey":"__OPENCLAW_REDACTED__"}},
+                      "mappings":[
+                        {"id":"one","path":"/first","token":"__OPENCLAW_REDACTED__"},
+                        {"id":"two","path":"/second","token":"__OPENCLAW_REDACTED__"}],
+                      "note":"stored note"},
+                     "b":{"untouched":[1,2]}}
+                    """;
+                using var response = JsonDocument.Parse($$"""{"hash":"h","parsed":{{config}}}""");
+                page.UpdateConfig(response.RootElement);
+                var section = response.RootElement.GetProperty("parsed").GetProperty("a");
+                await ShowDetail(page, "a", section);
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+
+                Assert.Equal(Indented(section.GetProperty("providers")), ShownText(page, "providers"));
+                Assert.Equal(Indented(section.GetProperty("mappings")), ShownText(page, "mappings"));
+                Assert.Empty(Pending(page));
+                Assert.Empty(Assert.Single(Detail(page).Children.OfType<SchemaConfigEditor>()).GetValidationErrors());
+
+                var box = FieldBox(page, field["a.".Length..]);
+                box.Text = box.Text.Replace(stored, edited, StringComparison.Ordinal);
+                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the edited field to be staged");
+                Assert.Equal([field], Pending(page).Keys.Cast<string>());
+                await Save(page);
+
+                var patch = Assert.Single(gateway.Patches);
+                using var expected = JsonDocument.Parse(config.Replace(stored, edited, StringComparison.Ordinal));
+                Assert.True(JsonElement.DeepEquals(expected.RootElement, patch.Config), patch.Config.GetRawText());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task AReadOnlyListStaysWholeAfterAnotherFieldInItsSectionIsEdited()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                UseGateway(page);
+                using var schema = JsonDocument.Parse("""{"type":"object","properties":{"a":{"type":"object"}}}""");
+                page.UpdateConfigSchema(schema.RootElement);
+                using var config = JsonDocument.Parse("""{"hash":"h","parsed":{"a":{"note":"old","list":[{"id":"m1"},{"id":"m2"}]}}}""");
+                page.UpdateConfig(config.RootElement);
+                await ShowDetail(page, "a", config.RootElement.GetProperty("parsed").GetProperty("a"));
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+
+                FindDescendants<TextBox>(Detail(page)).Single(box => !box.IsReadOnly).Text = "new";
+                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the edited field to be staged");
+                page.UpdateConfig(config.RootElement);
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+
+                var list = FindDescendants<TextBox>(Detail(page)).Single(box => box.IsReadOnly);
+                using var shown = JsonDocument.Parse(list.Text);
+                Assert.Equal(["m1", "m2"], shown.RootElement.EnumerateArray().Select(entry => entry.GetProperty("id").GetString()));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private static TextBox FieldBox(ConfigPage page, string field)
+    {
+        var control = FindDescendants<FrameworkElement>(Detail(page))
+            .Single(element => AutomationProperties.GetAutomationId(element) == $"ConfigField:{field}");
+        return control as TextBox ?? Assert.Single(FindDescendants<TextBox>(control));
+    }
+
+    private static string ShownText(ConfigPage page, string field) => FieldBox(page, field).Text.ReplaceLineEndings("\n");
+
+    private static string Indented(JsonElement value) =>
+        JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }).ReplaceLineEndings("\n");
     private static void ClearSaveBase(ConfigPage page)
     {
         var field = typeof(ConfigPage).GetField("_editSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)!;
