@@ -371,19 +371,21 @@ public sealed partial class SchemaConfigEditor : UserControl
 
     private static TextBox CreateTextBox(string label, string text)
     {
-        var hasLineBreaks = text.Contains('\n') || text.Contains('\r');
+        var lineBreak = text.Contains("\r\n") ? "\r\n" : text.Contains('\r') ? "\r" : "\n";
+        var hasLineBreaks = text.Contains(lineBreak);
         return new TextBox
         {
             Header = label,
             AcceptsReturn = hasLineBreaks,
             TextWrapping = hasLineBreaks ? TextWrapping.Wrap : TextWrapping.NoWrap,
             Text = text,
+            Tag = lineBreak,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
     }
 
-    // TextBox.Text reports every line break as '\r'; stored config uses '\n'.
-    private static string ReadText(TextBox textBox) => textBox.Text.Replace('\r', '\n');
+    // TextBox.Text reports every line break as '\r', so restore the kind that was stored.
+    private static string ReadText(TextBox textBox) => textBox.Text.Replace("\r", (string)textBox.Tag);
 
     private UIElement RenderSensitiveField(string path, string label,
         JsonElement config, Action<object?> onChanged)

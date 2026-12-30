@@ -321,11 +321,14 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
     }
 
     [Theory]
-    [InlineData("talk.realtime", "Instructions",
+    [InlineData("talk.realtime", "Instructions", "Model",
         """{"talk":{"realtime":{"instructions":"Speak slowly.\n\nNever read links aloud.","model":"demo"}}}""")]
-    [InlineData("channels.whatsapp.groups", "System Prompt",
-        """{"channels":{"whatsapp":{"groups":{"one":{"systemPrompt":"Speak slowly.\n\nNever read links aloud.","model":"demo"}}}}}""")]
-    public async Task TextWithLineBreaksIsShownWholeAndSavedWithTheSameLineBreaks(string section, string label, string config)
+    [InlineData("talk.realtime", "Instructions", "Model",
+        """{"talk":{"realtime":{"instructions":"Speak slowly.\r\n\r\nNever read links aloud.","model":"demo"}}}""")]
+    [InlineData("channels.telegram.groups", "System Prompt", "Agent Id",
+        """{"channels":{"telegram":{"groups":{"-1001":{"topics":{"7":{"systemPrompt":"Speak slowly.\n\nNever read links aloud.","agentId":"demo"}}}}}}}""")]
+    public async Task TextWithLineBreaksIsShownWholeAndSavedWithTheSameLineBreaks(
+        string section, string label, string otherLabel, string config)
     {
         await ui.RunOnUIAsync(async () =>
         {
@@ -339,7 +342,7 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
                     {"type":"object","properties":{
                       "talk":{"type":"object","properties":{"realtime":{"type":"object","properties":{
                         "instructions":{"type":"string"},"model":{"type":"string"}}}}},
-                      "channels":{"type":"object","properties":{"whatsapp":{"type":"object","properties":{
+                      "channels":{"type":"object","properties":{"telegram":{"type":"object","properties":{
                         "groups":{"type":"object","additionalProperties":{"type":"object"}}}}}}}}
                     """);
                 page.UpdateConfigSchema(schema.RootElement);
@@ -371,7 +374,7 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
                 var text = await FindBox(label);
                 Assert.Equal("Speak slowly.\n\nNever read links aloud.", text.Text.ReplaceLineEndings("\n"));
                 Assert.Empty(Pending(page));
-                await EditAndSave(await FindBox("Model"), "demo", "other");
+                await EditAndSave(await FindBox(otherLabel), "demo", "other");
                 await EditAndSave(await FindBox(label), "slowly", "clearly");
             }
             finally
