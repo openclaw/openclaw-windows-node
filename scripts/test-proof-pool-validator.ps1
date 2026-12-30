@@ -455,6 +455,7 @@ try {
         "& Start-Process -FilePath ('vs' + 'test.console.exe')",
         "Start-Process -FilePath:('vs' + 'test.console.exe')",
         '$launch = @{FilePath=''notepad.exe''}; Start-Process -FilePath (''vs'' + ''test.console.exe'') @launch',
+        '$launch = @{Wait=$true}; Start-Process (''vs'' + ''test.console.exe'') @launch',
         "Start-Process -PSPath ('vs' + 'test.console.exe')",
         "Start-Process -FileP ('vs' + 'test.console.exe')",
         "Start-Process -Wait ('do' + 'tnet.exe')",

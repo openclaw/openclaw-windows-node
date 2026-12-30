@@ -420,6 +420,95 @@ function Get-UnwrappedExpression {
     return $node
 }
 
+function Get-SelectorParameterNames {
+    param([string]$CommandName)
+
+    $names = @()
+    foreach ($entry in @(Get-CommandParameterCatalog $CommandName)) {
+        if ($entry.Name -notin @("FilePath", "Name")) {
+            continue
+        }
+        $names += $entry.Name
+        $names += @($entry.Aliases)
+    }
+    return $names
+}
+
+function Get-HashtableKeyNames {
+    param($Hashtable)
+
+    $names = @()
+    foreach ($pair in @($Hashtable.KeyValuePairs)) {
+        $key = $pair.Item1
+        if ($key -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+            $names += $key.Value
+        }
+    }
+    return $names
+}
+
+function Test-SplatHidesPositionalSelector {
+    param($CommandAst, [string]$CommandName)
+
+    # A visible splat binds the executable only when one of its keys is the
+    # selector. @{Wait=$true} leaves the positional expression as FilePath.
+    # A splat whose hashtable is not visible can still bind FilePath.
+    $selectorNames = @(Get-SelectorParameterNames $CommandName)
+    $splattedNames = @()
+    foreach ($element in @($CommandAst.CommandElements)) {
+        if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $element.Splatted) {
+            $splattedNames += $element.VariablePath.UserPath
+        }
+    }
+    if ($splattedNames.Count -eq 0) {
+        return $false
+    }
+
+    $root = $CommandAst
+    while ($null -ne $root.Parent) {
+        $root = $root.Parent
+    }
+    $hide = $false
+    foreach ($variableName in $splattedNames) {
+        $latest = $null
+        foreach ($assignment in @($root.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst]
+        }, $true))) {
+            if ($assignment.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
+                continue
+            }
+            $left = $assignment.Left
+            if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst]) {
+                continue
+            }
+            if (-not $left.VariablePath.UserPath.Equals($variableName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                continue
+            }
+            $latest = $assignment
+        }
+        $right = $null
+        if ($null -ne $latest) {
+            $right = $latest.Right
+            if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) {
+                $right = $right.Expression
+            }
+        }
+        if ($right -isnot [System.Management.Automation.Language.HashtableAst]) {
+            return $true
+        }
+        foreach ($key in @(Get-HashtableKeyNames $right)) {
+            foreach ($selector in $selectorNames) {
+                if ($key.Equals($selector, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $hide = $true
+                }
+            }
+        }
+    }
+    return $hide
+}
+
 function Test-WrapperSelectorContains {
     param($CommandName, $Elements, $Expression)
 
@@ -441,16 +530,7 @@ function Test-WrapperSelectorContains {
         }
     }
 
-    # @launch can bind FilePath. The positional value is then ArgumentList,
-    # so a splat hides which argument names the tool.
-    $selectorHiddenBySplat = $false
-    foreach ($element in $Elements) {
-        if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
-            $element.Splatted) {
-            $selectorHiddenBySplat = $true
-            break
-        }
-    }
+    $selectorHiddenBySplat = Test-SplatHidesPositionalSelector $Elements[0].Parent $CommandName
 
     $boundToParameter = $false
     $boundSelectsTool = $false
