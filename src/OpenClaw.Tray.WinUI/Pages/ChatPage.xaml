@@ -132,7 +132,9 @@
                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
                 <TextBlock x:Name="ErrorText" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                            FontFamily="Consolas" Style="{StaticResource CaptionTextBlockStyle}"/>
-                <Button x:Uid="WebChatOpenBrowserButton" Content="Open in Browser Instead" Click="OnPopout" HorizontalAlignment="Left"/>
+                <Button x:Name="ErrorOpenBrowserButton" x:Uid="WebChatOpenBrowserButton" Content="Open in Browser Instead" Click="OnPopout" HorizontalAlignment="Left"/>
+                <Button x:Name="ErrorOpenConnectionButton" x:Uid="WorkspaceShell_OpenConnection" Content="Open Connection"
+                        Visibility="Collapsed" Click="OnWorkspaceOpenConnection" HorizontalAlignment="Left"/>
             </StackPanel>
         </ScrollViewer>
     </Grid>

@@ -1078,6 +1078,8 @@ public sealed partial class ChatPage : Page
         _chatUrl = credential is { IsBootstrapToken: false }
             ? ChatSurfaceResolver.BuildChatUrl(credential.GatewayUrl, credential.Token)
             : null;
+        ErrorOpenBrowserButton.Visibility = _chatUrl is null ? Visibility.Collapsed : Visibility.Visible;
+        ErrorOpenConnectionButton.Visibility = _chatUrl is null ? Visibility.Visible : Visibility.Collapsed;
         ShowWebViewSurface(credential);
     }
 
