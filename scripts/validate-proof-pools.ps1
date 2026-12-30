@@ -679,9 +679,12 @@ function Test-ExtentContainsCommand {
 function Test-ConstantComparisonValue {
     param($Node)
 
-    # 1 -eq 2 is false. A comparison with a variable is not established.
-    if ($Node -isnot [System.Management.Automation.Language.BinaryExpressionAst] -or
-        $Node.Operator -ne [System.Management.Automation.Language.TokenKind]::Ieq) {
+    # 1 -eq 2 is false. 1 -ne 2 is true. A comparison with a variable is not established.
+    $isEqual = $Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+        $Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Ieq
+    $isNotEqual = $Node -is [System.Management.Automation.Language.BinaryExpressionAst] -and
+        $Node.Operator -eq [System.Management.Automation.Language.TokenKind]::Ine
+    if (-not $isEqual -and -not $isNotEqual) {
         return $null
     }
     $leftNode = Get-UnwrappedExpression $Node.Left
@@ -693,7 +696,11 @@ function Test-ConstantComparisonValue {
     if (-not $leftIsConstant -or -not $rightIsConstant) {
         return $null
     }
-    return ($leftNode.Value -eq $rightNode.Value)
+    $equal = ($leftNode.Value -eq $rightNode.Value)
+    if ($isNotEqual) {
+        return -not $equal
+    }
+    return $equal
 }
 
 function Get-ConstantConditionValue {
@@ -884,6 +891,15 @@ function Test-HashtableSuppliesFilePath {
 
 function Get-FirstArrayElementExpression {
     param($ArrayAst)
+
+    # (@('notepad.exe')) is still the array. Parentheses do not change FilePath.
+    if ($ArrayAst -is [System.Management.Automation.Language.CommandExpressionAst]) {
+        $ArrayAst = $ArrayAst.Expression
+    }
+    $unwrapped = Get-UnwrappedExpression $ArrayAst
+    if ($null -ne $unwrapped) {
+        $ArrayAst = $unwrapped
+    }
 
     # , 'notepad.exe' is a one-element array, the same binding as @('notepad.exe').
     if ($ArrayAst -is [System.Management.Automation.Language.UnaryExpressionAst] -and
