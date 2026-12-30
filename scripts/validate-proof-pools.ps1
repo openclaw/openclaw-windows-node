@@ -468,7 +468,9 @@ function Test-InvokedGetCommandName {
         }
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
             $isSwitch = $element.ParameterName.Equals("Verbose", [System.StringComparison]::OrdinalIgnoreCase) -or
-                $element.ParameterName.Equals("vb", [System.StringComparison]::OrdinalIgnoreCase)
+                $element.ParameterName.Equals("vb", [System.StringComparison]::OrdinalIgnoreCase) -or
+                $element.ParameterName.Equals("Debug", [System.StringComparison]::OrdinalIgnoreCase) -or
+                $element.ParameterName.Equals("db", [System.StringComparison]::OrdinalIgnoreCase)
             if ($isSwitch) {
                 continue
             }
@@ -564,7 +566,9 @@ function Test-WrapperSelectorContains {
             $isSelector = Test-ParameterNameIs $element @("FilePath", "PSPath", "Path", "FileP")
             $isEnvironment = Test-ParameterNameIs $element @("Environment")
             $takesValue = $isSelector -or $isEnvironment -or
-                (Test-ParameterNameIs $element @("ArgumentList", "Args", "ProgressAction", "WorkingDirectory", "WD"))
+                (Test-ParameterNameIs $element @(
+                    "ArgumentList", "Args", "ProgressAction", "WorkingDirectory", "WD",
+                    "RedirectStandardOutput", "RedirectStandardError", "RedirectStandardInput"))
             $argument = $element.Argument
             $hasSeparateArgument = $null -eq $argument -and
                 ($index + 1) -lt $Elements.Count -and
@@ -610,50 +614,61 @@ function Test-SplatSuppliesFilePath {
     if ($names.Count -eq 0) {
         return $false
     }
-    $block = $CommandAst
-    while ($null -ne $block -and
-        $block -isnot [System.Management.Automation.Language.NamedBlockAst] -and
-        $block -isnot [System.Management.Automation.Language.StatementBlockAst]) {
-        $block = $block.Parent
+    # The nearest assignment wins, including one in a parent block before if.
+    # A hashtable inside an uncalled function is not in those statement lists.
+    $node = $CommandAst
+    while ($null -ne $node) {
+        while ($null -ne $node -and
+            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
+            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
+            $node = $node.Parent
+        }
+        if ($null -eq $node) {
+            return $false
+        }
+        foreach ($variableName in $names) {
+            $latest = $null
+            foreach ($statement in @($node.Statements)) {
+                if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
+                    $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
+                    continue
+                }
+                $left = $statement.Left
+                if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
+                    -not $left.VariablePath.UserPath.Equals(
+                        $variableName,
+                        [System.StringComparison]::OrdinalIgnoreCase)) {
+                    continue
+                }
+                $latest = $statement
+            }
+            if ($null -eq $latest) {
+                continue
+            }
+            return Test-HashtableSuppliesFilePath $latest.Right
+        }
+        $node = $node.Parent
     }
-    if ($null -eq $block) {
+    return $false
+}
+
+function Test-HashtableSuppliesFilePath {
+    param($Right)
+
+    if ($Right -is [System.Management.Automation.Language.CommandExpressionAst]) {
+        $Right = $Right.Expression
+    }
+    if ($Right -isnot [System.Management.Automation.Language.HashtableAst]) {
         return $false
     }
-    foreach ($variableName in $names) {
-        $latest = $null
-        foreach ($statement in @($block.Statements)) {
-            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
-                $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
-                continue
-            }
-            $left = $statement.Left
-            if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
-                -not $left.VariablePath.UserPath.Equals(
-                    $variableName,
-                    [System.StringComparison]::OrdinalIgnoreCase)) {
-                continue
-            }
-            $latest = $statement
-        }
-        if ($null -eq $latest) {
+    foreach ($pair in @($Right.KeyValuePairs)) {
+        $key = $pair.Item1
+        if ($key -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
             continue
         }
-        $right = $latest.Right
-        if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) {
-            $right = $right.Expression
-        }
-        if ($right -isnot [System.Management.Automation.Language.HashtableAst]) {
-            continue
-        }
-        foreach ($pair in @($right.KeyValuePairs)) {
-            $key = $pair.Item1
-            if ($key -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
-                continue
-            }
-            foreach ($selector in @("FilePath", "PSPath", "Path", "FileP")) {
-                if ($key.Value.Equals($selector, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    return $true
-                }
+        foreach ($selector in @("FilePath", "PSPath", "Path", "FileP")) {
+            if ($key.Value.Equals($selector, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $true
             }
         }
     }
