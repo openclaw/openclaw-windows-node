@@ -450,7 +450,7 @@ try {
         "Start-Process .\tools\vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'",
         "pwsh -NoProfile -Command `"Start-Process -FilePath vstest.console.exe -ArgumentList '.\artifacts\Example.Tests.dll'`"",
         "& ('MS' + 'Bu' + 'ild.exe')",
-        "& (Get-Command -Name ('do' + 'tnet') -CommandType Application)",
+        "& (Get-Command -Name ('do' + 'tnet') -CommandType Application -ErrorAction Stop)",
         '& ("vs" + "test.console.exe")',
         "& Start-Process -FilePath ('vs' + 'test.console.exe')",
         "Start-Process -FilePath:('vs' + 'test.console.exe')",

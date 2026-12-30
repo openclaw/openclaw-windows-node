@@ -410,9 +410,9 @@ function Test-ConcatenationNamesCommand {
 function Test-InvokedGetCommandName {
     param($CommandAst, $Expression)
 
-    # & (Get-Command ('do' + 'tnet')) invokes the concatenated name.
-    # -CommandType filters that lookup and still uses -Name. A splat can
-    # supply Name, so a positional path is not the command.
+    # & (Get-Command -Name ('do' + 'tnet')) invokes that name.
+    # -CommandType and -ErrorAction do not replace it. A splat can supply
+    # Name, so a positional path is not the command.
     if ($CommandAst.GetCommandName() -ne "Get-Command") {
         return $false
     }
@@ -441,21 +441,18 @@ function Test-InvokedGetCommandName {
 
     $elements = @($CommandAst.CommandElements)
     $namedArgument = $null
+    $sawName = $false
     $positional = $null
+    $blockPositional = $false
     for ($index = 1; $index -lt $elements.Count; $index++) {
         $element = $elements[$index]
         if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
             $element.Splatted) {
-            return $false
+            $blockPositional = $true
+            continue
         }
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
-            $parameterName = $element.ParameterName
-            $isName = $parameterName.Equals("Name", [System.StringComparison]::OrdinalIgnoreCase)
-            $isCommandType = $parameterName.Equals("CommandType", [System.StringComparison]::OrdinalIgnoreCase) -or
-                $parameterName.Equals("Type", [System.StringComparison]::OrdinalIgnoreCase)
-            if (-not $isName -and -not $isCommandType) {
-                return $false
-            }
+            $isName = $element.ParameterName.Equals("Name", [System.StringComparison]::OrdinalIgnoreCase)
             $argument = $element.Argument
             $hasSeparateArgument = $null -eq $argument -and
                 ($index + 1) -lt $elements.Count -and
@@ -468,6 +465,9 @@ function Test-InvokedGetCommandName {
             }
             if ($isName) {
                 $namedArgument = $argument
+                $sawName = $true
+            } else {
+                $blockPositional = $true
             }
             continue
         }
@@ -475,8 +475,11 @@ function Test-InvokedGetCommandName {
             $positional = $element
         }
     }
-    if ($null -ne $namedArgument) {
-        return Test-SelectedConstantContains $namedArgument $Expression
+    if ($sawName) {
+        return $null -ne $namedArgument -and (Test-SelectedConstantContains $namedArgument $Expression)
+    }
+    if ($blockPositional) {
+        return $false
     }
     return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
 }
