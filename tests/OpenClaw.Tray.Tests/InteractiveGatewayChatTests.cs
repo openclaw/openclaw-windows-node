@@ -1553,6 +1553,183 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
+    // Event order from Gateway 2026.12.15: the tool row can precede the saved copy of the progress text that
+    // introduced it, and the saved text has no phase for providers that do not send one.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShortProgressReplies_StayVisibleWhileARunUsesTools(bool reloadDuringRun)
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string runId = "fixture-chat-1";
+        await using var chat = await SameSessionChat.StartAsync(key);
+        await chat.Provider.SendMessageAsync(key, "Check the build.");
+        await chat.SaveAsync(runId, "prompt", "user", "Check the build.");
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
+        string[] progress = ["Fair point, checking the config first.", "Agreed, reading the log now."];
+        const string answer = "Agreed, reading the log shows a healthy build.";
+        for (var step = 0; step < progress.Length; step++)
+        {
+            var call = $"call-{step}";
+            await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = progress[step] }], isFinal: false);
+            await chat.Server.PublishSessionToolEventAsync(key, runId,
+                new { phase = "start", name = "exec", toolCallId = call, args = new { command = "dir" } });
+            await chat.SaveAsync(runId, $"progress-{step}", "assistant", progress[step], call);
+            await chat.Server.PublishChatPreviewClearedAsync(key, runId);
+            await chat.Server.PublishSessionToolEventAsync(key, runId,
+                new { phase = "result", name = "exec", toolCallId = call, result = new { content = "ok" } });
+            if (reloadDuringRun && step == 0)
+                await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        }
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = answer }], isFinal: false);
+        await chat.SaveAsync(runId, "final", "assistant", answer);
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "end" });
+        await chat.Server.PublishChatFinalAsync(key, runId, answer);
+        await WaitAsync(() => chat.Finals.Contains(runId), HistoryMergeTimeout);
+
+        string[] expected = ["Check the build.", .. progress, answer];
+        Assert.Equal(expected, await chat.MessagesAsync());
+        await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(expected, await chat.MessagesAsync());
+        Assert.Empty(chat.Server.UnexpectedRequests);
+    }
+
+    // `seq` restarts after a reset, so a new prompt from another client can repeat an earlier day's number.
+    [Fact]
+    public async Task DailyResetInSameSession_PromptFromAnotherClientDoesNotReplaceEarlierPromptWithSameSequence()
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string runId = "fixture-chat-1";
+        await using var chat = await SameSessionChat.StartAsync(key,
+            ("day1-prompt", "user", "Clean up the downloads folder"), ("day1-reply", "assistant", "Cleaned up downloads."),
+            ("day1-thanks", "user", "Thanks"), ("day1-done", "assistant", "Any time."));
+        chat.ResetKeepingLast(1);
+
+        await chat.Client.SendChatMessageAsync("What changed overnight?", key);
+        Assert.Equal(3, await chat.SaveAsync(runId, "day2-prompt", "user", "What changed overnight?"));
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
+        await chat.SaveAsync(runId, "day2-reply", "assistant", "Two files changed.");
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "end" });
+        await chat.Server.PublishChatFinalAsync(key, runId, "Two files changed.");
+        await WaitAsync(() => chat.Finals.Contains(runId), HistoryMergeTimeout);
+
+        string[] expected = ["Clean up the downloads folder", "Cleaned up downloads.", "Thanks", "Any time.",
+            "What changed overnight?", "Two files changed."];
+        Assert.Equal(expected, await chat.MessagesAsync());
+        await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(expected, await chat.MessagesAsync());
+        Assert.Empty(chat.Server.UnexpectedRequests);
+    }
+
+    /// <summary>One Gateway session whose saved rows feed both live `session.message` events and `chat.history`.</summary>
+    private sealed class SameSessionChat : IAsyncDisposable
+    {
+        private const string SessionId = "fixture-session";
+        private readonly TempDirectory _temp = new();
+        private readonly string _key;
+        private readonly List<Func<int, object>> _rows = [];
+        private GatewayClientChatBridge _bridge = null!;
+        private int _rawSeq;
+
+        private SameSessionChat(string key) => _key = key;
+        public FixtureGatewayServer Server { get; private set; } = null!;
+        public OpenClawGatewayClient Client { get; private set; } = null!;
+        public OpenClawChatDataProvider Provider { get; private set; } = null!;
+        public ConcurrentQueue<string> Finals { get; } = new();
+
+        public static async Task<SameSessionChat> StartAsync(string key, params (string Id, string Role, string Text)[] saved)
+        {
+            var chat = new SameSessionChat(key);
+            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            chat.Server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(allowChatSend: true), token);
+            chat.Server.OverrideSessionListRead(_ => new
+                { sessions = new[] { new { key, sessionId = SessionId, status = "done", hasActiveRun = false } } });
+            chat.Server.OverrideChatRead("chat.history", _ => new { sessionKey = key, sessionId = SessionId, messages = chat.History() });
+            foreach (var (id, role, text) in saved)
+                chat._rows.Add(chat.Row($"earlier-{id}", id, role, text, null));
+            chat.Client = new OpenClawGatewayClient(chat.Server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+                identityPath: chat._temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+            chat._bridge = new GatewayClientChatBridge(chat.Client);
+            chat.Provider = new OpenClawChatDataProvider(chat._bridge, null, chat._temp.Combine("tools.json"),
+                chat._temp.Combine("attachments.json"), chat._temp.Combine("last-chat.json"));
+            chat.Client.ChatMessageReceived += (_, message) =>
+            {
+                if (message.IsFinal && string.IsNullOrEmpty(message.OpenClawId) && message.RunId is { } run)
+                    chat.Finals.Enqueue(run);
+            };
+            await chat.Client.ConnectAsync();
+            await WaitAsync(() => chat.Provider.GetSessionId(key) == SessionId, HistoryMergeTimeout);
+            await chat.Provider.LoadAsync();
+            await chat.Provider.LoadHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+            return chat;
+        }
+
+        public void ResetKeepingLast(int count)
+        {
+            var position = new { source = "fixture-transcript", rawSeq = ++_rawSeq };
+            lock (_rows)
+            {
+                _rows.RemoveRange(0, _rows.Count - count);
+                _rows.Add(seq => new
+                {
+                    role = "system", content = "Reset", timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    __openclaw = new { kind = "reset", id = "reset", seq, transcriptPosition = position },
+                });
+            }
+        }
+
+        public async Task<int> SaveAsync(string runId, string id, string role, string text, string? toolCallId = null)
+        {
+            var row = Row(runId, id, role, text, toolCallId);
+            int seq;
+            lock (_rows)
+            {
+                _rows.Add(row);
+                seq = _rows.Count;
+            }
+            await Server.PublishTranscriptEventAsync("session.message", new
+            {
+                sessionKey = _key, sessionId = SessionId, runId, messageId = id, messageSeq = seq, message = row(seq),
+            });
+            return seq;
+        }
+
+        public async Task<string[]> MessagesAsync() => (await Provider.LoadAsync()).Timelines[_key].Entries
+            .Where(row => row.Kind is ChatTimelineItemKind.User or ChatTimelineItemKind.Assistant)
+            .Select(row => row.Text).ToArray();
+
+        private object[] History()
+        {
+            lock (_rows)
+                return _rows.Select((row, index) => row(index + 1)).ToArray();
+        }
+
+        private Func<int, object> Row(string runId, string id, string role, string text, string? toolCallId)
+        {
+            var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var position = new { source = "fixture-transcript", rawSeq = ++_rawSeq };
+            object[] content = toolCallId is null
+                ? [new { type = "text", text }]
+                : [new { type = "text", text },
+                    new { type = "toolCall", id = toolCallId, name = "exec", arguments = new { command = "dir" } }];
+            return seq => new
+            {
+                role, content, timestamp, stopReason = role != "assistant" ? null : toolCallId is null ? "stop" : "toolUse",
+                __openclaw = new { id, seq, runId, transcriptPosition = position },
+            };
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Client.DisconnectAsync();
+            await Provider.DisposeAsync();
+            _bridge.Dispose();
+            Client.Dispose();
+            await Server.DisposeAsync();
+            _temp.Dispose();
+        }
+    }
+
     public static IEnumerable<object[]> StreamedReplyPages()
     {
         foreach (var type in new[] { "text", "output_text" })

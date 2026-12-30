@@ -1499,6 +1499,7 @@ public static class ChatTimelineReducer
             // the deltas-then-final case correctly because the streaming
             // preview remains marked IsStreaming=true.
             if (idx >= 0 && idx == state.Entries.Count - 1 &&
+                !(replace && streaming && StartsReplyAfterSavedRow(state.Entries, idx, presentation, text)) &&
                 (SameAssistantSegment(state.Entries[idx].Presentation, presentation) ||
                  CanRefineUnphasedStream(state.Entries[idx], presentation, text)))
             {
@@ -1683,6 +1684,15 @@ public static class ChatTimelineReducer
         left?.AutomationRunId == right?.AutomationRunId &&
         (right?.TurnBoundary != true || left?.MessageId is not null && left.MessageId == right.MessageId);
 
+    // Live text has no message ID. Unless it still begins with the saved row's text, it is the next
+    // reply and must not overwrite that row.
+    private static bool StartsReplyAfterSavedRow(
+        System.Collections.Immutable.ImmutableList<ChatTimelineItem> entries, int savedIndex,
+        OpenClaw.Shared.ChatMessagePresentation? incoming, string text) =>
+        entries[savedIndex].Presentation?.MessageId is not null && incoming?.MessageId is null &&
+        !StripAssistantPrefix(entries, text, savedIndex, incoming)
+            .StartsWith(entries[savedIndex].Text, StringComparison.Ordinal);
+
     private static bool CanRefineUnphasedStream(
         ChatTimelineItem entry, OpenClaw.Shared.ChatMessagePresentation? incoming, string text,
         bool reconcilable = false) =>
@@ -1698,7 +1708,7 @@ public static class ChatTimelineReducer
     {
         // Explicit segments carry their own text, not the legacy flattened turn.
         // Stripping another phase/run's prefix would silently remove authored text.
-        if (presentation is { Phase: not null } or { BlockId: not null } or { StreamItemId: not null } ||
+        if (presentation is { Phase: not null } or { BlockId: not null } or { StreamItemId: not null } or { MessageId: not null } ||
             presentation?.TurnBoundary == true || presentation?.IsIndependent == true)
             return text;
         // Only the current turn can be peeled. Earlier turns' runs must not disable

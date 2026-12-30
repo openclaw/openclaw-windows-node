@@ -550,6 +550,21 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }, cancellationToken);
     }
 
+    /// <summary>Clears the run's live preview, as the Gateway does once that text is a saved transcript row.</summary>
+    public Task PublishChatPreviewClearedAsync(string sessionKey, string runId, CancellationToken cancellationToken = default)
+    {
+        ValidateChatRun(sessionKey, runId);
+        return PublishEventAsync(new
+        {
+            type = "event", @event = "chat",
+            payload = new
+            {
+                sessionKey, runId, state = "delta", replace = true, deltaText = "",
+                message = new { role = "assistant", content = new[] { new { type = "text", text = "" } } }
+            }
+        }, cancellationToken);
+    }
+
     /// <summary>Hold replies for one method after the scenario has produced their payloads.</summary>
     public void HoldResponses(string method)
     {
