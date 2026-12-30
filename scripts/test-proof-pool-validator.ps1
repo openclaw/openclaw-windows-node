@@ -493,6 +493,7 @@ try {
         "Get-Command -UseAbbreviationExpansion Get-Item ('C:\artifacts\vs' + 'test.console.log')",
         "Get-Command -Verb Get -Noun Item -Syntax ('C:\artifacts\vs' + 'test.console.exe')",
         "Get-Command -Args ('C:\artifacts\vs' + 'test.console.exe') Get-Item",
+        "Get-Command -PSSnapin ('MS' + 'Build')",
         "Get-Command -UseFuzzyMatching Get-Item ('C:\artifacts\vs' + 'test.console.log')",
         "& ('C:\artifacts\ms' + 'build-tools\signtool.exe')",
         'Start-Process -FilePath ($editors[(''vs'' + ''test.console.log'')])',
