@@ -529,7 +529,11 @@ function Get-CommandParameterCatalog {
                 @{ Name = "ShowCommandInfo"; Aliases = @(); Switch = $true },
                 @{ Name = "Syntax"; Aliases = @(); Switch = $true },
                 @{ Name = "TotalCount"; Aliases = @() },
-                @{ Name = "Verb"; Aliases = @() }
+                @{ Name = "Verb"; Aliases = @() },
+                # PowerShell 7 parameters. Static analysis must honor them on 5.1 too.
+                @{ Name = "UseAbbreviationExpansion"; Aliases = @(); Switch = $true },
+                @{ Name = "UseFuzzyMatching"; Aliases = @(); Switch = $true },
+                @{ Name = "FuzzyMinimumDistance"; Aliases = @() }
             ) + $common
         }
         default { return $null }
