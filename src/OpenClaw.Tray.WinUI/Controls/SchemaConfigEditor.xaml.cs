@@ -503,10 +503,10 @@ public sealed partial class SchemaConfigEditor : UserControl
 
         var textBox = new TextBox
         {
+            AcceptsReturn = true,
             Text = config.ValueKind == JsonValueKind.Array
                 ? JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true })
                 : "[]",
-            AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
             FontFamily = new FontFamily("Consolas"),
             MinHeight = 120,
@@ -566,10 +566,10 @@ public sealed partial class SchemaConfigEditor : UserControl
 
         var textBox = new TextBox
         {
+            AcceptsReturn = true,
             Text = config.ValueKind == JsonValueKind.Object
                 ? JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true })
                 : "{}",
-            AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
             FontFamily = new FontFamily("Consolas"),
             MinHeight = 80,
@@ -1070,9 +1070,9 @@ public sealed partial class SchemaConfigEditor : UserControl
                     parent.Children.Add(arrayLabel);
                     var arrayText = new TextBox
                     {
+                        AcceptsReturn = true,
                         Text = value.ToString(),
                         IsReadOnly = true,
-                        AcceptsReturn = true,
                         TextWrapping = TextWrapping.Wrap,
                         MaxHeight = 100,
                         FontFamily = new FontFamily("Consolas"),
