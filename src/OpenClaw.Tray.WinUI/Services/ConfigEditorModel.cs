@@ -181,6 +181,29 @@ internal static class ConfigEditorModel
         {
             var loadedItems = loaded.EnumerateArray().ToList();
             var updatedItems = updated.EnumerateArray().ToList();
+            if (IsIdKeyed(loaded) && IsIdKeyed(updated))
+            {
+                var loadedById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                foreach (var item in loadedItems)
+                {
+                    if (EntryId(item) is { } id)
+                        loadedById[id] = item;
+                }
+
+                for (var i = 0; i < updatedItems.Count; i++)
+                {
+                    if (EntryId(updatedItems[i]) is not { } id ||
+                        !loadedById.TryGetValue(id, out var loadedItem))
+                        continue;
+                    var hit = FindPlaceholderReplacement(
+                        loadedItem, updatedItems[i], path + "[" + i + "]");
+                    if (hit != null)
+                        return hit;
+                }
+
+                return null;
+            }
+
             var count = Math.Min(loadedItems.Count, updatedItems.Count);
             for (var i = 0; i < count; i++)
             {

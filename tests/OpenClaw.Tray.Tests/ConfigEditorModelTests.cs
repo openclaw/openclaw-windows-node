@@ -750,6 +750,75 @@ public class ConfigEditorModelTests
     }
 
     [Fact]
+    public void FindPlaceholderReplacement_ReportsAMovedMaskedModelReplacedWithALegacyPlaceholder()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "models": {
+            "providers": {
+              "custom": {
+                "models": [
+                  { "id": "a", "name": "A" },
+                  { "id": "b", "name": "B", "params": { "apiKey": "__OPENCLAW_REDACTED__" } }
+                ]
+              }
+            }
+          }
+        }
+        """);
+        using var providers = JsonDocument.Parse("""
+        {
+          "custom": {
+            "models": [
+              { "id": "b", "name": "B", "params": { "apiKey": "***" } },
+              { "id": "a", "name": "A" }
+            ]
+          }
+        }
+        """);
+        var updated = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?> { ["models.providers"] = providers.RootElement.Clone() });
+
+        Assert.Equal(
+            "models.providers.custom.models[0].params.apiKey",
+            ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_IgnoresASurvivingOrdinaryLiteralAfterDeletingAMaskedModel()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "models": {
+            "providers": {
+              "custom": {
+                "models": [
+                  { "id": "gone", "params": { "baseUrl": "__OPENCLAW_REDACTED__" } },
+                  { "id": "keep", "params": { "baseUrl": "***" } }
+                ]
+              }
+            }
+          }
+        }
+        """);
+        using var providers = JsonDocument.Parse("""
+        {
+          "custom": {
+            "models": [
+              { "id": "keep", "params": { "baseUrl": "***" } }
+            ]
+          }
+        }
+        """);
+        var updated = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?> { ["models.providers"] = providers.RootElement.Clone() });
+
+        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
+    }
+
+    [Fact]
     public void FindPlaceholderReplacement_IgnoresUnchangedHiddenValuesAndOrdinaryFields()
     {
         using var document = JsonDocument.Parse("""
