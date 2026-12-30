@@ -377,7 +377,6 @@ jobs:
       semVer: ${{ steps.release_version.outputs.semVer }}
       majorMinorPatch: ${{ steps.release_version.outputs.majorMinorPatch }}
       isPrerelease: ${{ steps.release_version.outputs.isPrerelease }}
-      signingApprovalRequired: ${{ steps.release_version.outputs.signingApprovalRequired }}
       isStableCorrection: ${{ steps.release_version.outputs.isStableCorrection }}
       msixVersionInfo: ${{ steps.msix_preview.outputs.versionInfo }}
       msixSourceVersion: ${{ steps.msix_preview.outputs.sourceVersion }}
@@ -449,7 +448,10 @@ jobs:
         $isPrerelease = $semVer.Contains("-")
         $isStableCorrection = $false
 
-        if ($env:OPENCLAW_RELEASE_REF.StartsWith("refs/tags/v", [StringComparison]::Ordinal)) {
+        if ($env:OPENCLAW_RELEASE_REF.StartsWith("refs/tags/v", [StringComparison]::OrdinalIgnoreCase)) {
+          if ($env:OPENCLAW_RELEASE_TAG -cnotmatch '\Av(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:(?:alpha|beta)\.(?:0|[1-9][0-9]*)|[0-9]+))?\z') {
+            throw 'Expected vX.Y.Z, vX.Y.Z-N (stable correction), vX.Y.Z-alpha.N, or vX.Y.Z-beta.N.'
+          }
           $tagVersion = $env:OPENCLAW_RELEASE_TAG -replace '^v', ''
           # Match every numeric suffix, including malformed ones such as -0 and
           # -03, so the correction validator is the single authority that can
@@ -466,13 +468,11 @@ jobs:
             $majorMinorPatch = $validation.BaseVersion
             $isPrerelease = $false
             $isStableCorrection = $true
-          } elseif ($semVer -ne $tagVersion) {
+          } elseif ($semVer -cne $tagVersion) {
             throw "GitVersion SemVer '$semVer' did not match tag '$tagVersion'."
           }
         }
 
-        $signingApprovalRequired = -not ($isPrerelease -and $semVer -cmatch '^\d+\.\d+\.\d+-(alpha|beta)\.\d+$')
-        "signingApprovalRequired=$($signingApprovalRequired.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
         "semVer=$semVer" >> $env:GITHUB_OUTPUT
         "majorMinorPatch=$majorMinorPatch" >> $env:GITHUB_OUTPUT
         "isPrerelease=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
@@ -1849,24 +1849,10 @@ jobs:
           TestResults/E2E/
         if-no-files-found: warn
 
-  approve-stable-signing:
-    name: Approve stable release signing
-    needs: metadata
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.metadata.outputs.signingApprovalRequired == 'true'
-    runs-on: ubuntu-latest
-    environment: stable-signing-approval
-    permissions: {}
-    steps:
-    - run: echo "Stable release signing approved."
-
   sign-cleanup-host:
     name: Sign cleanup host and fixed workers before compilation
-    needs: [change-classification, metadata, approve-stable-signing]
-    if: >-
-      !cancelled() && (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') &&
-      needs.metadata.result == 'success' &&
-      (needs.approve-stable-signing.result == 'success' ||
-       (needs.metadata.outputs.signingApprovalRequired == 'false' && needs.approve-stable-signing.result == 'skipped'))
+    needs: [change-classification, metadata]
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.metadata.result == 'success'
     runs-on: windows-latest
     environment: release-signing
     permissions:
@@ -2165,6 +2151,9 @@ jobs:
         path: publish/
 
   build-msix:
+    outputs:
+      dev_x64: ${{ steps.dev_id.outputs.x64 }}
+      dev_arm64: ${{ steps.dev_id.outputs.arm64 }}
     name: MSIX artifacts (${{ matrix.architecture }})
     needs: [change-classification, metadata, reserve-msix-version, sign-cleanup-host]
     if: ${{ !cancelled() && needs.change-classification.result == 'success' && needs.metadata.result == 'success' && (needs.sign-cleanup-host.result == 'success' || needs.sign-cleanup-host.result == 'skipped') && (needs.reserve-msix-version.result == 'success' || needs.reserve-msix-version.result == 'skipped') && (needs.change-classification.outputs.x64_release == 'true' || needs.change-classification.outputs.arm64_release == 'true') }}
@@ -2337,6 +2326,7 @@ jobs:
           -OutputDirectory "artifacts\msix-dev\${{ matrix.architecture }}"
 
     - name: Upload Dev tester artifact
+      id: dev_upload
       uses: actions/upload-artifact@v7
       with:
         name: openclaw-msix-dev-${{ matrix.architecture }}
@@ -2346,6 +2336,11 @@ jobs:
           artifacts/msix-dev/${{ matrix.architecture }}/msix-metadata.json
           artifacts/msix-dev/${{ matrix.architecture }}/INSTALL.txt
         if-no-files-found: error
+
+    - name: Record immutable Dev artifact ID by architecture
+      id: dev_id
+      shell: pwsh
+      run: '"${{ matrix.architecture }}=${{ steps.dev_upload.outputs.artifact-id }}" >> $env:GITHUB_OUTPUT'
 
     - name: Remove disposable Dev MSIX certificate
       if: ${{ always() }}
@@ -2480,19 +2475,11 @@ jobs:
 
   # Sign and package after the early release-critical suites pass so this work can
   # overlap the long UI and E2E tail. Publication remains gated by ci-gate below.
-  approve-stable-assets:
-    name: Approve stable release asset preparation
-    needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64]
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.change-classification.outputs.full == 'true' && needs.fast-validation.result == 'success' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.proof-pool-contracts.result == 'success' && needs.core-tests.result == 'success' && needs.tray-tests.result == 'success' && needs.build-x64.result == 'success' && needs.build-arm64.result == 'success' && !cancelled() && needs.metadata.outputs.signingApprovalRequired == 'true'
-    runs-on: ubuntu-latest
-    environment: stable-signing-approval
-    permissions: {}
-    steps:
-    - run: echo "Stable release stage approved."
-
   prepare-release-assets:
-    needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64, approve-stable-assets]
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.change-classification.outputs.full == 'true' && needs.fast-validation.result == 'success' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.proof-pool-contracts.result == 'success' && needs.core-tests.result == 'success' && needs.tray-tests.result == 'success' && needs.build-x64.result == 'success' && needs.build-arm64.result == 'success' && !cancelled() && (needs.approve-stable-assets.result == 'success' || (needs.metadata.outputs.signingApprovalRequired == 'false' && needs.approve-stable-assets.result == 'skipped'))
+    outputs:
+      assets: ${{ steps.assets.outputs.artifact-id }}
+    needs: [change-classification, fast-validation, metadata, reserve-msix-version, proof-pool-contracts, core-tests, tray-tests, build-x64, build-arm64]
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.change-classification.outputs.full == 'true' && needs.fast-validation.result == 'success' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.proof-pool-contracts.result == 'success' && needs.core-tests.result == 'success' && needs.tray-tests.result == 'success' && needs.build-x64.result == 'success' && needs.build-arm64.result == 'success' && !cancelled()
     runs-on: windows-latest
     environment: release-signing
     permissions:
@@ -2704,6 +2691,7 @@ jobs:
         timestamp-digest: SHA256
 
     - name: Upload prepared release assets
+      id: assets
       uses: actions/upload-artifact@v7
       with:
         name: openclaw-release-assets
@@ -2715,21 +2703,12 @@ jobs:
         compression-level: 0
         if-no-files-found: error
 
-  approve-stable-publication:
-    name: Approve stable release publication
-    needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate]
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.ci-gate.result == 'success' && needs.change-classification.outputs.full == 'true' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.prepare-release-assets.result == 'success' && needs.build-msix-bundle.result == 'success' && !cancelled() && needs.metadata.outputs.signingApprovalRequired == 'true'
-    runs-on: ubuntu-latest
-    environment: stable-signing-approval
-    permissions: {}
-    steps:
-    - run: echo "Stable release stage approved."
-
   release:
-    needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate, approve-stable-publication]
-    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.ci-gate.result == 'success' && needs.change-classification.outputs.full == 'true' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.prepare-release-assets.result == 'success' && needs.build-msix-bundle.result == 'success' && !cancelled() && (needs.approve-stable-publication.result == 'success' || (needs.metadata.outputs.signingApprovalRequired == 'false' && needs.approve-stable-publication.result == 'skipped'))
+    needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix, build-msix-bundle, ci-gate]
+    if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.ci-gate.result == 'success' && needs.change-classification.outputs.full == 'true' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.prepare-release-assets.result == 'success' && needs.build-msix-bundle.result == 'success' && !cancelled()
     runs-on: windows-latest
-    environment: release-signing
+    # Promotion only stages here; publish-promotion owns its approval.
+    environment: ${{ (inputs.promotion_alpha != '' || needs.metadata.outputs.isPrerelease == 'true') && 'release-signing' || 'stable-release' }}
     permissions:
       actions: read
       contents: write
@@ -2746,10 +2725,22 @@ jobs:
         fetch-depth: 0
         persist-credentials: false
 
+    - name: Verify publication inputs
+      shell: pwsh
+      env:
+        ASSETS: ${{ needs.prepare-release-assets.outputs.assets }}
+        X64: ${{ needs.build-msix.outputs.dev_x64 }}
+        ARM64: ${{ needs.build-msix.outputs.dev_arm64 }}
+      run: |
+        if ($env:ASSETS -notmatch '^[1-9][0-9]*$') { throw 'Check prepare-release-assets: missing signed release artifact ID.' }
+        if ($env:X64 -notmatch '^[1-9][0-9]*$') { throw 'Check build-msix (x64): missing Dev artifact ID.' }
+        if ($env:ARM64 -notmatch '^[1-9][0-9]*$') { throw 'Check build-msix (arm64): missing Dev artifact ID.' }
+
     - name: Download prepared release assets
       uses: actions/download-artifact@v8
       with:
-        name: openclaw-release-assets
+        artifact-ids: ${{ needs.prepare-release-assets.outputs.assets }}
+        merge-multiple: true
         path: .
 
     - name: Revalidate stable correction release ordering
@@ -2766,13 +2757,15 @@ jobs:
     - name: Download x64 signed Dev MSIX release artifact
       uses: actions/download-artifact@v8
       with:
-        name: openclaw-msix-dev-x64
+        artifact-ids: ${{ needs.build-msix.outputs.dev_x64 }}
+        merge-multiple: true
         path: artifacts/msix-release/openclaw-msix-dev-x64
 
     - name: Download ARM64 signed Dev MSIX release artifact
       uses: actions/download-artifact@v8
       with:
-        name: openclaw-msix-dev-arm64
+        artifact-ids: ${{ needs.build-msix.outputs.dev_arm64 }}
+        merge-multiple: true
         path: artifacts/msix-release/openclaw-msix-dev-arm64
 
     - name: Trust signed Dev MSIX certificates for validation
@@ -2981,6 +2974,19 @@ jobs:
         "body<<$delimiter" >> $env:GITHUB_OUTPUT
         $notesBody >> $env:GITHUB_OUTPUT
         $delimiter >> $env:GITHUB_OUTPUT
+    - name: Recheck direct release tag and stable approval policy
+      if: inputs.promotion_alpha == ''
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        . ./scripts/AlphaPromotion.ps1
+        $tag = Get-PromotionTag $env:GITHUB_REF_NAME -AllowNotFound
+        if (-not $tag -or $tag.sha -cne $env:GITHUB_SHA) {
+          throw "Tag $env:GITHUB_REF_NAME no longer resolves to $env:GITHUB_SHA. Verify the source and start a new release from a reviewed tag; do not rerun this job."
+        }
+        if ('${{ needs.metadata.outputs.isPrerelease }}' -ne 'true') { Assert-PromotionApproval }
+
     - name: Create Release
       if: inputs.promotion_alpha == ''
       uses: softprops/action-gh-release@v3

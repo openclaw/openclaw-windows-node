@@ -4,7 +4,7 @@ Use this guide to request central publication of an already validated Companion
 release bundle. This repository builds the unsigned x64/ARM64 Store inputs and
 records release evidence. The standalone
 [`windows-store-publish.yml` publisher in `openclaw/releases`](https://github.com/openclaw/releases/actions/workflows/windows-store-publish.yml)
-authorizes the exact source, obtains release-manager approval, and submits to
+authorizes the exact source, requires release-manager approval for production, and submits to
 Partner Center. It never runs publisher code from this repository.
 
 A successful native request is not approval, a Store commit, certification, or
@@ -26,19 +26,13 @@ Verify the central [administrator cutover](https://github.com/openclaw/releases/
 before using this request-only workflow. Merged code does not establish that
 live settings or publication have been qualified:
 
-1. Configure the central `microsoft-store-companion` environment to allow only
-   `main`, require `@openclaw/release-managers-openclaw` approval, and disallow
-   administrator deployment bypass. Verify the team's deployment-review access.
-   The central templates allow an initiating release manager to approve;
-   prevent self-review only if a separate initiator and approver is desired.
-   An App-dispatched request does not itself prove two distinct upstream humans.
-2. Move the dedicated Companion Store application's Entra federation to the
-   approved central environment. Remove the old native-repository federated
-   credential and every other publishing writer. Removing the old workflow from
-   main does not revoke the identity available to historical workflow code.
-   Keep Store identifiers and the short-lived OIDC exchange in the central
-   publisher, not a native-repository environment. No new persistent Store
-   secret is required.
+1. Keep central `release-evidence` main-only with release managers (team
+   `16590423`), prevent-self-review and no administrator bypass. It gates
+   production and manual recovery, not Development flights.
+2. Keep `microsoft-store-companion` main-only with no administrator bypass
+   and the existing Entra federation. Only after the coordinated cutover
+   checks above exclude historical publishers and reruns, remove its reviewers
+   and wait timers. Verify retired native identities cannot publish.
 3. Make the existing release GitHub App (ID `2729701`) and
    `GH_APP_PRIVATE_KEY` available to this workflow, with its installation able
    to request workflows in `openclaw/releases`. The minted installation token
@@ -47,12 +41,8 @@ live settings or publication have been qualified:
    key alone grants access. The token restriction does not constrain the private
    key itself: audit the App's installation grants and key availability
    separately. No new PAT is required.
-4. Leave existing branch rules, [CODEOWNERS](../.github/CODEOWNERS), and
-   required-CI settings unchanged. The cutover does not require PR-only `main`
-   or release-manager code review. Repository writers remain trusted to change
-   publisher code; environment approval gates the credential-bearing job, not
-   changes to its implementation. Migrating central release-evidence workflows
-   to PRs is not a Store-publishing prerequisite.
+4. Preserve source review and required CI. Production deployment approval
+   is separate from review of publisher code.
 5. Leave repository Actions variable `MSSTORE_ENABLED` unset or `false` until a
    manual central request, the protected approval path, and required Store
    install/upgrade acceptance have been verified. Do not re-enable the retired
@@ -125,11 +115,11 @@ The former native `MSSTORE_DEVELOPMENT_FLIGHT_ID` is not consumed. Production
 remains the default; stable releases and promotions cannot select the alpha flight.
 
 Keep native repository `MSSTORE_DEVELOPMENT_ENABLED` and central activation off
-until the configured flight, initial draft, protected approval, certification and
+until the configured flight, initial draft, source validation, certification and
 tester install/upgrade with retained data are qualified. Enroll tester Microsoft
 accounts in the flight's known-user group. Leaving a flight does not downgrade an
 installed package. The native flag enables only automatic alpha requests; central
-approval and its independent activation check remain required. No settings change
+source authorization and the independent activation check remain required. No settings change
 or activation occurs merely by merging code.
 
 ## Verify and recover

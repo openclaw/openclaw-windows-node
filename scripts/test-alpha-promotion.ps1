@@ -51,7 +51,8 @@ function Reset-Fixture {
     $state.extraReleases = @()
     $state.writes = 0
     $state.approval = $true
-    $state.reviewers = @([pscustomobject]@{ type = 'User'; reviewer = [pscustomobject]@{ id = 1 } })
+    $state.reviewers = @([pscustomobject]@{ type = 'Team'; reviewer = [pscustomobject]@{ id = 16590423 } })
+    $state.tags = @()
     $state.allowedBranch = 'main'
     $state.ancestry = 'ahead'
     $state.runSha = $sourceSha
@@ -133,8 +134,8 @@ function Invoke-PromotionApi {
         }
         '^environments/stable-release/deployment-branch-policies$' {
             return [pscustomobject]@{
-                total_count = 1
-                branch_policies = @([pscustomobject]@{ name = $state.allowedBranch; type = 'branch' })
+                total_count = 1 + $state.tags.Count
+                branch_policies = @([pscustomobject]@{ name = $state.allowedBranch; type = 'branch' }) + $state.tags
             }
         }
         '^releases/tags/v2026\.9\.5$' {
@@ -296,7 +297,7 @@ try {
     }
     Test-Case 'missing approval blocks before ref creation' {
         $record = Candidate
-        $state.approval = $false
+        $state.reviewers[0].reviewer.id = 1
         Assert-Throws { New-AlphaPromotionTag $record } 'only required reviewer'
         Assert-Equal $state.writes 0
     }
@@ -305,6 +306,16 @@ try {
         $state.allowedBranch = '*'
         Assert-Throws { New-AlphaPromotionTag $record } 'exact main'
         Assert-Equal $state.writes 0
+    }
+    Test-Case 'only exact stable and correction tags may accompany main' {
+        foreach ($tag in @('v2026.9.5', 'v2026.9.5-2')) {
+            $state.tags = @([pscustomobject]@{ name = $tag; type = 'tag' })
+            Assert-PromotionApproval
+        }
+        foreach ($tag in @('v*', 'v2026.9.5-alpha.1', 'v2026.9.5-0')) {
+            $state.tags[0].name = $tag
+            Assert-Throws { Assert-PromotionApproval } 'exact main'
+        }
     }
     Test-Case 'reserve is immutable and repeatable' {
         $record = Candidate
@@ -439,7 +450,7 @@ try {
     }
     Test-Case 'lost approval protection blocks publication before tag creation' {
         $record = Candidate; $fixture = New-ArtifactFixture $record
-        $state.approval = $false
+        $state.reviewers[0].reviewer.id = 1
         Assert-Throws { Publish-AlphaPromotion $record $fixture.directory '200' '1' } 'only required reviewer'
         Assert-Equal $state.tag $null
         Assert-Equal $state.writes 0
@@ -524,12 +535,19 @@ try {
         $state.failedJob = 'CI Gate'
         Assert-Throws { Get-AlphaPromotion -AlphaTag $selected -PipelineSha $pipelineSha -RequireApproval } 'CI Gate'
         $state.failedJob = ''
-        $state.approval = $false
+        $state.reviewers[0].reviewer.id = 1
         Assert-Throws { Get-AlphaPromotion -AlphaTag $selected -PipelineSha $pipelineSha -RequireApproval } 'only required reviewer'
         Assert-Equal $state.writes 0
     }
 
     $workflow = Get-Content (Join-Path $RepoRoot '.github\workflows\ci.yml') -Raw
+    $direct = [regex]::Match($workflow, '(?ms)^  release:.*?(?=^  publish-promotion:)').Value
+    if (-not $direct.Contains('environment: ${{ (inputs.promotion_alpha != '''' || needs.metadata.outputs.isPrerelease == ''true'') && ''release-signing'' || ''stable-release'' }}') -or
+        $direct -notmatch "(?s)Assert-PromotionApproval.*?name: Create Release\s+if: inputs.promotion_alpha == ''" -or
+        $workflow -match 'approve-stable-') { throw 'Only stable publication may wait for approval.' }
+    $pattern = [regex]::Match($workflow, "OPENCLAW_RELEASE_TAG -cnotmatch '([^']+)'").Groups[1].Value
+    foreach ($tag in @('v1.2.3', 'v1.2.3-1', 'v1.2.3-alpha.0', 'v1.2.3-beta.2')) { Assert-Equal ($tag -cmatch $pattern) $true }
+    foreach ($tag in @('v1.2.3-rc.1', 'v1.2.3-Alpha.1', 'v1.2.3-beta.01')) { Assert-Equal ($tag -cmatch $pattern) $false }
     $entry = Get-Content (Join-Path $RepoRoot '.github\workflows\promote-alpha-release.yml') -Raw
     foreach ($name in @('metadata', 'core-tests', 'tray-tests', 'ui-tests', 'tray-ui-shard', 'gateway-fixture', 'gateway-fixture-shard', 'setup-e2e', 'revocation-e2e',
         'network-e2e', 'build-x64', 'build-arm64', 'build-msix')) {
