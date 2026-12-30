@@ -501,6 +501,8 @@ try {
         "Start-Process ('C:\artifacts\vs' + 'test.console.log') -PSPath notepad.exe",
         "Start-Process ('C:\artifacts\vs' + 'test.console.log') -FileP notepad.exe",
         "Start-Process -Environment @{ EXAMPLE = '1' } ('C:\artifacts\vs' + 'test.console.log') -FileP notepad.exe",
+        "Start-Process -WorkingDirectory ('C:\work\dot' + 'net') notepad.exe",
+        'if ($true) { $launch = @{FilePath=''notepad.exe''}; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
         "Start-Process ('C:\artifacts\dot' + 'net.exe') -Path notepad.exe",
         "Start-Process -Verbose notepad.exe ('C:\artifacts\vs' + 'test.console.log')",
         "Start-Process -Pa notepad.exe ('C:\artifacts\vs' + 'test.console.exe')",

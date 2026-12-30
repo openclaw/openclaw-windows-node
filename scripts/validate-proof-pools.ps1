@@ -564,7 +564,7 @@ function Test-WrapperSelectorContains {
             $isSelector = Test-ParameterNameIs $element @("FilePath", "PSPath", "Path", "FileP")
             $isEnvironment = Test-ParameterNameIs $element @("Environment")
             $takesValue = $isSelector -or $isEnvironment -or
-                (Test-ParameterNameIs $element @("ArgumentList", "Args", "ProgressAction"))
+                (Test-ParameterNameIs $element @("ArgumentList", "Args", "ProgressAction", "WorkingDirectory", "WD"))
             $argument = $element.Argument
             $hasSeparateArgument = $null -eq $argument -and
                 ($index + 1) -lt $Elements.Count -and
@@ -598,7 +598,7 @@ function Test-WrapperSelectorContains {
 function Test-SplatSuppliesFilePath {
     param($CommandAst)
 
-    # Only assignments in the command's own statement list count.
+    # Assignments in the same statement list count, including an if body.
     # A hashtable inside an uncalled function is a different variable.
     $names = @()
     foreach ($element in @($CommandAst.CommandElements)) {
@@ -612,7 +612,8 @@ function Test-SplatSuppliesFilePath {
     }
     $block = $CommandAst
     while ($null -ne $block -and
-        $block -isnot [System.Management.Automation.Language.NamedBlockAst]) {
+        $block -isnot [System.Management.Automation.Language.NamedBlockAst] -and
+        $block -isnot [System.Management.Automation.Language.StatementBlockAst]) {
         $block = $block.Parent
     }
     if ($null -eq $block) {
