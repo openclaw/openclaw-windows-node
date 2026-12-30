@@ -451,11 +451,20 @@ function Test-WrapperSelectorContains {
             # A switch such as -Wait does not consume the next positional executable.
             # -Pa is PassThru on Windows PowerShell 5.1 and also matches PowerShell 7's
             # Path alias. An ambiguous spelling must not steal the next argument.
+            # -F is FullyQualifiedModule on Windows PowerShell 5.1 and also matches
+            # FuzzyMinimumDistance. Both take a value and neither names the tool,
+            # so the next argument stays a module filter.
             $resolved = Resolve-CommandParameter $CommandName $element.ParameterName
-            $boundToParameter = $null -ne $resolved -and
+            $ambiguousFilter = $null -eq $resolved -and
+                $null -eq $element.Argument -and
+                (Test-AmbiguousNonSelectorValue $CommandName $element.ParameterName)
+            $boundToParameter = $ambiguousFilter -or (
+                $null -ne $resolved -and
                 -not (Test-SwitchParameter $CommandName $element.ParameterName) -and
-                $null -eq $element.Argument
-            $boundSelectsTool = $boundToParameter -and (Resolve-SelectorParameter $CommandName $element.ParameterName)
+                $null -eq $element.Argument)
+            $boundSelectsTool = $boundToParameter -and
+                -not $ambiguousFilter -and
+                (Resolve-SelectorParameter $CommandName $element.ParameterName)
             continue
         }
         # CmdletSet (-Verb or -Noun) has no Name parameter. The first
@@ -547,12 +556,12 @@ function Get-CommandParameterCatalog {
     }
 }
 
-function Resolve-CommandParameter {
+function Get-CommandParameterChoices {
     param([string]$CommandName, [string]$Token)
 
     $catalog = @(Get-CommandParameterCatalog $CommandName)
     if ($catalog.Count -eq 0 -or [string]::IsNullOrEmpty($Token)) {
-        return $null
+        return @()
     }
 
     # An exact name or alias wins over a prefix. -Verb is Verb, not Verbose.
@@ -589,11 +598,39 @@ function Resolve-CommandParameter {
     } else {
         $prefix
     }
+    return @($chosen)
+}
+
+function Resolve-CommandParameter {
+    param([string]$CommandName, [string]$Token)
+
+    $chosen = @(Get-CommandParameterChoices $CommandName $Token)
     $names = @($chosen | ForEach-Object { $_.Name } | Select-Object -Unique)
     if ($names.Count -ne 1) {
         return $null
     }
     return @($chosen | Where-Object { $_.Name -eq $names[0] })[0]
+}
+
+function Test-AmbiguousNonSelectorValue {
+    param([string]$CommandName, [string]$Token)
+
+    # Several versions can share one abbreviation. When every match takes a
+    # value and none of them names the tool, the next argument is a filter.
+    $chosen = @(Get-CommandParameterChoices $CommandName $Token)
+    $names = @($chosen | ForEach-Object { $_.Name } | Select-Object -Unique)
+    if ($names.Count -lt 2) {
+        return $false
+    }
+    foreach ($entry in $chosen) {
+        if ($entry.ContainsKey("Switch") -and $entry.Switch) {
+            return $false
+        }
+        if ($entry.Name -in @("FilePath", "Name")) {
+            return $false
+        }
+    }
+    return $true
 }
 
 function Resolve-SelectorParameter {

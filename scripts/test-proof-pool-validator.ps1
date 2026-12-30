@@ -458,6 +458,7 @@ try {
         "Start-Process -FileP ('vs' + 'test.console.exe')",
         "Start-Process -Wait ('do' + 'tnet.exe')",
         "& ('vs' + 'test.exe')",
+        "Get-Command -F ('MS' + 'Build') ('do' + 'tnet')",
         'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
@@ -496,6 +497,7 @@ try {
         "Get-Command -PSSnapin ('MS' + 'Build')",
         "Get-Command -ExcludeModule ('MS' + 'Build') Get-Item",
         "Get-Command -E ('MS' + 'Build') Get-Item",
+        "Get-Command -F ('MS' + 'Build')",
         "Get-Command -UseFuzzyMatching Get-Item ('C:\artifacts\vs' + 'test.console.log')",
         "& ('C:\artifacts\ms' + 'build-tools\signtool.exe')",
         'Start-Process -FilePath ($editors[(''vs'' + ''test.console.log'')])',
