@@ -745,13 +745,16 @@ function Get-ConstantConditionValue {
 }
 
 function Get-StatementsBeforeCommand {
-    param($Statements, $CommandAst)
+    param($Statements, $CommandAst, $BeforeOffset)
 
     # A constant $true body before the command is in scope. A constant
     # $false body is not, and neither is a function body.
+    if ($null -eq $BeforeOffset) {
+        $BeforeOffset = $CommandAst.Extent.StartOffset
+    }
     $found = @()
     foreach ($statement in @($Statements)) {
-        if ($null -eq $statement -or $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
+        if ($null -eq $statement -or $statement.Extent.StartOffset -ge $BeforeOffset) {
             continue
         }
         $found += $statement
@@ -770,7 +773,7 @@ function Get-StatementsBeforeCommand {
             }
             if ($null -ne $launchBody) {
                 # A sibling arm cannot change the splat seen by this launch.
-                $found += @(Get-StatementsBeforeCommand $launchBody.Statements $CommandAst)
+                $found += @(Get-StatementsBeforeCommand $launchBody.Statements $CommandAst $BeforeOffset)
                 continue
             }
             $allConstantFalse = $true
@@ -793,12 +796,12 @@ function Get-StatementsBeforeCommand {
                 $allConstantFalse = $false
                 $body = $clause.Item2
                 if ($null -ne $body) {
-                    $found += @(Get-StatementsBeforeCommand $body.Statements $CommandAst)
+                    $found += @(Get-StatementsBeforeCommand $body.Statements $CommandAst $BeforeOffset)
                 }
                 break
             }
             if ($allConstantFalse -and $null -ne $statement.ElseClause) {
-                $found += @(Get-StatementsBeforeCommand $statement.ElseClause.Statements $CommandAst)
+                $found += @(Get-StatementsBeforeCommand $statement.ElseClause.Statements $CommandAst $BeforeOffset)
             }
         }
     }
@@ -904,7 +907,7 @@ function Expand-StaticExpression {
 }
 
 function Get-LatestVariableAssignment {
-    param($CommandAst, [string]$VariableName)
+    param($CommandAst, [string]$VariableName, $BeforeOffset)
 
     $node = $CommandAst
     while ($null -ne $node) {
@@ -917,7 +920,7 @@ function Get-LatestVariableAssignment {
             return $null
         }
         $latest = $null
-        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
+        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst $BeforeOffset)) {
             if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
                 continue
             }
@@ -941,14 +944,16 @@ function Get-LatestVariableAssignment {
 function Resolve-AssignedExpression {
     param($CommandAst, [string]$VariableName)
 
-    # $launch = $options keeps the hashtable assigned to $options.
+    # $launch = $options keeps the hashtable $options had at that assignment.
+    # A later $options = @{Wait=$true} does not change $launch.
     $name = $VariableName
+    $before = $CommandAst.Extent.StartOffset
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     for ($hop = 0; $hop -lt 8; $hop++) {
         if (-not $seen.Add($name)) {
             return $null
         }
-        $assignment = Get-LatestVariableAssignment $CommandAst $name
+        $assignment = Get-LatestVariableAssignment $CommandAst $name $before
         if ($null -eq $assignment) {
             return $null
         }
@@ -956,6 +961,7 @@ function Resolve-AssignedExpression {
         if ($expr -is [System.Management.Automation.Language.VariableExpressionAst] -and
             -not $expr.Splatted) {
             $name = $expr.VariablePath.UserPath
+            $before = $assignment.Extent.StartOffset
             continue
         }
         return $expr
@@ -1035,40 +1041,15 @@ function Test-ArraySplatNamesTestTool {
     param($CommandAst, [string]$VariableName, $Expression)
 
     # @('notepad.exe') binds that string to FilePath. A hashtable does not.
-    $node = $CommandAst
-    while ($null -ne $node) {
-        while ($null -ne $node -and
-            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
-            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
-            $node = $node.Parent
-        }
-        if ($null -eq $node) {
-            return $null
-        }
-        $latest = $null
-        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
-            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
-                continue
-            }
-            $left = $statement.Left
-            if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
-                -not $left.VariablePath.UserPath.Equals(
-                    $VariableName,
-                    [System.StringComparison]::OrdinalIgnoreCase)) {
-                continue
-            }
-            $latest = $statement
-        }
-        if ($null -ne $latest) {
-            $element = Get-FirstArrayElementExpression (Resolve-AssignedExpression $CommandAst $VariableName)
-            if ($null -eq $element) {
-                return $null
-            }
-            return Test-SelectedConstantContains $element $Expression
-        }
-        $node = $node.Parent
+    $value = Resolve-AssignedExpression $CommandAst $VariableName
+    if ($null -eq $value) {
+        return $null
     }
-    return $null
+    $element = Get-FirstArrayElementExpression $value
+    if ($null -eq $element) {
+        return $null
+    }
+    return Test-SelectedConstantContains $element $Expression
 }
 
 function Test-FoldedSelectorNamesTestTool {
