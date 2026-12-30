@@ -499,10 +499,16 @@ function Test-InvokedGetCommandName {
                     "ErrorVariable",
                     [System.StringComparison]::OrdinalIgnoreCase) -or
                 $element.ParameterName.Equals("ev", [System.StringComparison]::OrdinalIgnoreCase)
+            # -WarningAction stores an action preference. It does not select the command.
+            $isWarningAction = $element.ParameterName.Equals(
+                    "WarningAction",
+                    [System.StringComparison]::OrdinalIgnoreCase) -or
+                $element.ParameterName.Equals("wa", [System.StringComparison]::OrdinalIgnoreCase)
             if ($isName) {
                 $namedArgument = $argument
                 $sawName = $true
-            } elseif (-not $isApplicationFilter -and -not $isErrorAction -and -not $isErrorVariable) {
+            } elseif (-not $isApplicationFilter -and -not $isErrorAction -and
+                -not $isErrorVariable -and -not $isWarningAction) {
                 $blockPositional = $true
             }
             continue
@@ -566,6 +572,8 @@ function Test-WrapperSelectorContains {
     $sawSelector = $false
     $sawEnvironment = $false
     $sawUnknownParameter = $false
+    $sawArrayFilePath = $false
+    $sawArrayTool = $false
     $positional = $null
     for ($index = 1; $index -lt $Elements.Count; $index++) {
         $element = $Elements[$index]
@@ -581,7 +589,7 @@ function Test-WrapperSelectorContains {
                     "RedirectStandardOutput", "RSO",
                     "RedirectStandardError", "RSE",
                     "RedirectStandardInput", "RSI",
-                    "ErrorVariable", "ev"))
+                    "ErrorVariable", "ev", "ErrorAction", "ea"))
             $argument = $element.Argument
             $hasSeparateArgument = $null -eq $argument -and
                 ($index + 1) -lt $Elements.Count -and
@@ -602,9 +610,17 @@ function Test-WrapperSelectorContains {
             }
             continue
         }
-        # @launch binds named parameters. It is not the positional executable.
+        # A hashtable splat binds named parameters. An array splat supplies
+        # FilePath from its first element, so the next token is an argument.
         if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
             $element.Splatted) {
+            $arrayNamesTool = Test-ArraySplatNamesTestTool $Elements[0].Parent $element.VariablePath.UserPath $Expression
+            if ($null -ne $arrayNamesTool) {
+                $sawArrayFilePath = $true
+                if ($arrayNamesTool) {
+                    $sawArrayTool = $true
+                }
+            }
             continue
         }
         if ($null -eq $positional) {
@@ -617,6 +633,9 @@ function Test-WrapperSelectorContains {
     }
     if ($sawUnknownParameter -or (Test-SplatSuppliesFilePath $Elements[0].Parent)) {
         return $false
+    }
+    if ($sawArrayFilePath) {
+        return $sawArrayTool
     }
     return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
 }
@@ -645,6 +664,16 @@ function Test-SplatSuppliesFilePath {
         }
     }
     return $false
+}
+
+function Test-ExtentContainsCommand {
+    param($Extent, $CommandAst)
+
+    if ($null -eq $Extent) {
+        return $false
+    }
+    return $CommandAst.Extent.StartOffset -ge $Extent.StartOffset -and
+        $CommandAst.Extent.EndOffset -le $Extent.EndOffset
 }
 
 function Get-ConstantConditionValue {
@@ -685,6 +714,23 @@ function Get-StatementsBeforeCommand {
         }
         $found += $statement
         if ($statement -is [System.Management.Automation.Language.IfStatementAst]) {
+            $launchBody = $null
+            foreach ($clause in @($statement.Clauses)) {
+                $body = $clause.Item2
+                if ($null -ne $body -and (Test-ExtentContainsCommand $body.Extent $CommandAst)) {
+                    $launchBody = $body
+                    break
+                }
+            }
+            if ($null -eq $launchBody -and $null -ne $statement.ElseClause -and
+                (Test-ExtentContainsCommand $statement.ElseClause.Extent $CommandAst)) {
+                $launchBody = $statement.ElseClause
+            }
+            if ($null -ne $launchBody) {
+                # A sibling arm cannot change the splat seen by this launch.
+                $found += @(Get-StatementsBeforeCommand $launchBody.Statements $CommandAst)
+                continue
+            }
             $takenConstantTrue = $false
             foreach ($clause in @($statement.Clauses)) {
                 $conditionValue = Get-ConstantConditionValue $clause.Item1
@@ -805,6 +851,72 @@ function Test-HashtableSuppliesFilePath {
         }
     }
     return $false
+}
+
+function Get-FirstArrayElementExpression {
+    param($ArrayAst)
+
+    if ($ArrayAst -isnot [System.Management.Automation.Language.ArrayExpressionAst]) {
+        return $null
+    }
+    $statements = @($ArrayAst.SubExpression.Statements)
+    if ($statements.Count -lt 1) {
+        return $null
+    }
+    $first = $statements[0]
+    if ($first -isnot [System.Management.Automation.Language.PipelineAst]) {
+        return $null
+    }
+    $parts = @($first.PipelineElements)
+    if ($parts.Count -ne 1 -or
+        $parts[0] -isnot [System.Management.Automation.Language.CommandExpressionAst]) {
+        return $null
+    }
+    return $parts[0].Expression
+}
+
+function Test-ArraySplatNamesTestTool {
+    param($CommandAst, [string]$VariableName, $Expression)
+
+    # @('notepad.exe') binds that string to FilePath. A hashtable does not.
+    $node = $CommandAst
+    while ($null -ne $node) {
+        while ($null -ne $node -and
+            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
+            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
+            $node = $node.Parent
+        }
+        if ($null -eq $node) {
+            return $null
+        }
+        $latest = $null
+        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
+                continue
+            }
+            $left = $statement.Left
+            if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
+                -not $left.VariablePath.UserPath.Equals(
+                    $VariableName,
+                    [System.StringComparison]::OrdinalIgnoreCase)) {
+                continue
+            }
+            $latest = $statement
+        }
+        if ($null -ne $latest) {
+            $right = $latest.Right
+            if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) {
+                $right = $right.Expression
+            }
+            $element = Get-FirstArrayElementExpression $right
+            if ($null -eq $element) {
+                return $null
+            }
+            return Test-SelectedConstantContains $element $Expression
+        }
+        $node = $node.Parent
+    }
+    return $null
 }
 
 function Test-FoldedSelectorNamesTestTool {

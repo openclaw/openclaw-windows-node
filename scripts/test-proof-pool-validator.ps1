@@ -475,6 +475,11 @@ try {
         "& (Get-Command ('do' + 'tnet') -ErrorVariable lookup)",
         "& (Get-Command -ErrorVariable lookup ('do' + 'tnet'))",
         "& (Get-Command ('do' + 'tnet') -ev lookup)",
+        "& (Get-Command ('do' + 'tnet') -WarningAction Stop)",
+        "& (Get-Command -WarningAction Stop ('do' + 'tnet'))",
+        "& (Get-Command ('do' + 'tnet') -wa Stop)",
+        "Start-Process -ErrorAction Stop ('vs' + 'test.console.exe')",
+        "Start-Process -ea Stop ('vs' + 'test.console.exe')",
         'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
@@ -514,6 +519,10 @@ try {
         '$launch = @{Wait=$true}; $launch[''FilePath''] = ''notepad.exe''; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
         '$launch = @{Wait=$true}; if ($true) { $launch[''FilePath''] = ''notepad.exe'' }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
         '$launch = @{FilePath=''notepad.exe''}; if ($false) { $launch = @{Wait=$true} }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
+        '$editor = @(''notepad.exe''); Start-Process @editor (''C:\artifacts\vs'' + ''test.console.exe'')',
+        '$launch = @{FilePath=''notepad.exe''}; if (Test-Path C:\marker) { $launch = @{Wait=$true} } else { Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
+        "Start-Process -ErrorAction ('vs' + 'test.console.exe') whoami.exe",
+        "& (Get-Command -WarningAction ('do' + 'tnet') whoami.exe)",
         "& (Get-Command -ErrorVariable ('do' + 'tnet') whoami.exe)",
         'if ($true) { $launch = @{FilePath=''notepad.exe''}; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
         '$launch = @{FilePath=''notepad.exe''}; if ($true) { Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
