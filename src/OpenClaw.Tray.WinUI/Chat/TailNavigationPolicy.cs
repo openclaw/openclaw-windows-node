@@ -26,6 +26,10 @@ internal static class TailNavigationPolicy
 {
     private const double TailVisibilityTolerance = 1;
 
+    // One wheel detent is 120 units. Keep fractional distances for high-resolution wheels.
+    public static double CompactWheelDistance(int delta, double lineHeight) =>
+        -delta / 120.0 * lineHeight;
+
     // Unlike follow intent, landing must reject overshoot after the extent shrinks.
     public static bool IsAtBottom(double verticalOffset, double scrollableHeight) =>
         Math.Abs(scrollableHeight - verticalOffset) <= TailVisibilityTolerance;

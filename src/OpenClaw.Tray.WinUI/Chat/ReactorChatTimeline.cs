@@ -53,6 +53,7 @@ public sealed record ReactorChatTimelineProps(
     Func<Uri, bool>? CanLoadLinkPreview = null)
 {
     internal ChatMarkdownLinkActionCallbacks? LinkActionCallbacks { get; init; }
+    internal bool CompactTranscript { get; init; }
 }
 
 /// <summary>
@@ -376,7 +377,8 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                         displayedTailKey,
                         contentRevision,
                         setAtTail,
-                        historyAnchors)
+                        historyAnchors,
+                        props.CompactTranscript)
                     .AutomationName("Chat messages")
                     .HAlign(HorizontalAlignment.Stretch)
                     .VAlign(VerticalAlignment.Stretch)))
@@ -394,6 +396,7 @@ public sealed class ReactorChatTimeline : Component<ReactorChatTimelineProps>
                 .Ref(transcriptHostRef),
             AnnotatedScrollBar()
                 .Ref(annotatedScrollBarRef)
+                .IsVisible(!props.CompactTranscript)
                 .Width(ChatVisuals.RailWidth(viewportWidth))
                 .MinWidth(0)
                 .Set(control => control.Style = (Microsoft.UI.Xaml.Style)
