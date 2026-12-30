@@ -478,19 +478,19 @@ function Test-WrapperSelectorContains {
 function Get-CommonCommandParameters {
     # Common parameters are on every command. Switches do not take the next value.
     return @(
-        @{ Name = "Debug"; Aliases = @("db"); Switch = $true },
-        @{ Name = "Verbose"; Aliases = @("vb"); Switch = $true },
-        @{ Name = "ErrorAction"; Aliases = @("ea") },
-        @{ Name = "ErrorVariable"; Aliases = @("ev") },
-        @{ Name = "WarningAction"; Aliases = @("wa") },
-        @{ Name = "WarningVariable"; Aliases = @("wv") },
-        @{ Name = "InformationAction"; Aliases = @("infa") },
-        @{ Name = "InformationVariable"; Aliases = @("iv") },
-        @{ Name = "OutVariable"; Aliases = @("ov") },
-        @{ Name = "OutBuffer"; Aliases = @("ob") },
-        @{ Name = "PipelineVariable"; Aliases = @("pv") },
-        @{ Name = "WhatIf"; Aliases = @("wi"); Switch = $true },
-        @{ Name = "Confirm"; Aliases = @("cf"); Switch = $true }
+        @{ Name = "Debug"; Aliases = @("db"); Switch = $true; Common = $true },
+        @{ Name = "Verbose"; Aliases = @("vb"); Switch = $true; Common = $true },
+        @{ Name = "ErrorAction"; Aliases = @("ea"); Common = $true },
+        @{ Name = "ErrorVariable"; Aliases = @("ev"); Common = $true },
+        @{ Name = "WarningAction"; Aliases = @("wa"); Common = $true },
+        @{ Name = "WarningVariable"; Aliases = @("wv"); Common = $true },
+        @{ Name = "InformationAction"; Aliases = @("infa"); Common = $true },
+        @{ Name = "InformationVariable"; Aliases = @("iv"); Common = $true },
+        @{ Name = "OutVariable"; Aliases = @("ov"); Common = $true },
+        @{ Name = "OutBuffer"; Aliases = @("ob"); Common = $true },
+        @{ Name = "PipelineVariable"; Aliases = @("pv"); Common = $true },
+        @{ Name = "WhatIf"; Aliases = @("wi"); Switch = $true; Common = $true },
+        @{ Name = "Confirm"; Aliases = @("cf"); Switch = $true; Common = $true }
     )
 }
 
@@ -579,7 +579,16 @@ function Resolve-CommandParameter {
         }
     }
 
-    $chosen = if ($exact.Count -gt 0) { $exact } else { $prefix }
+    # A declared parameter wins a prefix over common parameters.
+    # -E is ExcludeModule, not ErrorAction or ErrorVariable.
+    $declaredPrefix = @($prefix | Where-Object { -not ($_.ContainsKey("Common") -and $_.Common) })
+    $chosen = if ($exact.Count -gt 0) {
+        $exact
+    } elseif ($declaredPrefix.Count -gt 0) {
+        $declaredPrefix
+    } else {
+        $prefix
+    }
     $names = @($chosen | ForEach-Object { $_.Name } | Select-Object -Unique)
     if ($names.Count -ne 1) {
         return $null
