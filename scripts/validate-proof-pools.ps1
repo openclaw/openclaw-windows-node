@@ -470,11 +470,31 @@ function Test-WrapperSelectorContains {
     return $false
 }
 
+function Get-CommonCommandParameters {
+    # Common parameters are on every command. Switches do not take the next value.
+    return @(
+        @{ Name = "Debug"; Aliases = @("db"); Switch = $true },
+        @{ Name = "Verbose"; Aliases = @("vb"); Switch = $true },
+        @{ Name = "ErrorAction"; Aliases = @("ea") },
+        @{ Name = "ErrorVariable"; Aliases = @("ev") },
+        @{ Name = "WarningAction"; Aliases = @("wa") },
+        @{ Name = "WarningVariable"; Aliases = @("wv") },
+        @{ Name = "InformationAction"; Aliases = @("infa") },
+        @{ Name = "InformationVariable"; Aliases = @("iv") },
+        @{ Name = "OutVariable"; Aliases = @("ov") },
+        @{ Name = "OutBuffer"; Aliases = @("ob") },
+        @{ Name = "PipelineVariable"; Aliases = @("pv") },
+        @{ Name = "WhatIf"; Aliases = @("wi"); Switch = $true },
+        @{ Name = "Confirm"; Aliases = @("cf"); Switch = $true }
+    )
+}
+
 function Get-CommandParameterCatalog {
     param([string]$CommandName)
 
     # Names and aliases from the Windows PowerShell 5.1 parameter sets.
     # A token binds only when it is a unique prefix of one of these labels.
+    $common = @(Get-CommonCommandParameters)
     switch ($CommandName) {
         { $_ -in @("Start-Process", "start", "saps") } {
             return @(
@@ -492,7 +512,7 @@ function Get-CommandParameterCatalog {
                 @{ Name = "Wait"; Aliases = @(); Switch = $true },
                 @{ Name = "WindowStyle"; Aliases = @() },
                 @{ Name = "WorkingDirectory"; Aliases = @("WD") }
-            )
+            ) + $common
         }
         "Get-Command" {
             return @(
@@ -510,33 +530,10 @@ function Get-CommandParameterCatalog {
                 @{ Name = "Syntax"; Aliases = @(); Switch = $true },
                 @{ Name = "TotalCount"; Aliases = @() },
                 @{ Name = "Verb"; Aliases = @() }
-            )
+            ) + $common
         }
         default { return $null }
     }
-}
-
-function Resolve-SelectorParameter {
-    param([string]$CommandName, [string]$Token)
-
-    $catalog = @(Get-CommandParameterCatalog $CommandName)
-    if ($catalog.Count -eq 0 -or [string]::IsNullOrEmpty($Token)) {
-        return $false
-    }
-
-    $canonical = @()
-    foreach ($entry in $catalog) {
-        $labels = @($entry.Name) + @($entry.Aliases)
-        foreach ($label in $labels) {
-            if ($label.StartsWith($Token, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $canonical += $entry.Name
-                break
-            }
-        }
-    }
-
-    $unique = @($canonical | Select-Object -Unique)
-    return $unique.Count -eq 1 -and $unique[0] -in @("FilePath", "Name")
 }
 
 function Resolve-CommandParameter {
@@ -547,22 +544,43 @@ function Resolve-CommandParameter {
         return $null
     }
 
-    $matches = @()
+    # An exact name or alias wins over a prefix. -Verb is Verb, not Verbose.
+    $exact = @()
+    $prefix = @()
     foreach ($entry in $catalog) {
         $labels = @($entry.Name) + @($entry.Aliases)
+        $matchedExact = $false
+        foreach ($label in $labels) {
+            if ($label.Equals($Token, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $exact += $entry
+                $matchedExact = $true
+                break
+            }
+        }
+        if ($matchedExact) {
+            continue
+        }
         foreach ($label in $labels) {
             if ($label.StartsWith($Token, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $matches += $entry
+                $prefix += $entry
                 break
             }
         }
     }
 
-    $names = @($matches | ForEach-Object { $_.Name } | Select-Object -Unique)
+    $chosen = if ($exact.Count -gt 0) { $exact } else { $prefix }
+    $names = @($chosen | ForEach-Object { $_.Name } | Select-Object -Unique)
     if ($names.Count -ne 1) {
         return $null
     }
-    return $matches[0]
+    return @($chosen | Where-Object { $_.Name -eq $names[0] })[0]
+}
+
+function Resolve-SelectorParameter {
+    param([string]$CommandName, [string]$Token)
+
+    $entry = Resolve-CommandParameter $CommandName $Token
+    return $null -ne $entry -and $entry.Name -in @("FilePath", "Name")
 }
 
 function Test-SwitchParameter {
