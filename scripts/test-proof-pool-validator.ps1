@@ -471,6 +471,10 @@ try {
         "Start-Process -ProgressAction SilentlyContinue ('vs' + 'test.console.exe')",
         "Start-Process ('vs' + 'test.console.exe')",
         "Start-Process -NoNewWindow ('vs' + 'test.console.exe')",
+        '$launch = @{Wait=$true}; Start-Process @launch (''vs'' + ''test.console.exe'')',
+        "& (Get-Command ('do' + 'tnet') -ErrorVariable lookup)",
+        "& (Get-Command -ErrorVariable lookup ('do' + 'tnet'))",
+        "& (Get-Command ('do' + 'tnet') -ev lookup)",
         'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
@@ -509,6 +513,8 @@ try {
         "Start-Process -ErrorVariable ('dot' + 'net') whoami.exe",
         '$launch = @{Wait=$true}; $launch[''FilePath''] = ''notepad.exe''; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
         '$launch = @{Wait=$true}; if ($true) { $launch[''FilePath''] = ''notepad.exe'' }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
+        '$launch = @{FilePath=''notepad.exe''}; if ($false) { $launch = @{Wait=$true} }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
+        "& (Get-Command -ErrorVariable ('do' + 'tnet') whoami.exe)",
         'if ($true) { $launch = @{FilePath=''notepad.exe''}; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
         '$launch = @{FilePath=''notepad.exe''}; if ($true) { Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
         '$wait = @{Wait=$true}; $launch = @{FilePath=''notepad.exe''}; if ($true) { Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @wait @launch }',

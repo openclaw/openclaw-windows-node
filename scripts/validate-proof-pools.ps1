@@ -493,10 +493,16 @@ function Test-InvokedGetCommandName {
                     "ErrorAction",
                     [System.StringComparison]::OrdinalIgnoreCase) -or
                 $element.ParameterName.Equals("EA", [System.StringComparison]::OrdinalIgnoreCase)
+            # -ErrorVariable names the variable that stores the error record.
+            # The positional command name stays the selected executable.
+            $isErrorVariable = $element.ParameterName.Equals(
+                    "ErrorVariable",
+                    [System.StringComparison]::OrdinalIgnoreCase) -or
+                $element.ParameterName.Equals("ev", [System.StringComparison]::OrdinalIgnoreCase)
             if ($isName) {
                 $namedArgument = $argument
                 $sawName = $true
-            } elseif (-not $isApplicationFilter -and -not $isErrorAction) {
+            } elseif (-not $isApplicationFilter -and -not $isErrorAction -and -not $isErrorVariable) {
                 $blockPositional = $true
             }
             continue
@@ -596,6 +602,11 @@ function Test-WrapperSelectorContains {
             }
             continue
         }
+        # @launch binds named parameters. It is not the positional executable.
+        if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $element.Splatted) {
+            continue
+        }
         if ($null -eq $positional) {
             $positional = $element
         }
@@ -636,10 +647,37 @@ function Test-SplatSuppliesFilePath {
     return $false
 }
 
+function Get-ConstantConditionValue {
+    param($Condition)
+
+    # $true and $false are the only branch results this check can establish.
+    $node = $Condition
+    if ($node -is [System.Management.Automation.Language.PipelineAst]) {
+        $parts = @($node.PipelineElements)
+        if ($parts.Count -ne 1 -or
+            $parts[0] -isnot [System.Management.Automation.Language.CommandExpressionAst]) {
+            return $null
+        }
+        $node = $parts[0].Expression
+    }
+    $node = Get-UnwrappedExpression $node
+    if ($node -isnot [System.Management.Automation.Language.VariableExpressionAst]) {
+        return $null
+    }
+    if ($node.VariablePath.UserPath.Equals("true", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    if ($node.VariablePath.UserPath.Equals("false", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    return $null
+}
+
 function Get-StatementsBeforeCommand {
     param($Statements, $CommandAst)
 
-    # An if body before the command is in scope. A function body is not.
+    # A constant $true body before the command is in scope. A constant
+    # $false body is not, and neither is a function body.
     $found = @()
     foreach ($statement in @($Statements)) {
         if ($null -eq $statement -or $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
@@ -647,13 +685,24 @@ function Get-StatementsBeforeCommand {
         }
         $found += $statement
         if ($statement -is [System.Management.Automation.Language.IfStatementAst]) {
+            $takenConstantTrue = $false
             foreach ($clause in @($statement.Clauses)) {
+                $conditionValue = Get-ConstantConditionValue $clause.Item1
+                if ($conditionValue -eq $false) {
+                    continue
+                }
+                if ($conditionValue -eq $true) {
+                    $takenConstantTrue = $true
+                }
                 $body = $clause.Item2
                 if ($null -ne $body) {
                     $found += @(Get-StatementsBeforeCommand $body.Statements $CommandAst)
                 }
+                if ($takenConstantTrue) {
+                    break
+                }
             }
-            if ($null -ne $statement.ElseClause) {
+            if (-not $takenConstantTrue -and $null -ne $statement.ElseClause) {
                 $found += @(Get-StatementsBeforeCommand $statement.ElseClause.Statements $CommandAst)
             }
         }
