@@ -684,7 +684,7 @@ function Test-ExtentContainsCommand {
 function Test-ConstantComparisonValue {
     param($Node)
 
-    # 1 -eq 2 is false, 1 -ne 2 is true, and 1 -lt 2 is true.
+    # 1 -eq 2 is false, 1 -ne 2 is true, 1 -lt 2 is true, and 2 -gt 1 is true.
     # A comparison with a variable is not established.
     if ($Node -isnot [System.Management.Automation.Language.BinaryExpressionAst]) {
         return $null
@@ -693,7 +693,8 @@ function Test-ConstantComparisonValue {
     $supported = @(
         [System.Management.Automation.Language.TokenKind]::Ieq,
         [System.Management.Automation.Language.TokenKind]::Ine,
-        [System.Management.Automation.Language.TokenKind]::Ilt)
+        [System.Management.Automation.Language.TokenKind]::Ilt,
+        [System.Management.Automation.Language.TokenKind]::Igt)
     if ($operator -notin $supported) {
         return $null
     }
@@ -713,6 +714,9 @@ function Test-ConstantComparisonValue {
     }
     if ($operator -eq [System.Management.Automation.Language.TokenKind]::Ilt) {
         return ($left -lt $right)
+    }
+    if ($operator -eq [System.Management.Automation.Language.TokenKind]::Igt) {
+        return ($left -gt $right)
     }
     return ($left -eq $right)
 }
@@ -844,17 +848,80 @@ function Test-VariableIndexAssigned {
     return $false
 }
 
+function Test-SharedMapIndexAssigned {
+    param($CommandAst, [string]$VariableName, $AfterOffset)
+
+    # $options['FilePath'] = 'notepad.exe' updates the map $launch still holds
+    # when both names were assigned that same hashtable.
+    $node = $CommandAst
+    while ($null -ne $node) {
+        while ($null -ne $node -and
+            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
+            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
+            $node = $node.Parent
+        }
+        if ($null -eq $node) {
+            return $false
+        }
+        $statements = @(Get-StatementsBeforeCommand $node.Statements $CommandAst)
+        $reassignAt = $null
+        foreach ($statement in $statements) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
+                $statement.Extent.StartOffset -le $AfterOffset) {
+                continue
+            }
+            $left = $statement.Left
+            if ($left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $left.VariablePath.UserPath.Equals(
+                    $VariableName,
+                    [System.StringComparison]::OrdinalIgnoreCase)) {
+                if ($null -eq $reassignAt -or $statement.Extent.StartOffset -lt $reassignAt) {
+                    $reassignAt = $statement.Extent.StartOffset
+                }
+            }
+        }
+        foreach ($statement in $statements) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
+                $statement.Extent.StartOffset -le $AfterOffset) {
+                continue
+            }
+            if ($null -ne $reassignAt -and $statement.Extent.StartOffset -ge $reassignAt) {
+                continue
+            }
+            $target = $null
+            if ($statement.Left -is [System.Management.Automation.Language.IndexExpressionAst]) {
+                $target = $statement.Left.Target
+            } elseif ($statement.Left -is [System.Management.Automation.Language.MemberExpressionAst]) {
+                $target = $statement.Left.Expression
+            }
+            if ($target -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $target.VariablePath.UserPath.Equals(
+                    $VariableName,
+                    [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+        }
+        $node = $node.Parent
+    }
+    return $false
+}
+
 function Test-VariableSplatSuppliesFilePath {
     param($CommandAst, [string]$VariableName)
 
     if (Test-VariableIndexAssigned $CommandAst $VariableName) {
         return $true
     }
-    $value = Resolve-AssignedExpression $CommandAst $VariableName
-    if ($null -eq $value) {
+    $binding = Resolve-AssignedExpression $CommandAst $VariableName
+    if ($null -eq $binding) {
         return $false
     }
-    return Test-HashtableSuppliesFilePath $value
+    foreach ($holder in @($binding.Holders)) {
+        if (Test-SharedMapIndexAssigned $CommandAst $holder.Name $holder.Offset) {
+            return $true
+        }
+    }
+    return Test-HashtableSuppliesFilePath $binding.Expression
 }
 
 function Test-HashtableSuppliesFilePath {
@@ -948,6 +1015,7 @@ function Resolve-AssignedExpression {
     # A later $options = @{Wait=$true} does not change $launch.
     $name = $VariableName
     $before = $CommandAst.Extent.StartOffset
+    $holders = @()
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     for ($hop = 0; $hop -lt 8; $hop++) {
         if (-not $seen.Add($name)) {
@@ -957,6 +1025,10 @@ function Resolve-AssignedExpression {
         if ($null -eq $assignment) {
             return $null
         }
+        $holders += [pscustomobject]@{
+            Name = $name
+            Offset = $assignment.Extent.StartOffset
+        }
         $expr = Expand-StaticExpression $assignment.Right
         if ($expr -is [System.Management.Automation.Language.VariableExpressionAst] -and
             -not $expr.Splatted) {
@@ -964,7 +1036,10 @@ function Resolve-AssignedExpression {
             $before = $assignment.Extent.StartOffset
             continue
         }
-        return $expr
+        return [pscustomobject]@{
+            Expression = $expr
+            Holders = @($holders)
+        }
     }
     return $null
 }
@@ -993,7 +1068,11 @@ function Test-CommandHasUnestablishedSplat {
             -not $element.Splatted) {
             continue
         }
-        $value = Resolve-AssignedExpression $CommandAst $element.VariablePath.UserPath
+        $binding = Resolve-AssignedExpression $CommandAst $element.VariablePath.UserPath
+        $value = $null
+        if ($null -ne $binding) {
+            $value = $binding.Expression
+        }
         if (-not (Test-ExpressionIsEstablishedSplatValue $value)) {
             return $true
         }
@@ -1041,11 +1120,11 @@ function Test-ArraySplatNamesTestTool {
     param($CommandAst, [string]$VariableName, $Expression)
 
     # @('notepad.exe') binds that string to FilePath. A hashtable does not.
-    $value = Resolve-AssignedExpression $CommandAst $VariableName
-    if ($null -eq $value) {
+    $binding = Resolve-AssignedExpression $CommandAst $VariableName
+    if ($null -eq $binding) {
         return $null
     }
-    $element = Get-FirstArrayElementExpression $value
+    $element = Get-FirstArrayElementExpression $binding.Expression
     if ($null -eq $element) {
         return $null
     }
