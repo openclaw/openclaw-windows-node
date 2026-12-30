@@ -465,16 +465,23 @@ function Test-WrapperSelectorContains {
             # -F is FullyQualifiedModule on Windows PowerShell 5.1 and also matches
             # FuzzyMinimumDistance. Both take a value and neither names the tool,
             # so the next argument stays a module filter.
+            # An unrecognized name such as -ProgressAction or -Type still takes a
+            # value. The following positional expression is the executable.
             $resolved = Resolve-CommandParameter $CommandName $element.ParameterName
             $ambiguousFilter = $null -eq $resolved -and
                 $null -eq $element.Argument -and
                 (Test-AmbiguousNonSelectorValue $CommandName $element.ParameterName)
-            $boundToParameter = $ambiguousFilter -or (
+            $unknownValue = -not $ambiguousFilter -and
+                $null -eq $resolved -and
+                $null -eq $element.Argument -and
+                @(Get-CommandParameterChoices $CommandName $element.ParameterName).Count -eq 0
+            $boundToParameter = $ambiguousFilter -or $unknownValue -or (
                 $null -ne $resolved -and
                 -not (Test-SwitchParameter $CommandName $element.ParameterName) -and
                 $null -eq $element.Argument)
             $boundSelectsTool = $boundToParameter -and
                 -not $ambiguousFilter -and
+                -not $unknownValue -and
                 (Resolve-SelectorParameter $CommandName $element.ParameterName)
             continue
         }

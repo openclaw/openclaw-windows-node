@@ -459,6 +459,8 @@ try {
         "Start-Process -FileP ('vs' + 'test.console.exe')",
         "Start-Process -Wait ('do' + 'tnet.exe')",
         "Start-Process -Environment @{ EXAMPLE = '1' } ('vs' + 'test.console.exe')",
+        "Start-Process -ProgressAction SilentlyContinue ('vs' + 'test.console.exe')",
+        "Get-Command -Type Application ('do' + 'tnet')",
         "& ('vs' + 'test.exe')",
         "Get-Command -F ('MS' + 'Build') ('do' + 'tnet')",
         'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
