@@ -676,6 +676,71 @@ public class ConfigEditorModelTests
         Assert.Contains("if (plan.Conflicts.Count > 0)", source);
         Assert.Contains("if (plan.ShiftedRedactions.Count > 0)", source);
         Assert.Contains("requireReplacePaths: plan.RemovesId", source);
+        Assert.Contains("ConfigEditorModel.FindPlaceholderReplacement(saveBase.Root, _pendingChanges)", source);
+        Assert.Contains("ConfigPage_StatusSaveBlockedSentinelFormat", source);
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_ReportsAMaskedSecretReplacedWithALegacyPlaceholder()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "channels": { "feishu": { "encryptKey": "__OPENCLAW_REDACTED__" } },
+          "gateway": { "mode": "local" }
+        }
+        """);
+
+        var path = ConfigEditorModel.FindPlaceholderReplacement(
+            document.RootElement,
+            new Dictionary<string, object?>
+            {
+                ["channels.feishu.encryptKey"] = "***",
+                ["gateway.mode"] = "remote",
+            });
+
+        Assert.Equal("channels.feishu.encryptKey", path);
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_ReportsAMaskedSecretRefObjectReplacedWithALegacyPlaceholder()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "channels": {
+            "feishu": {
+              "appSecret": { "source": "env", "provider": "default", "id": "__OPENCLAW_REDACTED__" }
+            }
+          }
+        }
+        """);
+
+        var path = ConfigEditorModel.FindPlaceholderReplacement(
+            document.RootElement,
+            new Dictionary<string, object?> { ["channels.feishu.appSecret"] = "***" });
+
+        Assert.Equal("channels.feishu.appSecret", path);
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_IgnoresUnchangedHiddenValuesAndOrdinaryFields()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "channels": { "feishu": { "encryptKey": "__OPENCLAW_REDACTED__" } },
+          "gateway": { "mode": "local", "note": "visible" }
+        }
+        """);
+
+        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(
+            document.RootElement,
+            new Dictionary<string, object?>
+            {
+                ["gateway.mode"] = "remote",
+                ["gateway.note"] = "***",
+            }));
+        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(
+            document.RootElement,
+            new Dictionary<string, object?> { ["channels.feishu.encryptKey"] = "__OPENCLAW_REDACTED__" }));
     }
 
     [Fact]

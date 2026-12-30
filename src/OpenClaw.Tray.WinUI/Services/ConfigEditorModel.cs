@@ -46,6 +46,14 @@ internal static class ConfigEditorModel
 {
     // Gateway's placeholder for hidden values in config.get; config.patch restores it by position.
     private const string RedactedSentinel = "__OPENCLAW_REDACTED__";
+    private static readonly HashSet<string> LegacyRedactionPlaceholders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "***",
+        "*****",
+        "********",
+        "[REDACTED]",
+        "<redacted>",
+    };
 
     internal static JsonElement? ResolveSchemaAtPath(JsonElement schema, string path)
     {
@@ -135,6 +143,58 @@ internal static class ConfigEditorModel
 
         using var document = JsonDocument.Parse(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         return document.RootElement.Clone();
+    }
+
+    /// <summary>
+    /// Returns the first pending path that replaced a Gateway-hidden secret with a legacy placeholder.
+    /// Unchanged hidden values are not reported, so the Gateway can restore them.
+    /// </summary>
+    public static string? FindPlaceholderReplacement(
+        JsonElement loadedRoot, IReadOnlyDictionary<string, object?> changes)
+    {
+        foreach (var (path, value) in changes)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                continue;
+            if (!TryGetPath(loadedRoot, path, out var loaded) || !IsHiddenSecret(loaded))
+                continue;
+            var submitted = SubmittedText(value);
+            if (!IsLegacyPlaceholder(submitted))
+                continue;
+            if (loaded.ValueKind == JsonValueKind.String &&
+                string.Equals(loaded.GetString(), submitted, StringComparison.Ordinal))
+                continue;
+            return path;
+        }
+
+        return null;
+    }
+
+    private static string? SubmittedText(object? value) => value switch
+    {
+        string text => text,
+        JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+        JsonValue jsonValue when jsonValue.TryGetValue<string>(out var jsonText) => jsonText,
+        _ => null,
+    };
+
+    private static bool IsLegacyPlaceholder(string? value) =>
+        value != null && LegacyRedactionPlaceholders.Contains(value.Trim());
+
+    private static bool IsHiddenSecret(JsonElement loaded)
+    {
+        if (loaded.ValueKind == JsonValueKind.String)
+            return string.Equals(loaded.GetString(), RedactedSentinel, StringComparison.Ordinal);
+        if (loaded.ValueKind != JsonValueKind.Object)
+            return false;
+        foreach (var property in loaded.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.String &&
+                string.Equals(property.Value.GetString(), RedactedSentinel, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
