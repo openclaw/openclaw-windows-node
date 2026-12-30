@@ -470,6 +470,7 @@ try {
         '$launch = @{Wait=$true}; Start-Process (''vs'' + ''test.console.exe'') @launch',
         "Start-Process -ProgressAction SilentlyContinue ('vs' + 'test.console.exe')",
         "Start-Process ('vs' + 'test.console.exe')",
+        "Start-Process -NoNewWindow ('vs' + 'test.console.exe')",
         'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
     )
     for ($index = 0; $index -lt $rawDotnetCommands.Count; $index++) {
@@ -507,6 +508,7 @@ try {
         "Start-Process -RSO ('C:\artifacts\dot' + 'net') whoami.exe",
         "Start-Process -ErrorVariable ('dot' + 'net') whoami.exe",
         '$launch = @{Wait=$true}; $launch[''FilePath''] = ''notepad.exe''; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
+        '$launch = @{Wait=$true}; if ($true) { $launch[''FilePath''] = ''notepad.exe'' }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
         'if ($true) { $launch = @{FilePath=''notepad.exe''}; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
         '$launch = @{FilePath=''notepad.exe''}; if ($true) { Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch }',
         '$wait = @{Wait=$true}; $launch = @{FilePath=''notepad.exe''}; if ($true) { Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @wait @launch }',

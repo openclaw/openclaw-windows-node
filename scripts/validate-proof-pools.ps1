@@ -567,7 +567,8 @@ function Test-WrapperSelectorContains {
             $isSelector = Test-ParameterNameIs $element @("FilePath", "PSPath", "Path", "FileP")
             $isEnvironment = Test-ParameterNameIs $element @("Environment")
             $isKnownSwitch = Test-ParameterNameIs $element @(
-                "Wait", "Verbose", "vb", "Debug", "db", "WhatIf", "wi", "Confirm", "cf", "PassThru")
+                "Wait", "NoNewWindow", "nnw", "Verbose", "vb", "Debug", "db",
+                "WhatIf", "wi", "Confirm", "cf", "PassThru")
             $takesValue = $isSelector -or $isEnvironment -or
                 (Test-ParameterNameIs $element @(
                     "ArgumentList", "Args", "ProgressAction", "WorkingDirectory", "WD",
@@ -635,6 +636,31 @@ function Test-SplatSuppliesFilePath {
     return $false
 }
 
+function Get-StatementsBeforeCommand {
+    param($Statements, $CommandAst)
+
+    # An if body before the command is in scope. A function body is not.
+    $found = @()
+    foreach ($statement in @($Statements)) {
+        if ($null -eq $statement -or $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
+            continue
+        }
+        $found += $statement
+        if ($statement -is [System.Management.Automation.Language.IfStatementAst]) {
+            foreach ($clause in @($statement.Clauses)) {
+                $body = $clause.Item2
+                if ($null -ne $body) {
+                    $found += @(Get-StatementsBeforeCommand $body.Statements $CommandAst)
+                }
+            }
+            if ($null -ne $statement.ElseClause) {
+                $found += @(Get-StatementsBeforeCommand $statement.ElseClause.Statements $CommandAst)
+            }
+        }
+    }
+    return $found
+}
+
 function Test-VariableIndexAssigned {
     param($CommandAst, [string]$VariableName)
 
@@ -649,9 +675,8 @@ function Test-VariableIndexAssigned {
         if ($null -eq $node) {
             return $false
         }
-        foreach ($statement in @($node.Statements)) {
-            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
-                $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
+        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
                 continue
             }
             $target = $null
@@ -686,9 +711,8 @@ function Test-VariableSplatSuppliesFilePath {
             return $false
         }
         $latest = $null
-        foreach ($statement in @($node.Statements)) {
-            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
-                $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
+        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
                 continue
             }
             $left = $statement.Left
