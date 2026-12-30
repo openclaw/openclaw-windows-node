@@ -1,6 +1,6 @@
 // <summary>
 // Evaluates whether a pinned local inference plan fits the observed hardware and runtime prerequisites.
-// Stable total memory chooses capacity while free memory only reports launch readiness, never a new model.
+// Stable total memory chooses capacity while free memory only reports launch readiness on RTX Spark, never a new model.
 // Usage:
 //   LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware, requestedModelId);
 //   if (result.CanInstall) Install(result.Plan!);
@@ -224,8 +224,15 @@ public static class LocalInferenceEligibility
         var shortfall = installed ? LocalAiDiskShortfall.None : managedProfile.DiskShortfall(hardware);
         long requiredDiskBytes = installed ? 0 : managedProfile.RequiredDiskBytes(hardware);
 
+        // An idle discrete card already reads less free than total memory, so a low free reading
+        // still ranks adapters but only reports RTX Spark as busy.
+        LocalInferenceEligibilityStatus status =
+            selected.Status == LocalInferenceEligibilityStatus.EligibleButBusy && !selected.Gpu.IsRtxSpark
+                ? LocalInferenceEligibilityStatus.Eligible
+                : selected.Status;
+
         return new LocalInferenceEligibilityResult(
-            resourcesBlocked ? LocalInferenceEligibilityStatus.Unsupported : selected.Status,
+            resourcesBlocked ? LocalInferenceEligibilityStatus.Unsupported : status,
             resourcesBlocked ? resourceFailure : selected.FailureCode,
             LocalInferenceSelectionFailureCode.None,
             plan,
