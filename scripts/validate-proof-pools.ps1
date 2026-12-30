@@ -526,6 +526,8 @@ function Get-CommandParameterCatalog {
             return @(
                 @{ Name = "ArgumentList"; Aliases = @("Args") },
                 @{ Name = "Credential"; Aliases = @("RunAs") },
+                # PowerShell 7.4. A named hashtable, not the executable.
+                @{ Name = "Environment"; Aliases = @() },
                 @{ Name = "FilePath"; Aliases = @("PSPath", "Path") },
                 @{ Name = "LoadUserProfile"; Aliases = @("Lup"); Switch = $true },
                 @{ Name = "NoNewWindow"; Aliases = @("nnw"); Switch = $true },

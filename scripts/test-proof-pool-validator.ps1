@@ -458,6 +458,7 @@ try {
         "Start-Process -PSPath ('vs' + 'test.console.exe')",
         "Start-Process -FileP ('vs' + 'test.console.exe')",
         "Start-Process -Wait ('do' + 'tnet.exe')",
+        "Start-Process -Environment @{ EXAMPLE = '1' } ('vs' + 'test.console.exe')",
         "& ('vs' + 'test.exe')",
         "Get-Command -F ('MS' + 'Build') ('do' + 'tnet')",
         'Write-Output (''Status: '' + ($true && $false)); & (''do'' + ''tnet'')'
