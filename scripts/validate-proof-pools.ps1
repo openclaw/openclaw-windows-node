@@ -676,10 +676,31 @@ function Test-ExtentContainsCommand {
         $CommandAst.Extent.EndOffset -le $Extent.EndOffset
 }
 
+function Test-ConstantComparisonValue {
+    param($Node)
+
+    # 1 -eq 2 is false. A comparison with a variable is not established.
+    if ($Node -isnot [System.Management.Automation.Language.BinaryExpressionAst] -or
+        $Node.Operator -ne [System.Management.Automation.Language.TokenKind]::Ieq) {
+        return $null
+    }
+    $leftNode = Get-UnwrappedExpression $Node.Left
+    $rightNode = Get-UnwrappedExpression $Node.Right
+    $leftIsConstant = $leftNode -is [System.Management.Automation.Language.ConstantExpressionAst] -or
+        $leftNode -is [System.Management.Automation.Language.StringConstantExpressionAst]
+    $rightIsConstant = $rightNode -is [System.Management.Automation.Language.ConstantExpressionAst] -or
+        $rightNode -is [System.Management.Automation.Language.StringConstantExpressionAst]
+    if (-not $leftIsConstant -or -not $rightIsConstant) {
+        return $null
+    }
+    return ($leftNode.Value -eq $rightNode.Value)
+}
+
 function Get-ConstantConditionValue {
     param($Condition)
 
-    # $true and $false are the only branch results this check can establish.
+    # $true, $false, and a comparison of two constants are established.
+    # 1 -eq 2 does not run. A variable comparison is not established.
     $node = $Condition
     if ($node -is [System.Management.Automation.Language.PipelineAst]) {
         $parts = @($node.PipelineElements)
@@ -690,16 +711,16 @@ function Get-ConstantConditionValue {
         $node = $parts[0].Expression
     }
     $node = Get-UnwrappedExpression $node
-    if ($node -isnot [System.Management.Automation.Language.VariableExpressionAst]) {
+    if ($node -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        if ($node.VariablePath.UserPath.Equals("true", [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+        if ($node.VariablePath.UserPath.Equals("false", [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $false
+        }
         return $null
     }
-    if ($node.VariablePath.UserPath.Equals("true", [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $true
-    }
-    if ($node.VariablePath.UserPath.Equals("false", [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $false
-    }
-    return $null
+    return Test-ConstantComparisonValue $node
 }
 
 function Get-StatementsBeforeCommand {
@@ -856,6 +877,18 @@ function Test-HashtableSuppliesFilePath {
 function Get-FirstArrayElementExpression {
     param($ArrayAst)
 
+    # , 'notepad.exe' is a one-element array, the same binding as @('notepad.exe').
+    if ($ArrayAst -is [System.Management.Automation.Language.UnaryExpressionAst] -and
+        $ArrayAst.Operator -eq [System.Management.Automation.Language.TokenKind]::Comma) {
+        return $ArrayAst.Child
+    }
+    if ($ArrayAst -is [System.Management.Automation.Language.ArrayLiteralAst]) {
+        $elements = @($ArrayAst.Elements)
+        if ($elements.Count -lt 1) {
+            return $null
+        }
+        return $elements[0]
+    }
     if ($ArrayAst -isnot [System.Management.Automation.Language.ArrayExpressionAst]) {
         return $null
     }
