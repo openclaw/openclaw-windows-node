@@ -621,6 +621,60 @@ public sealed partial class GatewayFixtureProtocolTests
     }
 
     [Fact]
+    public async Task Reply_PeerDisconnectIsRecordedAndServerDisposalDrains()
+    {
+        const int ResponseBytes = 32 * 1024 * 1024;
+        var token = CreateToken();
+        using var deadline = new CancellationTokenSource(Deadline);
+        using var releaseReader = new ManualResetEventSlim();
+        var readerHeld = Signal<bool>();
+        var responseStarted = Signal<bool>();
+        var payload = new { text = new string('x', ResponseBytes) };
+        await using var server = await FixtureGatewayServer.StartAsync(
+            GatewayScenario.CreateNativeSetup((method, _) =>
+            {
+                if (method == "openclaw.setup.detect") return payload;
+                readerHeld.TrySetResult(true);
+                releaseReader.Wait(deadline.Token);
+                return new { };
+            }), token);
+        var pauseReading = false;
+        Task<JsonElement> detection;
+        Task<JsonElement> verification;
+        try
+        {
+            await using (var peer = await FixturePeer.ConnectAsync(server, token,
+                async (socket, buffer, cancellationToken) =>
+                {
+                    var result = await socket.ReceiveAsync(buffer, cancellationToken);
+                    if (Volatile.Read(ref pauseReading) && result.Count > 0)
+                    {
+                        Assert.False(result.EndOfMessage);
+                        responseStarted.TrySetResult(true);
+                        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                    }
+                    return result;
+                }))
+            {
+                Volatile.Write(ref pauseReading, true);
+                detection = peer.RequestAsync("openclaw.setup.detect", new { });
+                await responseStarted.Task.WaitAsync(deadline.Token);
+                verification = peer.RequestAsync("openclaw.setup.verify", new { });
+                await readerHeld.Task.WaitAsync(deadline.Token);
+            }
+            var reply = await server.WaitForCompletedRequestAsync("openclaw.setup.detect", cancellationToken: deadline.Token);
+            Assert.Equal("disconnected", reply.Outcome);
+        }
+        finally { releaseReader.Set(); }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => detection);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => verification);
+        await server.DisposeAsync().AsTask().WaitAsync(Deadline);
+        Assert.Equal(0, server.ActiveConnectionCount);
+        Assert.Empty(server.UnexpectedRequests);
+    }
+
+    [Fact]
     public async Task ContextUsageScenario_RealClientReceivesStrictPromptsReplayHistoryAndIndependentListingSnapshots()
     {
         var usage = new ContextUsageFixture();

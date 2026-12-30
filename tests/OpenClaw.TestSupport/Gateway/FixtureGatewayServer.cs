@@ -1588,6 +1588,11 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
         await sendLock.WaitAsync(ct);
         try { await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, ct); }
+        catch (WebSocketException ex) when (ex.WebSocketErrorCode == WebSocketError.ConnectionClosedPrematurely)
+        {
+            socket.Abort();
+            throw;
+        }
         finally { sendLock.Release(); }
     }
 
