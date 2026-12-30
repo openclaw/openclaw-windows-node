@@ -441,6 +441,17 @@ function Test-WrapperSelectorContains {
         }
     }
 
+    # @launch can bind FilePath. The positional value is then ArgumentList,
+    # so a splat hides which argument names the tool.
+    $selectorHiddenBySplat = $false
+    foreach ($element in $Elements) {
+        if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $element.Splatted) {
+            $selectorHiddenBySplat = $true
+            break
+        }
+    }
+
     $boundToParameter = $false
     $boundSelectsTool = $false
     $usedPositional = $false
@@ -470,7 +481,8 @@ function Test-WrapperSelectorContains {
         # CmdletSet (-Verb or -Noun) has no Name parameter. The first
         # positional value is ArgumentList, not the command being discovered.
         $selectsTool = $boundSelectsTool -or
-            (-not $boundToParameter -and -not $usedPositional -and -not $namedSelectorSeen -and
+            (-not $selectorHiddenBySplat -and -not $boundToParameter -and
+                -not $usedPositional -and -not $namedSelectorSeen -and
                 -not (Test-GetCommandCmdletSet $CommandName $Elements))
         if (-not $boundToParameter) {
             $usedPositional = $true
