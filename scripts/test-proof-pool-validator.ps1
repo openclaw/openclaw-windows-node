@@ -520,6 +520,8 @@ try {
         '$launch = @{Wait=$true}; $launch[''FilePath''] = ''notepad.exe''; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
         '$launch = @{Wait=$true}; if ($true) { $launch[''FilePath''] = ''notepad.exe'' }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
         '$launch = @{FilePath=''notepad.exe''}; if ($false) { $launch = @{Wait=$true} }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
+        '$launch = (@{FilePath=''notepad.exe''}); Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
+        '$launch = @{FilePath=''notepad.exe''}; if (Test-Path C:\marker) { $launch = @{Wait=$true} }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',
         '$editor = @(''notepad.exe''); Start-Process @editor (''C:\artifacts\vs'' + ''test.console.exe'')',
         '$editor = , ''notepad.exe''; Start-Process @editor (''C:\artifacts\vs'' + ''test.console.exe'')',
         '$launch = @{FilePath=''notepad.exe''}; if (1 -eq 2) { $launch = @{Wait=$true} }; Start-Process (''C:\artifacts\vs'' + ''test.console.exe'') @launch',

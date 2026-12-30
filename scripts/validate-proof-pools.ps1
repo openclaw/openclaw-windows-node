@@ -753,23 +753,25 @@ function Get-StatementsBeforeCommand {
                 continue
             }
             $takenConstantTrue = $false
+            $allConstantFalse = $true
             foreach ($clause in @($statement.Clauses)) {
                 $conditionValue = Get-ConstantConditionValue $clause.Item1
-                if ($conditionValue -eq $false) {
+                if ($conditionValue -ne $true) {
+                    if ($conditionValue -ne $false) {
+                        # A runtime condition is not a definitive assignment.
+                        $allConstantFalse = $false
+                    }
                     continue
                 }
-                if ($conditionValue -eq $true) {
-                    $takenConstantTrue = $true
-                }
+                $takenConstantTrue = $true
+                $allConstantFalse = $false
                 $body = $clause.Item2
                 if ($null -ne $body) {
                     $found += @(Get-StatementsBeforeCommand $body.Statements $CommandAst)
                 }
-                if ($takenConstantTrue) {
-                    break
-                }
+                break
             }
-            if (-not $takenConstantTrue -and $null -ne $statement.ElseClause) {
+            if ($allConstantFalse -and $null -ne $statement.ElseClause) {
                 $found += @(Get-StatementsBeforeCommand $statement.ElseClause.Statements $CommandAst)
             }
         }
@@ -856,6 +858,12 @@ function Test-HashtableSuppliesFilePath {
 
     if ($Right -is [System.Management.Automation.Language.CommandExpressionAst]) {
         $Right = $Right.Expression
+    }
+    # (@{FilePath='notepad.exe'}) is still the hashtable. Parentheses do not
+    # change which argument binds to FilePath.
+    $unwrapped = Get-UnwrappedExpression $Right
+    if ($null -ne $unwrapped) {
+        $Right = $unwrapped
     }
     if ($Right -isnot [System.Management.Automation.Language.HashtableAst]) {
         return $false
