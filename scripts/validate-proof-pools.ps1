@@ -545,25 +545,11 @@ function Get-UnwrappedExpression {
     return $node
 }
 
-function Test-ParameterNameIs {
-    param($Element, [string[]]$Names)
-
-    if ($Element -isnot [System.Management.Automation.Language.CommandParameterAst]) {
-        return $false
-    }
-    foreach ($name in $Names) {
-        if ($Element.ParameterName.Equals($name, [System.StringComparison]::OrdinalIgnoreCase)) {
-            return $true
-        }
-    }
-    return $false
-}
-
 function Get-WrapperParameterRole {
     param($Element)
 
     # -Pa matches both Path and PassThru, so it stays ambiguous.
-    # -WindowStyle matches none of these names and still takes a value.
+    # An unmatched name, including -UseNewEnvironment, does not take the next path.
     $written = $Element.ParameterName
     $selectors = @("FilePath", "PSPath", "Path", "FileP")
     $switches = @(
@@ -620,7 +606,7 @@ function Test-WrapperSelectorContains {
             $hasSeparateArgument = $null -eq $argument -and
                 ($index + 1) -lt $Elements.Count -and
                 $Elements[$index + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]
-            if (($role -eq "Selector" -or $role -eq "Value" -or $role -eq "Unknown") -and
+            if (($role -eq "Selector" -or $role -eq "Value") -and
                 $hasSeparateArgument) {
                 $argument = $Elements[$index + 1]
                 $index++
@@ -836,10 +822,55 @@ function Get-StatementsBeforeCommand {
     return $found
 }
 
+function Test-KeySelectsFilePath {
+    param($KeyAst)
+
+    $node = Expand-StaticExpression $KeyAst
+    if ($node -is [System.Management.Automation.Language.PipelineAst]) {
+        $parts = @($node.PipelineElements)
+        if ($parts.Count -eq 1 -and
+            $parts[0] -is [System.Management.Automation.Language.CommandExpressionAst]) {
+            $node = Expand-StaticExpression $parts[0].Expression
+        }
+    }
+    if ($node -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
+        return $false
+    }
+    foreach ($selector in @("FilePath", "PSPath", "Path", "FileP")) {
+        if ($node.Value.Equals($selector, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-AssignmentWritesFilePath {
+    param($Statement, [string]$VariableName)
+
+    if ($Statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
+        return $false
+    }
+    $target = $null
+    $selectsFilePath = $false
+    if ($Statement.Left -is [System.Management.Automation.Language.IndexExpressionAst]) {
+        $target = $Statement.Left.Target
+        $selectsFilePath = Test-KeySelectsFilePath $Statement.Left.Index
+    } elseif ($Statement.Left -is [System.Management.Automation.Language.MemberExpressionAst]) {
+        $target = $Statement.Left.Expression
+        $selectsFilePath = Test-KeySelectsFilePath $Statement.Left.Member
+    }
+    return $selectsFilePath -and
+        $target -is [System.Management.Automation.Language.VariableExpressionAst] -and
+        $target.VariablePath.UserPath.Equals(
+            $VariableName,
+            [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 function Test-VariableIndexAssigned {
     param($CommandAst, [string]$VariableName)
 
-    # $launch['FilePath'] = 'notepad.exe' changes the hashtable after initialization.
+    # $launch['FilePath'] = 'notepad.exe' changes the executable.
+    # $launch['Wait'] = $false does not.
     $node = $CommandAst
     while ($null -ne $node) {
         while ($null -ne $node -and
@@ -851,19 +882,53 @@ function Test-VariableIndexAssigned {
             return $false
         }
         foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
-            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst]) {
+            if (Test-AssignmentWritesFilePath $statement $VariableName) {
+                return $true
+            }
+        }
+        $node = $node.Parent
+    }
+    return $false
+}
+
+function Test-SharedMapFilePathAssigned {
+    param($CommandAst, [string]$VariableName, $AfterOffset)
+
+    # $options['FilePath'] = 'notepad.exe' updates the map $launch still holds.
+    $node = $CommandAst
+    while ($null -ne $node) {
+        while ($null -ne $node -and
+            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
+            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
+            $node = $node.Parent
+        }
+        if ($null -eq $node) {
+            return $false
+        }
+        $statements = @(Get-StatementsBeforeCommand $node.Statements $CommandAst)
+        $reassignAt = $null
+        foreach ($statement in $statements) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
+                $statement.Extent.StartOffset -le $AfterOffset) {
                 continue
             }
-            $target = $null
-            if ($statement.Left -is [System.Management.Automation.Language.IndexExpressionAst]) {
-                $target = $statement.Left.Target
-            } elseif ($statement.Left -is [System.Management.Automation.Language.MemberExpressionAst]) {
-                $target = $statement.Left.Expression
-            }
-            if ($target -is [System.Management.Automation.Language.VariableExpressionAst] -and
-                $target.VariablePath.UserPath.Equals(
+            $left = $statement.Left
+            if ($left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $left.VariablePath.UserPath.Equals(
                     $VariableName,
-                    [System.StringComparison]::OrdinalIgnoreCase)) {
+                    [System.StringComparison]::OrdinalIgnoreCase) -and
+                ($null -eq $reassignAt -or $statement.Extent.StartOffset -lt $reassignAt)) {
+                $reassignAt = $statement.Extent.StartOffset
+            }
+        }
+        foreach ($statement in $statements) {
+            if ($statement.Extent.StartOffset -le $AfterOffset) {
+                continue
+            }
+            if ($null -ne $reassignAt -and $statement.Extent.StartOffset -ge $reassignAt) {
+                continue
+            }
+            if (Test-AssignmentWritesFilePath $statement $VariableName) {
                 return $true
             }
         }
@@ -881,6 +946,11 @@ function Test-VariableSplatSuppliesFilePath {
     $binding = Resolve-AssignedExpression $CommandAst $VariableName
     if ($null -eq $binding) {
         return $false
+    }
+    foreach ($holder in @($binding.Holders)) {
+        if (Test-SharedMapFilePathAssigned $CommandAst $holder.Name $holder.Offset) {
+            return $true
+        }
     }
     return Test-HashtableSuppliesFilePath $binding.Expression
 }
@@ -955,6 +1025,17 @@ function Test-ScriptSplatExecutableContains {
     }, $true))) {
         $name = $command.GetCommandName()
         if ($name -notin @("Start-Process", "start", "saps")) {
+            continue
+        }
+        $hasExplicitSelector = $false
+        foreach ($element in @($command.CommandElements)) {
+            if ($element -is [System.Management.Automation.Language.CommandParameterAst] -and
+                (Get-WrapperParameterRole $element) -eq "Selector") {
+                $hasExplicitSelector = $true
+                break
+            }
+        }
+        if ($hasExplicitSelector) {
             continue
         }
         $executable = Get-SplatExecutableExpression $command
@@ -1033,6 +1114,7 @@ function Resolve-AssignedExpression {
     # A later $options = @{Wait=$true} does not change $launch.
     $name = $VariableName
     $before = $CommandAst.Extent.StartOffset
+    $holders = @()
     $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     for ($hop = 0; $hop -lt 8; $hop++) {
         if (-not $seen.Add($name)) {
@@ -1041,6 +1123,10 @@ function Resolve-AssignedExpression {
         $assignment = Get-LatestVariableAssignment $CommandAst $name $before
         if ($null -eq $assignment) {
             return $null
+        }
+        $holders += [pscustomobject]@{
+            Name = $name
+            Offset = $assignment.Extent.StartOffset
         }
         $expr = Expand-StaticExpression $assignment.Right
         if ($expr -is [System.Management.Automation.Language.VariableExpressionAst] -and
@@ -1051,6 +1137,7 @@ function Resolve-AssignedExpression {
         }
         return [pscustomobject]@{
             Expression = $expr
+            Holders = @($holders)
         }
     }
     return $null
