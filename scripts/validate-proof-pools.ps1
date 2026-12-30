@@ -559,7 +559,8 @@ function Get-WrapperParameterRole {
         "ArgumentList", "Args", "ProgressAction", "WorkingDirectory", "WD",
         "RedirectStandardOutput", "RSO", "RedirectStandardError", "RSE",
         "RedirectStandardInput", "RSI", "ErrorVariable", "ev",
-        "ErrorAction", "ea", "Environment")
+        "WarningVariable", "wv", "ErrorAction", "ea",
+        "WindowStyle", "Environment")
     $selectorHits = @($selectors | Where-Object {
         $_.StartsWith($written, [System.StringComparison]::OrdinalIgnoreCase)
     })
@@ -992,9 +993,65 @@ function Test-HashtableSuppliesFilePath {
     return $null -ne (Get-HashtableFilePathExpression $Right)
 }
 
+function Get-LatestFilePathWriteValue {
+    param($CommandAst, [string]$VariableName, $AfterOffset)
+
+    $node = $CommandAst
+    while ($null -ne $node) {
+        while ($null -ne $node -and
+            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
+            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
+            $node = $node.Parent
+        }
+        if ($null -eq $node) {
+            return $null
+        }
+        $statements = @(Get-StatementsBeforeCommand $node.Statements $CommandAst)
+        $reassignAt = $null
+        foreach ($statement in $statements) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
+                $statement.Extent.StartOffset -le $AfterOffset) {
+                continue
+            }
+            $left = $statement.Left
+            if ($left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $left.VariablePath.UserPath.Equals(
+                    $VariableName,
+                    [System.StringComparison]::OrdinalIgnoreCase) -and
+                ($null -eq $reassignAt -or $statement.Extent.StartOffset -lt $reassignAt)) {
+                $reassignAt = $statement.Extent.StartOffset
+            }
+        }
+        $latest = $null
+        foreach ($statement in $statements) {
+            if ($statement.Extent.StartOffset -le $AfterOffset) {
+                continue
+            }
+            if ($null -ne $reassignAt -and $statement.Extent.StartOffset -ge $reassignAt) {
+                continue
+            }
+            if (-not (Test-AssignmentWritesFilePath $statement $VariableName)) {
+                continue
+            }
+            if ($null -eq $latest -or $statement.Extent.StartOffset -gt $latest.Extent.StartOffset) {
+                $latest = $statement
+            }
+        }
+        if ($null -ne $latest) {
+            return Expand-StaticExpression $latest.Right
+        }
+        $node = $node.Parent
+    }
+    return $null
+}
+
 function Get-SplatExecutableExpression {
     param($CommandAst)
 
+    # A named FilePath wins over an earlier positional document splat.
+    # A later FilePath write replaces the hashtable initializer.
+    $namedFilePath = $null
+    $arrayElement = $null
     foreach ($element in @($CommandAst.CommandElements)) {
         if ($element -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
             -not $element.Splatted) {
@@ -1004,16 +1061,31 @@ function Get-SplatExecutableExpression {
         if ($null -eq $binding) {
             continue
         }
-        $filePath = Get-HashtableFilePathExpression $binding.Expression
-        if ($null -ne $filePath) {
-            return $filePath
+        $effective = $null
+        foreach ($holder in @($binding.Holders)) {
+            $write = Get-LatestFilePathWriteValue $CommandAst $holder.Name $holder.Offset
+            if ($null -ne $write) {
+                $effective = $write
+            }
         }
-        $arrayElement = Get-FirstArrayElementExpression $binding.Expression
-        if ($null -ne $arrayElement) {
-            return $arrayElement
+        if ($null -eq $effective) {
+            $effective = Get-HashtableFilePathExpression $binding.Expression
+        }
+        if ($null -ne $effective) {
+            $namedFilePath = $effective
+            continue
+        }
+        if ($null -eq $namedFilePath) {
+            $candidate = Get-FirstArrayElementExpression $binding.Expression
+            if ($null -ne $candidate) {
+                $arrayElement = $candidate
+            }
         }
     }
-    return $null
+    if ($null -ne $namedFilePath) {
+        return $namedFilePath
+    }
+    return $arrayElement
 }
 
 function Test-ScriptSplatExecutableContains {
