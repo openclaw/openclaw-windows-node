@@ -450,7 +450,7 @@ jobs:
 
         if ($env:OPENCLAW_RELEASE_REF.StartsWith("refs/tags/v", [StringComparison]::OrdinalIgnoreCase)) {
           if ($env:OPENCLAW_RELEASE_TAG -cnotmatch '\Av(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:(?:alpha|beta)\.(?:0|[1-9][0-9]*)|[0-9]+))?\z') {
-            throw 'Unsupported release tag.'
+            throw 'Expected vX.Y.Z, vX.Y.Z-N (stable correction), vX.Y.Z-alpha.N, or vX.Y.Z-beta.N.'
           }
           $tagVersion = $env:OPENCLAW_RELEASE_TAG -replace '^v', ''
           # Match every numeric suffix, including malformed ones such as -0 and
@@ -2732,9 +2732,9 @@ jobs:
         X64: ${{ needs.build-msix.outputs.dev_x64 }}
         ARM64: ${{ needs.build-msix.outputs.dev_arm64 }}
       run: |
-        foreach ($id in @($env:ASSETS, $env:X64, $env:ARM64)) {
-          if ($id -notmatch '^[1-9][0-9]*$') { throw 'Missing release artifact ID.' }
-        }
+        if ($env:ASSETS -notmatch '^[1-9][0-9]*$') { throw 'Check prepare-release-assets: missing signed release artifact ID.' }
+        if ($env:X64 -notmatch '^[1-9][0-9]*$') { throw 'Check build-msix (x64): missing Dev artifact ID.' }
+        if ($env:ARM64 -notmatch '^[1-9][0-9]*$') { throw 'Check build-msix (arm64): missing Dev artifact ID.' }
 
     - name: Download prepared release assets
       uses: actions/download-artifact@v8
@@ -2981,7 +2981,10 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         . ./scripts/AlphaPromotion.ps1
-        if ((Get-PromotionTag $env:GITHUB_REF_NAME).sha -cne $env:GITHUB_SHA) { throw 'Release tag moved.' }
+        $tag = Get-PromotionTag $env:GITHUB_REF_NAME -AllowNotFound
+        if (-not $tag -or $tag.sha -cne $env:GITHUB_SHA) {
+          throw "Tag $env:GITHUB_REF_NAME no longer resolves to $env:GITHUB_SHA. Verify the source and start a new release from a reviewed tag; do not rerun this job."
+        }
         if ('${{ needs.metadata.outputs.isPrerelease }}' -ne 'true') { Assert-PromotionApproval }
 
     - name: Create Release

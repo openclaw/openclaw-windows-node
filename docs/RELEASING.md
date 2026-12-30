@@ -509,6 +509,16 @@ bypass disabled. Retire the exact tag policy after publication.
 The existing `release-signing` environment is still used for Azure OIDC signing;
 it is not a substitute for this final acceptance approval.
 
+Before removing signing reviewers, retire legacy runs and reruns and restrict
+tag creation to trusted releases from reviewed revisions. Block tag changes
+and deletion. Replace `v*` with exact direct release tags and fresh prerelease
+ranges, keeping `main` for promotions. Pre-admit an unused range such as
+`v2027.*-alpha.*` **only after** checking every matching ref and the release
+line selected by `Resolve-DailyAlphaVersion.ps1`. Rotate ranges before rollover.
+Daily Alpha creates the tag and immediately dispatches CI with the release App
+so the Store handoff runs. Do not require per-alpha environment edits. If any
+historical revision can sign, keep reviewers and stop the cutover.
+
 Rerun with `prepare=true` to authorize reservation and building:
 
 ```powershell
