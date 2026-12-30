@@ -411,8 +411,8 @@ function Test-InvokedGetCommandName {
     param($CommandAst, $Expression)
 
     # & (Get-Command ('do' + 'tnet')) invokes the concatenated name.
-    # A splat or another named parameter can supply Name, so the positional
-    # value is not the command.
+    # -CommandType filters that lookup and still uses -Name. A splat can
+    # supply Name, so a positional path is not the command.
     if ($CommandAst.GetCommandName() -ne "Get-Command") {
         return $false
     }
@@ -449,14 +449,25 @@ function Test-InvokedGetCommandName {
             return $false
         }
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
-            if (-not $element.ParameterName.Equals("Name", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $parameterName = $element.ParameterName
+            $isName = $parameterName.Equals("Name", [System.StringComparison]::OrdinalIgnoreCase)
+            $isCommandType = $parameterName.Equals("CommandType", [System.StringComparison]::OrdinalIgnoreCase) -or
+                $parameterName.Equals("Type", [System.StringComparison]::OrdinalIgnoreCase)
+            if (-not $isName -and -not $isCommandType) {
                 return $false
             }
-            $namedArgument = $element.Argument
-            if ($null -eq $namedArgument -and
+            $argument = $element.Argument
+            $hasSeparateArgument = $null -eq $argument -and
                 ($index + 1) -lt $elements.Count -and
-                $elements[$index + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]) {
-                $namedArgument = $elements[$index + 1]
+                $elements[$index + 1] -isnot [System.Management.Automation.Language.CommandParameterAst] -and
+                -not ($elements[$index + 1] -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                    $elements[$index + 1].Splatted)
+            if ($hasSeparateArgument) {
+                $argument = $elements[$index + 1]
+                $index++
+            }
+            if ($isName) {
+                $namedArgument = $argument
             }
             continue
         }
