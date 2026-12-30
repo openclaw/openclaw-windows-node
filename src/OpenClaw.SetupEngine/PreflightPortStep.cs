@@ -43,16 +43,17 @@ public sealed class PreflightPortStep : SetupStep
     /// </summary>
     internal static async Task WaitForPortFreeAsync(
         int port, string bind, SetupLogger logger, CancellationToken ct,
-        int maxWaitSeconds = 20)
+        int maxWaitSeconds, TimeProvider? timeProvider = null)
     {
         var addresses = bind.Equals("lan", StringComparison.OrdinalIgnoreCase)
             ? new[] { IPAddress.Any, IPAddress.IPv6Any }
             : [IPAddress.Loopback];
 
-        var deadline = DateTime.UtcNow.AddSeconds(maxWaitSeconds);
+        var time = timeProvider ?? TimeProvider.System;
+        var startedAt = time.GetTimestamp();
         var attempt = 0;
 
-        while (DateTime.UtcNow < deadline)
+        while (time.GetElapsedTime(startedAt) < TimeSpan.FromSeconds(maxWaitSeconds))
         {
             ct.ThrowIfCancellationRequested();
 
@@ -64,7 +65,7 @@ public sealed class PreflightPortStep : SetupStep
             }
 
             attempt++;
-            await Task.Delay(500, ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(500), time, ct);
         }
 
         logger.Warn($"Port {port} still in use after {maxWaitSeconds}s poll — proceeding to hard check");
