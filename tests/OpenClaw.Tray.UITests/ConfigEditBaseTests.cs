@@ -456,8 +456,10 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
-    [Fact]
-    public async Task APlainNameTypedOverAStoredObjectIsSavedAsThatName()
+    [Theory]
+    [InlineData("demo/plain")]
+    [InlineData("")]
+    public async Task PlainOrEmptyTextTypedOverAStoredObjectIsSavedAsThatText(string typed)
     {
         await ui.RunOnUIAsync(async () =>
         {
@@ -466,11 +468,11 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
             try
             {
                 var gateway = await ShowTextOrObjectSetting(page, """{"primary":"demo/one","fallbacks":["demo/two"]}""");
-                FieldBox(page, "model").Text = "demo/plain";
-                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the plain name to be staged");
+                FieldBox(page, "model").Text = typed;
+                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the text to be staged");
                 await Save(page);
 
-                using var expected = JsonDocument.Parse("""{"a":{"model":"demo/plain"}}""");
+                using var expected = JsonDocument.Parse($$$"""{"a":{"model":"{{{typed}}}"}}""");
                 var sent = Assert.Single(gateway.Patches).Config;
                 Assert.True(JsonElement.DeepEquals(expected.RootElement, sent), sent.GetRawText());
             }
@@ -488,6 +490,7 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
     [InlineData("""{"anyOf":[{"type":"boolean"},{"type":"object"}]}""", "demo/plain", "Invalid JSON: ")]
     [InlineData("""{"anyOf":[false,{"type":"object"}]}""", "demo/plain", "Invalid JSON: ")]
     [InlineData("""{"type":"object"}""", "demo/plain", "Invalid JSON: ")]
+    [InlineData("""{"type":"object"}""", "", "Invalid JSON: ")]
     public async Task TextThatIsNotAValidValueForAStoredObjectBlocksTheSave(string modelSchema, string typed, string error)
     {
         await ui.RunOnUIAsync(async () =>

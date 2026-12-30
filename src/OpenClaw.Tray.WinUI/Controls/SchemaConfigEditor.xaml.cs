@@ -596,7 +596,7 @@ public sealed partial class SchemaConfigEditor : UserControl
         textBox.TextChanged += (s, e) =>
         {
             if (_loading) return;
-            if (acceptsText && textBox.Text.TrimStart() is { Length: > 0 } text && text[0] is not ('[' or ']') && text.IndexOfAny(['{', '}', '"']) < 0)
+            if (acceptsText && textBox.Text.TrimStart() is var text && !text.StartsWith('[') && !text.StartsWith(']') && text.IndexOfAny(['{', '}', '"']) < 0)
             {
                 onChanged(textBox.Text.Replace('\r', '\n'));
                 return;
