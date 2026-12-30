@@ -568,7 +568,9 @@ function Test-WrapperSelectorContains {
             $takesValue = $isSelector -or $isEnvironment -or
                 (Test-ParameterNameIs $element @(
                     "ArgumentList", "Args", "ProgressAction", "WorkingDirectory", "WD",
-                    "RedirectStandardOutput", "RedirectStandardError", "RedirectStandardInput"))
+                    "RedirectStandardOutput", "RSO",
+                    "RedirectStandardError", "RSE",
+                    "RedirectStandardInput", "RSI"))
             $argument = $element.Argument
             $hasSeparateArgument = $null -eq $argument -and
                 ($index + 1) -lt $Elements.Count -and
@@ -614,9 +616,21 @@ function Test-SplatSuppliesFilePath {
     if ($names.Count -eq 0) {
         return $false
     }
-    # The nearest assignment wins, including one in a parent block before if.
+    # A Wait-only splat does not hide a later splat that supplies FilePath.
+    # The nearest assignment for each variable wins, including one before if.
     # A hashtable inside an uncalled function is not in those statement lists.
-    $node = $CommandAst
+    foreach ($variableName in $names) {
+        if (Test-VariableSplatSuppliesFilePath $CommandAst $CommandAst $variableName) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-VariableSplatSuppliesFilePath {
+    param($CommandAst, $StartNode, [string]$VariableName)
+
+    $node = $StartNode
     while ($null -ne $node) {
         while ($null -ne $node -and
             $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
@@ -626,25 +640,22 @@ function Test-SplatSuppliesFilePath {
         if ($null -eq $node) {
             return $false
         }
-        foreach ($variableName in $names) {
-            $latest = $null
-            foreach ($statement in @($node.Statements)) {
-                if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
-                    $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
-                    continue
-                }
-                $left = $statement.Left
-                if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
-                    -not $left.VariablePath.UserPath.Equals(
-                        $variableName,
-                        [System.StringComparison]::OrdinalIgnoreCase)) {
-                    continue
-                }
-                $latest = $statement
-            }
-            if ($null -eq $latest) {
+        $latest = $null
+        foreach ($statement in @($node.Statements)) {
+            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
+                $statement.Extent.StartOffset -ge $CommandAst.Extent.StartOffset) {
                 continue
             }
+            $left = $statement.Left
+            if ($left -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
+                -not $left.VariablePath.UserPath.Equals(
+                    $VariableName,
+                    [System.StringComparison]::OrdinalIgnoreCase)) {
+                continue
+            }
+            $latest = $statement
+        }
+        if ($null -ne $latest) {
             return Test-HashtableSuppliesFilePath $latest.Right
         }
         $node = $node.Parent
