@@ -469,8 +469,9 @@ function Test-InvokedGetCommandName {
                     [System.StringComparison]::OrdinalIgnoreCase) -or
                 $element.ParameterName.Equals("Type", [System.StringComparison]::OrdinalIgnoreCase)
             $isErrorAction = $element.ParameterName.Equals(
-                "ErrorAction",
-                [System.StringComparison]::OrdinalIgnoreCase)
+                    "ErrorAction",
+                    [System.StringComparison]::OrdinalIgnoreCase) -or
+                $element.ParameterName.Equals("EA", [System.StringComparison]::OrdinalIgnoreCase)
             if ($isName) {
                 $namedArgument = $argument
                 $sawName = $true
@@ -511,33 +512,65 @@ function Get-UnwrappedExpression {
     return $node
 }
 
+function Test-ParameterNameIs {
+    param($Element, [string[]]$Names)
+
+    if ($Element -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+        return $false
+    }
+    foreach ($name in $Names) {
+        if ($Element.ParameterName.Equals($name, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Test-WrapperSelectorContains {
     param($CommandName, $Elements, $Expression)
 
-    # -FilePath is written on the command. A Get-Command -Name lookup is
-    # discovery unless a call operator invokes its result.
+    # FilePath, its PSPath and Path aliases, and the positional value after
+    # -Environment select the executable. A log passed to -ArgumentList does not.
     if ($CommandName -notin @("Start-Process", "start", "saps")) {
         return $false
     }
-    $selectorName = "FilePath"
 
+    $selectorArgument = $null
+    $sawSelector = $false
+    $sawEnvironment = $false
+    $positional = $null
     for ($index = 1; $index -lt $Elements.Count; $index++) {
         $element = $Elements[$index]
-        if ($element -isnot [System.Management.Automation.Language.CommandParameterAst] -or
-            -not $element.ParameterName.Equals(
-                $selectorName,
-                [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+            $isSelector = Test-ParameterNameIs $element @("FilePath", "PSPath", "Path")
+            $isEnvironment = Test-ParameterNameIs $element @("Environment")
+            $takesValue = $isSelector -or $isEnvironment -or (Test-ParameterNameIs $element @("ArgumentList", "Args"))
+            $argument = $element.Argument
+            $hasSeparateArgument = $null -eq $argument -and
+                ($index + 1) -lt $Elements.Count -and
+                $Elements[$index + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]
+            if ($takesValue -and $hasSeparateArgument) {
+                $argument = $Elements[$index + 1]
+                $index++
+            }
+            if ($isSelector) {
+                $selectorArgument = $argument
+                $sawSelector = $true
+            } elseif ($isEnvironment) {
+                $sawEnvironment = $true
+            }
             continue
         }
-        $argument = $element.Argument
-        if ($null -eq $argument -and
-            ($index + 1) -lt $Elements.Count -and
-            $Elements[$index + 1] -isnot [System.Management.Automation.Language.CommandParameterAst]) {
-            $argument = $Elements[$index + 1]
+        if ($null -eq $positional) {
+            $positional = $element
         }
-        if ($null -ne $argument -and (Test-SelectedConstantContains $argument $Expression)) {
-            return $true
-        }
+    }
+
+    if ($sawSelector) {
+        return $null -ne $selectorArgument -and (Test-SelectedConstantContains $selectorArgument $Expression)
+    }
+    if ($sawEnvironment) {
+        return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
     }
     return $false
 }
