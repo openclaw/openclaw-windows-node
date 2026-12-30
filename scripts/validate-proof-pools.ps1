@@ -449,7 +449,11 @@ function Test-WrapperSelectorContains {
         if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
             # An attached argument does not consume the next element.
             # A switch such as -Wait does not consume the next positional executable.
-            $boundToParameter = -not (Test-SwitchParameter $CommandName $element.ParameterName) -and
+            # -Pa is PassThru on Windows PowerShell 5.1 and also matches PowerShell 7's
+            # Path alias. An ambiguous spelling must not steal the next argument.
+            $resolved = Resolve-CommandParameter $CommandName $element.ParameterName
+            $boundToParameter = $null -ne $resolved -and
+                -not (Test-SwitchParameter $CommandName $element.ParameterName) -and
                 $null -eq $element.Argument
             $boundSelectsTool = $boundToParameter -and (Resolve-SelectorParameter $CommandName $element.ParameterName)
             continue

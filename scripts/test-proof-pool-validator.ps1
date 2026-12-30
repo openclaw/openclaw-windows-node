@@ -489,6 +489,7 @@ try {
         "Start-Process ('C:\artifacts\vs' + 'test.console.log') -FileP notepad.exe",
         "Start-Process ('C:\artifacts\dot' + 'net.exe') -Path notepad.exe",
         "Start-Process -Verbose notepad.exe ('C:\artifacts\vs' + 'test.console.log')",
+        "Start-Process -Pa notepad.exe ('C:\artifacts\vs' + 'test.console.exe')",
         "Get-Command -UseAbbreviationExpansion Get-Item ('C:\artifacts\vs' + 'test.console.log')",
         "Get-Command -Verb Get -Noun Item -Syntax ('C:\artifacts\vs' + 'test.console.exe')",
         "Get-Command -UseFuzzyMatching Get-Item ('C:\artifacts\vs' + 'test.console.log')",
