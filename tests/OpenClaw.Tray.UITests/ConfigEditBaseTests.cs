@@ -457,7 +457,7 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
     }
 
     [Fact]
-    public async Task InvalidJsonInATextOrObjectSettingIsRefused()
+    public async Task APlainNameTypedOverAStoredObjectIsSavedAsThatName()
     {
         await ui.RunOnUIAsync(async () =>
         {
@@ -466,12 +466,45 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
             try
             {
                 var gateway = await ShowTextOrObjectSetting(page, """{"primary":"demo/one","fallbacks":["demo/two"]}""");
+                FieldBox(page, "model").Text = "demo/plain";
+                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the plain name to be staged");
+                await Save(page);
+
+                using var expected = JsonDocument.Parse("""{"a":{"model":"demo/plain"}}""");
+                var sent = Assert.Single(gateway.Patches).Config;
+                Assert.True(JsonElement.DeepEquals(expected.RootElement, sent), sent.GetRawText());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(TextOrObject, "{\"primary\":\"demo/new\" ", "Invalid JSON: ")]
+    [InlineData(TextOrObject, "\"demo/plain", "Invalid JSON: ")]
+    [InlineData(TextOrObject, "[1, 2]", "Must be a JSON object.")]
+    [InlineData("""{"anyOf":[{"type":"boolean"},{"type":"object"}]}""", "demo/plain", "Invalid JSON: ")]
+    [InlineData("""{"anyOf":[false,{"type":"object"}]}""", "demo/plain", "Invalid JSON: ")]
+    [InlineData("""{"type":"object"}""", "demo/plain", "Invalid JSON: ")]
+    public async Task TextThatIsNotAValidValueForAStoredObjectBlocksTheSave(string modelSchema, string typed, string error)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowTextOrObjectSetting(page, """{"primary":"demo/one","fallbacks":["demo/two"]}""", modelSchema);
                 var editor = Assert.Single(Detail(page).Children.OfType<SchemaConfigEditor>());
 
-                FieldBox(page, "model").Text = """{"primary":"demo/new" """;
-                await WaitForRenderedConditionAsync(() => editor.GetChanges().Count > 0, "the edit to be checked");
+                FieldBox(page, "note").Text = "valid edit";
+                FieldBox(page, "model").Text = typed;
+                await WaitForRenderedConditionAsync(() => editor.GetChanges().Count == 2, "both edits to be checked");
 
-                Assert.StartsWith("Invalid JSON: ", Assert.Contains("model", editor.GetValidationErrors()));
+                Assert.StartsWith(error, Assert.Contains("model", editor.GetValidationErrors()));
+                Assert.Equal(["a.note"], Pending(page).Keys.Cast<string>());
                 await Save(page);
                 Assert.Empty(gateway.Patches);
             }
@@ -482,14 +515,15 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
-    private async Task<ConfigSaveGatewayProxy> ShowTextOrObjectSetting(ConfigPage page, string stored)
+    private const string TextOrObject = """{"anyOf":[{"type":"string"},{"type":"object","properties":{"primary":{"type":"string"}}}]}""";
+
+    private async Task<ConfigSaveGatewayProxy> ShowTextOrObjectSetting(ConfigPage page, string stored, string modelSchema = TextOrObject)
     {
         UnlockEditing(page);
         var gateway = UseGateway(page);
         using var schema = JsonDocument.Parse("""
-            {"type":"object","properties":{"a":{"type":"object","properties":{
-              "model":{"anyOf":[{"type":"string"},{"type":"object","properties":{"primary":{"type":"string"}}}]}}}}}
-            """);
+            {"type":"object","properties":{"a":{"type":"object","properties":{"note":{"type":"string"},"model":SCHEMA}}}}
+            """.Replace("SCHEMA", modelSchema, StringComparison.Ordinal));
         page.UpdateConfigSchema(schema.RootElement);
         using var response = JsonDocument.Parse("""{"hash":"h","parsed":{"a":{"model":STORED}}}""".Replace("STORED", stored, StringComparison.Ordinal));
         page.UpdateConfig(response.RootElement);

@@ -250,7 +250,7 @@ public sealed partial class SchemaConfigEditor : UserControl
         }
         else if (type == "object" || (effectiveConfig.ValueKind == JsonValueKind.Object && !isSensitive))
         {
-            control = RenderJsonObjectField(path, headerText, description, effectiveConfig, errorBlock,
+            control = RenderJsonObjectField(path, headerText, description, effectiveConfig, errorBlock, AcceptsText(schema),
                 value => StageValue(path, value, schema, required, errorBlock));
         }
         else // string (default)
@@ -553,8 +553,13 @@ public sealed partial class SchemaConfigEditor : UserControl
         return panel;
     }
 
+    private static bool AcceptsText(JsonElement schema) =>
+        schema.ValueKind == JsonValueKind.Object && (schema.TryGetProperty("type", out var type)
+            ? type.ValueKind == JsonValueKind.Array ? type.EnumerateArray().Any(item => item.ValueEquals("string")) : type.ValueEquals("string")
+            : (schema.TryGetProperty("anyOf", out var options) || schema.TryGetProperty("oneOf", out options)) && options.EnumerateArray().Any(AcceptsText));
+
     private UIElement RenderJsonObjectField(string path, string label, string? description,
-        JsonElement config, TextBlock errorBlock, Action<object?> onChanged)
+        JsonElement config, TextBlock errorBlock, bool acceptsText, Action<object?> onChanged)
     {
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(new InfoBar
@@ -563,7 +568,7 @@ public sealed partial class SchemaConfigEditor : UserControl
             IsClosable = false,
             Severity = InfoBarSeverity.Informational,
             Title = label,
-            Message = "Enter a JSON object, e.g. {\"key\": \"value\"}. Changes are validated before Save is enabled."
+            Message = $"Enter a JSON object, e.g. {{\"key\": \"value\"}}{(acceptsText ? ", or plain text without quotes" : "")}. Changes are validated before Save is enabled."
         });
 
         if (!string.IsNullOrEmpty(description))
@@ -591,6 +596,11 @@ public sealed partial class SchemaConfigEditor : UserControl
         textBox.TextChanged += (s, e) =>
         {
             if (_loading) return;
+            if (acceptsText && textBox.Text.TrimStart() is { Length: > 0 } text && text[0] is not ('[' or ']') && text.IndexOfAny(['{', '}', '"']) < 0)
+            {
+                onChanged(textBox.Text.Replace('\r', '\n'));
+                return;
+            }
             try
             {
                 using var document = JsonDocument.Parse(textBox.Text);
