@@ -527,6 +527,8 @@ function Get-CommandParameterCatalog {
                 @{ Name = "FullyQualifiedModule"; Aliases = @("FQM") },
                 @{ Name = "ListImported"; Aliases = @("li"); Switch = $true },
                 @{ Name = "Module"; Aliases = @("PSSnapin") },
+                # PowerShell 7.6. A module filter, not the command name.
+                @{ Name = "ExcludeModule"; Aliases = @() },
                 @{ Name = "Name"; Aliases = @() },
                 @{ Name = "Noun"; Aliases = @() },
                 @{ Name = "ParameterName"; Aliases = @() },
