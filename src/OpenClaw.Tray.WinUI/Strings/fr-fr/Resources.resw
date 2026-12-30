@@ -349,6 +349,12 @@
 
 {0}</value>
   </data>
+  <data name="Update_Title_DownloadTimedOut" xml:space="preserve">
+    <value>Le téléchargement de la mise à jour a expiré</value>
+  </data>
+  <data name="Update_Message_DownloadTimedOut" xml:space="preserve">
+    <value>Le téléchargement s'est arrêté car aucune nouvelle donnée n'est arrivée. Choisissez {0} pour réessayer.</value>
+  </data>
   <data name="Update_Title_Skipped" xml:space="preserve">
     <value>Vérification ignorée</value>
   </data>

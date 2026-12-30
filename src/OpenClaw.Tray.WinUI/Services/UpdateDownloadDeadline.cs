@@ -9,6 +9,14 @@ namespace OpenClawTray.Services;
 /// after the headers still ends here. Each increase in downloaded bytes restarts
 /// the wait, so a slow download that keeps receiving bytes is never canceled.
 /// </summary>
+internal sealed class UpdateDownloadInactivityCanceledException : OperationCanceledException
+{
+    public UpdateDownloadInactivityCanceledException()
+        : base("Update download inactivity deadline expired.")
+    {
+    }
+}
+
 internal sealed class UpdateDownloadDeadline : IDisposable
 {
     /// <summary>Seconds override for <see cref="DefaultTimeout"/>. Unset or blank

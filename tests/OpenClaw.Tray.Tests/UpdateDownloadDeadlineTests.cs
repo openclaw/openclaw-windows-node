@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Octokit;
+using OpenClaw.Shared;
 using OpenClaw.TestSupport;
 using OpenClawTray.Services;
 using Updatum;
@@ -140,9 +141,15 @@ public sealed class UpdateDownloadDeadlineTests
         Assert.Contains("downloadDeadline.ReportDownloadedBytes", coordinator, StringComparison.Ordinal);
         Assert.Contains("progressDialog.Closed += CancelBecauseWindowClosed", coordinator, StringComparison.Ordinal);
         Assert.Contains("UpdateDownloadCancellation.FinishAsync(", coordinator, StringComparison.Ordinal);
+        Assert.Contains("throw new UpdateDownloadInactivityCanceledException();", coordinator, StringComparison.Ordinal);
+        Assert.Contains("catch (UpdateDownloadInactivityCanceledException)", coordinator, StringComparison.Ordinal);
+        Assert.Contains("Detail = UpdateCommandCenterInfo.DownloadTimedOutDetail", coordinator, StringComparison.Ordinal);
         Assert.Contains("Detail = \"download canceled\"", coordinator, StringComparison.Ordinal);
+        Assert.Contains("Update_Title_DownloadTimedOut", coordinator, StringComparison.Ordinal);
+        Assert.Contains("Update_Message_DownloadTimedOut", coordinator, StringComparison.Ordinal);
         Assert.Contains("_window.Closed +=", dialog, StringComparison.Ordinal);
         Assert.Equal("OPENCLAW_UPDATE_DOWNLOAD_TIMEOUT", UpdateDownloadDeadline.TimeoutEnvironmentVariable);
+        Assert.Equal("download timed out", UpdateCommandCenterInfo.DownloadTimedOutDetail);
     }
 
     [Theory(Timeout = 20000)]

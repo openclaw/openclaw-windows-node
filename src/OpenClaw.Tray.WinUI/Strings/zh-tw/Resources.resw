@@ -349,6 +349,12 @@
 
 {0}</value>
   </data>
+  <data name="Update_Title_DownloadTimedOut" xml:space="preserve">
+    <value>更新下載已逾時</value>
+  </data>
+  <data name="Update_Message_DownloadTimedOut" xml:space="preserve">
+    <value>下載已停止，因為沒有收到新資料。請選擇{0}再試一次。</value>
+  </data>
   <data name="Update_Title_Skipped" xml:space="preserve">
     <value>已略過更新檢查</value>
   </data>

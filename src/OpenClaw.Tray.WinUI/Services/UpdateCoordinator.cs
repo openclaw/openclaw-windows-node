@@ -322,6 +322,19 @@ internal sealed class UpdateCoordinator(
                 {
                     installed = await DownloadAndInstallUpdateAsync(updater);
                 }
+                catch (UpdateDownloadInactivityCanceledException)
+                {
+                    Logger.Warn("Update download inactivity deadline expired.");
+                    appState.UpdateInfo = new UpdateCommandCenterInfo
+                    {
+                        Status = "Failed",
+                        CurrentVersion = AppVersionInfo.Version,
+                        LatestVersion = releaseTag,
+                        CheckedAt = DateTime.UtcNow,
+                        Detail = UpdateCommandCenterInfo.DownloadTimedOutDetail
+                    };
+                    return true;
+                }
                 catch (OperationCanceledException)
                 {
                     Logger.Info("Update download canceled.");
@@ -485,6 +498,20 @@ internal sealed class UpdateCoordinator(
                             LocalizationHelper.Format("Update_Message_UpToDate", info.CurrentVersion));
                         break;
                     case "Failed":
+                        if (string.Equals(
+                            info.Detail,
+                            UpdateCommandCenterInfo.DownloadTimedOutDetail,
+                            StringComparison.Ordinal))
+                        {
+                            await ShowUpdateInfoDialogAsync(
+                                "TimedOut",
+                                LocalizationHelper.GetString("Update_Title_DownloadTimedOut"),
+                                LocalizationHelper.Format(
+                                    "Update_Message_DownloadTimedOut",
+                                    LocalizationHelper.GetString("Menu_CheckForUpdates")));
+                            break;
+                        }
+
                         // Format string ends with "\n\n{0}"; an empty Detail
                         // would leave a dangling blank line. Trim only the
                         // newline characters we added, never arbitrary
@@ -623,9 +650,9 @@ internal sealed class UpdateCoordinator(
         }
         catch (OperationCanceledException)
         {
-            if (downloadDeadline.Token.IsCancellationRequested)
-                Logger.Warn("Update download inactivity deadline expired.");
             TryCloseProgressDialog(progressDialog);
+            if (downloadDeadline.Token.IsCancellationRequested)
+                throw new UpdateDownloadInactivityCanceledException();
             throw;
         }
         catch (Exception ex) when (UpdateBackendLoader.IsDependencyFailure(ex))
