@@ -74,8 +74,9 @@ public sealed class AutomationsEditorSaveTests(UIThreadFixture ui)
                 dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(renderer!.XamlRoot)
                     .SelectMany(popup => popup.Child is ContentDialog direct
                         ? new[] { direct } : FindDescendants<ContentDialog>(popup.Child)).SingleOrDefault();
-                return dialog is not null;
-            }, "root-owned editor dialog"));
+                return dialog is not null && FindDescendants<Button>(dialog).Any(button =>
+                    AutomationProperties.GetAutomationId(button) == "AutomationEditorSave");
+            }, "root-owned editor dialog Save action"));
             await ui.RunOnUIAsync(() => Invoke(Assert.IsType<Button>(Find(dialog!, "AutomationEditorSave"))));
             await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(() =>
                 AutomationProperties.GetItemStatus(Find(dialog!, "AutomationEditorName")) == "Enter a name.",
