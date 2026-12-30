@@ -522,7 +522,7 @@ function Get-CommandParameterCatalog {
         "Get-Command" {
             return @(
                 @{ Name = "All"; Aliases = @(); Switch = $true },
-                @{ Name = "ArgumentList"; Aliases = @() },
+                @{ Name = "ArgumentList"; Aliases = @("Args") },
                 @{ Name = "CommandType"; Aliases = @() },
                 @{ Name = "FullyQualifiedModule"; Aliases = @("FQM") },
                 @{ Name = "ListImported"; Aliases = @("li"); Switch = $true },
