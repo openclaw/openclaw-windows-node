@@ -559,8 +559,8 @@ function Get-WrapperParameterRole {
         "ArgumentList", "Args", "ProgressAction", "WorkingDirectory", "WD",
         "RedirectStandardOutput", "RSO", "RedirectStandardError", "RSE",
         "RedirectStandardInput", "RSI", "ErrorVariable", "ev",
-        "WarningVariable", "wv", "ErrorAction", "ea",
-        "WindowStyle", "Environment")
+        "WarningVariable", "wv", "OutVariable", "ov",
+        "ErrorAction", "ea", "WindowStyle", "Environment")
     $selectorHits = @($selectors | Where-Object {
         $_.StartsWith($written, [System.StringComparison]::OrdinalIgnoreCase)
     })
@@ -596,8 +596,6 @@ function Test-WrapperSelectorContains {
 
     $selectorArgument = $null
     $sawSelector = $false
-    $sawArrayFilePath = $false
-    $sawArrayTool = $false
     $positional = $null
     for ($index = 1; $index -lt $Elements.Count; $index++) {
         $element = $Elements[$index]
@@ -618,17 +616,9 @@ function Test-WrapperSelectorContains {
             }
             continue
         }
-        # A hashtable splat binds named parameters. An array splat supplies
-        # FilePath from its first element, so the next token is an argument.
+        # A splat is not a positional argument. Its executable is resolved once.
         if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
             $element.Splatted) {
-            $arrayNamesTool = Test-ArraySplatNamesTestTool $Elements[0].Parent $element.VariablePath.UserPath $Expression
-            if ($null -ne $arrayNamesTool) {
-                $sawArrayFilePath = $true
-                if ($arrayNamesTool) {
-                    $sawArrayTool = $true
-                }
-            }
             continue
         }
         if ($null -eq $positional) {
@@ -643,44 +633,12 @@ function Test-WrapperSelectorContains {
     if ($null -ne $splatExecutable) {
         return Test-SelectedConstantContains $splatExecutable $Expression
     }
-    if (Test-SplatSuppliesFilePath $Elements[0].Parent) {
-        return $false
-    }
-    if ($sawArrayFilePath) {
-        return $sawArrayTool
-    }
     # A splat whose value is not a hashtable or array does not establish
     # FilePath. The following document path is not the executable.
     if (Test-CommandHasUnestablishedSplat $Elements[0].Parent) {
         return $false
     }
     return $null -ne $positional -and (Test-SelectedConstantContains $positional $Expression)
-}
-
-function Test-SplatSuppliesFilePath {
-    param($CommandAst)
-
-    # Assignments in the same statement list count, including an if body.
-    # A hashtable inside an uncalled function is a different variable.
-    $names = @()
-    foreach ($element in @($CommandAst.CommandElements)) {
-        if ($element -is [System.Management.Automation.Language.VariableExpressionAst] -and
-            $element.Splatted) {
-            $names += $element.VariablePath.UserPath
-        }
-    }
-    if ($names.Count -eq 0) {
-        return $false
-    }
-    # A Wait-only splat does not hide a later splat that supplies FilePath.
-    # The nearest assignment for each variable wins, including one before if.
-    # A hashtable inside an uncalled function is not in those statement lists.
-    foreach ($variableName in $names) {
-        if (Test-VariableSplatSuppliesFilePath $CommandAst $variableName) {
-            return $true
-        }
-    }
-    return $false
 }
 
 function Test-ExtentContainsCommand {
@@ -867,95 +825,6 @@ function Test-AssignmentWritesFilePath {
             [System.StringComparison]::OrdinalIgnoreCase)
 }
 
-function Test-VariableIndexAssigned {
-    param($CommandAst, [string]$VariableName)
-
-    # $launch['FilePath'] = 'notepad.exe' changes the executable.
-    # $launch['Wait'] = $false does not.
-    $node = $CommandAst
-    while ($null -ne $node) {
-        while ($null -ne $node -and
-            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
-            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
-            $node = $node.Parent
-        }
-        if ($null -eq $node) {
-            return $false
-        }
-        foreach ($statement in @(Get-StatementsBeforeCommand $node.Statements $CommandAst)) {
-            if (Test-AssignmentWritesFilePath $statement $VariableName) {
-                return $true
-            }
-        }
-        $node = $node.Parent
-    }
-    return $false
-}
-
-function Test-SharedMapFilePathAssigned {
-    param($CommandAst, [string]$VariableName, $AfterOffset)
-
-    # $options['FilePath'] = 'notepad.exe' updates the map $launch still holds.
-    $node = $CommandAst
-    while ($null -ne $node) {
-        while ($null -ne $node -and
-            $node -isnot [System.Management.Automation.Language.NamedBlockAst] -and
-            $node -isnot [System.Management.Automation.Language.StatementBlockAst]) {
-            $node = $node.Parent
-        }
-        if ($null -eq $node) {
-            return $false
-        }
-        $statements = @(Get-StatementsBeforeCommand $node.Statements $CommandAst)
-        $reassignAt = $null
-        foreach ($statement in $statements) {
-            if ($statement -isnot [System.Management.Automation.Language.AssignmentStatementAst] -or
-                $statement.Extent.StartOffset -le $AfterOffset) {
-                continue
-            }
-            $left = $statement.Left
-            if ($left -is [System.Management.Automation.Language.VariableExpressionAst] -and
-                $left.VariablePath.UserPath.Equals(
-                    $VariableName,
-                    [System.StringComparison]::OrdinalIgnoreCase) -and
-                ($null -eq $reassignAt -or $statement.Extent.StartOffset -lt $reassignAt)) {
-                $reassignAt = $statement.Extent.StartOffset
-            }
-        }
-        foreach ($statement in $statements) {
-            if ($statement.Extent.StartOffset -le $AfterOffset) {
-                continue
-            }
-            if ($null -ne $reassignAt -and $statement.Extent.StartOffset -ge $reassignAt) {
-                continue
-            }
-            if (Test-AssignmentWritesFilePath $statement $VariableName) {
-                return $true
-            }
-        }
-        $node = $node.Parent
-    }
-    return $false
-}
-
-function Test-VariableSplatSuppliesFilePath {
-    param($CommandAst, [string]$VariableName)
-
-    if (Test-VariableIndexAssigned $CommandAst $VariableName) {
-        return $true
-    }
-    $binding = Resolve-AssignedExpression $CommandAst $VariableName
-    if ($null -eq $binding) {
-        return $false
-    }
-    foreach ($holder in @($binding.Holders)) {
-        if (Test-SharedMapFilePathAssigned $CommandAst $holder.Name $holder.Offset) {
-            return $true
-        }
-    }
-    return Test-HashtableSuppliesFilePath $binding.Expression
-}
-
 function Get-HashtableFilePathExpression {
     param($Right)
 
@@ -1038,7 +907,10 @@ function Get-LatestFilePathWriteValue {
             }
         }
         if ($null -ne $latest) {
-            return Expand-StaticExpression $latest.Right
+            return [pscustomobject]@{
+                Value = Expand-StaticExpression $latest.Right
+                Offset = $latest.Extent.StartOffset
+            }
         }
         $node = $node.Parent
     }
@@ -1048,9 +920,11 @@ function Get-LatestFilePathWriteValue {
 function Get-SplatExecutableExpression {
     param($CommandAst)
 
-    # A named FilePath wins over an earlier positional document splat.
-    # A later FilePath write replaces the hashtable initializer.
+    # The latest FilePath write wins, including a write through another name
+    # for the same map. The first positional array is FilePath. A later array
+    # is ArgumentList.
     $namedFilePath = $null
+    $namedOffset = -1
     $arrayElement = $null
     foreach ($element in @($CommandAst.CommandElements)) {
         if ($element -isnot [System.Management.Automation.Language.VariableExpressionAst] -or
@@ -1062,20 +936,24 @@ function Get-SplatExecutableExpression {
             continue
         }
         $effective = $null
+        $effectiveOffset = -1
         foreach ($holder in @($binding.Holders)) {
             $write = Get-LatestFilePathWriteValue $CommandAst $holder.Name $holder.Offset
-            if ($null -ne $write) {
-                $effective = $write
+            if ($null -ne $write -and $write.Offset -gt $effectiveOffset) {
+                $effective = $write.Value
+                $effectiveOffset = $write.Offset
             }
         }
         if ($null -eq $effective) {
             $effective = Get-HashtableFilePathExpression $binding.Expression
+            $effectiveOffset = 0
         }
-        if ($null -ne $effective) {
+        if ($null -ne $effective -and $effectiveOffset -ge $namedOffset) {
             $namedFilePath = $effective
+            $namedOffset = $effectiveOffset
             continue
         }
-        if ($null -eq $namedFilePath) {
+        if ($null -eq $namedFilePath -and $null -eq $arrayElement) {
             $candidate = Get-FirstArrayElementExpression $binding.Expression
             if ($null -ne $candidate) {
                 $arrayElement = $candidate
@@ -1285,21 +1163,6 @@ function Get-FirstArrayElementExpression {
         return $null
     }
     return $parts[0].Expression
-}
-
-function Test-ArraySplatNamesTestTool {
-    param($CommandAst, [string]$VariableName, $Expression)
-
-    # @('notepad.exe') binds that string to FilePath. A hashtable does not.
-    $binding = Resolve-AssignedExpression $CommandAst $VariableName
-    if ($null -eq $binding) {
-        return $null
-    }
-    $element = Get-FirstArrayElementExpression $binding.Expression
-    if ($null -eq $element) {
-        return $null
-    }
-    return Test-SelectedConstantContains $element $Expression
 }
 
 function Test-FoldedSelectorNamesTestTool {
