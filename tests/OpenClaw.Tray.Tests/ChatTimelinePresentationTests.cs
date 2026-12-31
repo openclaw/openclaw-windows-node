@@ -5,6 +5,15 @@ namespace OpenClaw.Tray.Tests;
 public sealed class ChatTimelinePresentationTests
 {
     [Theory]
+    [InlineData(120, -21)]
+    [InlineData(-120, 21)]
+    [InlineData(30, -5.25)]
+    [InlineData(-240, 42)]
+    [InlineData(0, 0)]
+    public void CompactWheelMovesOneBodyLinePerDetent(int delta, double expected) =>
+        Assert.Equal(expected, TailNavigationPolicy.CompactWheelDistance(delta, 21));
+
+    [Theory]
     [InlineData("Light", "SystemAccentColorDark1")]
     [InlineData("Default", "SystemAccentColorLight2")]
     [InlineData("HighContrast", "SystemColorWindowTextColor")]

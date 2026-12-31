@@ -1060,6 +1060,7 @@ public sealed class OpenClawReactorChatRoot : Component<OpenClawReactorChatRootP
             CanLoadLinkPreview: markdownLinkActionCallbacks.CanLoadPreview)
         {
             LinkActionCallbacks = markdownLinkActionCallbacks,
+            CompactTranscript = props.Compact,
         });
 
         var pendingQuestion = effectiveThread is null ? null : questionSnapshot?.Prompts.FirstOrDefault(prompt =>

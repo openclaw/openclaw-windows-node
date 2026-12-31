@@ -24,7 +24,8 @@ file sealed record ItemsViewVerticalScrollControllerElement(
     string? DisplayedTailKey,
     object ContentRevision,
     Action<bool>? TailVisibilityChanged,
-    IReadOnlyList<ChatHistoryAnchor> HistoryAnchors) : Element
+    IReadOnlyList<ChatHistoryAnchor> HistoryAnchors,
+    bool CompactTranscript) : Element
 {
     static ItemsViewVerticalScrollControllerElement() =>
         ControlRegistry.RegisterDecorator<ItemsViewVerticalScrollControllerElement>(
@@ -54,7 +55,7 @@ file sealed class ItemsViewVerticalScrollControllerHandler
         ReactorBinding<ItemsViewVerticalScrollControllerElement> binding)
     {
         (itemsView.GetValue(PositionerProperty) as InitialTailPositioner)?.Dispose();
-        var positioner = new InitialTailPositioner(itemsView);
+        var positioner = new InitialTailPositioner(itemsView, element.CompactTranscript);
         itemsView.SetValue(PositionerProperty, positioner);
         binding.Reference(
             get: static value => value.ScrollBarRef,
@@ -89,7 +90,7 @@ file sealed class ItemsViewVerticalScrollControllerHandler
                 control.ClearValue(PositionerProperty);
             previousPositioner.Dispose();
         }
-        if (positioner is null)
+        if (positioner is null || oldElement.CompactTranscript != newElement.CompactTranscript)
             BindPositioner(itemsView, newElement, context.BindFor(itemsView, newElement));
         else
         {
@@ -189,11 +190,15 @@ file sealed class InitialTailPositioner : IDisposable
     internal ChatHistoryNavigation HistoryNavigation { get; }
     private TailNavigationRequest? _historyRequest;
 
-    public InitialTailPositioner(WinUIItemsView itemsView)
+    private readonly bool _compactTranscript;
+    private ScrollingInputKinds _previousInputs;
+
+    public InitialTailPositioner(WinUIItemsView itemsView, bool compactTranscript)
     {
+        _compactTranscript = compactTranscript;
         this.itemsView = itemsView;
         HistoryNavigation = new ChatHistoryNavigation(itemsView, NavigateHistory);
-        _cancelPointerNavigation = (_, _) => OnReaderInput(null, mayToggleDisclosure: false);
+        _cancelPointerNavigation = OnWheel;
         _readerPointerPressed = (_, args) => OnReaderInput(args.OriginalSource, mayToggleDisclosure: true);
         _readerGettingFocus = OnReaderFocus;
         itemsView.AddHandler(UIElement.PointerPressedEvent, _readerPointerPressed, true);
@@ -796,7 +801,13 @@ file sealed class InitialTailPositioner : IDisposable
         _scrollView = nextScrollView;
         if (_scrollView is not null)
         {
-            _scrollView.VerticalScrollBarVisibility = ScrollingScrollBarVisibility.Hidden;
+            _scrollView.VerticalScrollBarVisibility = _compactTranscript
+                ? ScrollingScrollBarVisibility.Auto : ScrollingScrollBarVisibility.Hidden;
+            if (_compactTranscript)
+            {
+                _previousInputs = _scrollView.IgnoredInputKinds;
+                _scrollView.IgnoredInputKinds |= ScrollingInputKinds.MouseWheel;
+            }
             _extentHeight = _scrollView.ExtentHeight;
             _scrollView.VerticalAnchorRatio = TailAnchorRatio;
             _scrollView.ViewChanged += OnViewChanged;
@@ -980,6 +991,28 @@ file sealed class InitialTailPositioner : IDisposable
             _awaitingIdle = false;
             AwaitLayout(renderAfterLayout: true);
         }
+    }
+
+    private void OnWheel(object sender, PointerRoutedEventArgs args)
+    {
+        OnReaderInput(null, mayToggleDisclosure: false);
+        if (!_compactTranscript || args.Handled || _scrollView is not { IsLoaded: true } view)
+            return;
+
+        var wheel = args.GetCurrentPoint(itemsView).Properties;
+        if (wheel.IsHorizontalMouseWheel || wheel.MouseWheelDelta == 0 || view.ScrollableHeight <= 0)
+            return;
+
+        args.Handled = true;
+        ScrollLines(view, TailNavigationPolicy.CompactWheelDistance(wheel.MouseWheelDelta, ChatVisuals.BodyLineHeight));
+    }
+
+    private void ScrollLines(WinUIScrollView view, double distance)
+    {
+        if (distance < 0 && view.VerticalOffset > 0)
+            _following = false;
+        view.ScrollBy(0, distance,
+            new ScrollingScrollOptions(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore));
     }
 
     private void OnNavigationKeyDown(object sender, KeyRoutedEventArgs args) =>
@@ -1327,8 +1360,9 @@ file sealed class InitialTailPositioner : IDisposable
         return false;
     }
 
-    private static bool IsNearBottom(WinUIScrollView scrollView) =>
-        scrollView.ScrollableHeight - scrollView.VerticalOffset <= FollowThreshold;
+    private bool IsNearBottom(WinUIScrollView scrollView) =>
+        _compactTranscript ? IsAtBottom(scrollView) :
+            scrollView.ScrollableHeight - scrollView.VerticalOffset <= FollowThreshold;
 
     private static bool IsAtBottom(WinUIScrollView scrollView) =>
         TailNavigationPolicy.IsAtBottom(scrollView.VerticalOffset, scrollView.ScrollableHeight);
@@ -1395,6 +1429,8 @@ file sealed class InitialTailPositioner : IDisposable
                 _scrollView.AnchorRequested -= _offsetCorrectionAnchorRequested;
             if (_disclosureAnchorRequested is not null)
                 _scrollView.AnchorRequested -= _disclosureAnchorRequested;
+            if (_compactTranscript)
+                _scrollView.IgnoredInputKinds = _previousInputs;
             _scrollView.VerticalAnchorRatio = double.NaN;
             _scrollView.ViewChanged -= OnViewChanged;
             _scrollView.StateChanged -= OnScrollStateChanged;
@@ -1455,7 +1491,8 @@ internal static class ItemsViewScrollControllerExtensions
         string? displayedTailKey,
         object contentRevision,
         Action<bool>? tailVisibilityChanged = null,
-        IReadOnlyList<ChatHistoryAnchor>? historyAnchors = null) =>
+        IReadOnlyList<ChatHistoryAnchor>? historyAnchors = null,
+        bool compactTranscript = false) =>
         new ItemsViewVerticalScrollControllerElement(
             itemsView,
             scrollBarRef,
@@ -1467,5 +1504,6 @@ internal static class ItemsViewScrollControllerExtensions
             displayedTailKey,
             contentRevision,
             tailVisibilityChanged,
-            historyAnchors ?? []);
+            historyAnchors ?? [],
+            compactTranscript);
 }
