@@ -1021,6 +1021,85 @@ public sealed partial class ReactorChatLayoutProofTests
         return null;
     }
 
+    // #1947: Jump to latest asks the list for a row it has not built. Scrolling away before the jump landed
+    // left the list building rows only around that one, so the view was blank, and End then hung the app.
+    // Not covered: End as the very first key can still hang inside ItemsView (microsoft-ui-xaml#12320).
+    [Fact]
+    public async Task ScrollingBeforeJumpToLatestLands_KeepsMessagesOnScreenAndEndWorks()
+    {
+        await WithChatAsync(800, async (surface, _, _, provider) =>
+        {
+            var snapshot = await provider.LoadAsync();
+            var state = snapshot.Timelines["proof"];
+            await AwaitInitialTailAsync(surface, "proof", state.Entries.Last().Id);
+            for (var turn = 0; turn < 60; turn++)
+            {
+                state = ChatTimelineReducer.Apply(state, new ChatUserMessageEvent("Earlier question"));
+                state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("Earlier answer."));
+                state = ChatTimelineReducer.Apply(state, new ChatTurnEndEvent());
+            }
+            await ui.RunOnUIAsync(() => provider.Publish(snapshot with
+            {
+                Timelines = new Dictionary<string, ChatTimelineState> { ["proof"] = state },
+            }));
+            await AwaitInitialTailAsync(surface, "proof", state.Entries.Last().Id);
+
+            await ui.RunOnUIAsync(async () =>
+            {
+                var scroll = Assert.Single(FindDescendants<ItemsView>(surface)).ScrollView;
+                var rows = (ItemsRepeater)scroll.Content;
+                var newest = rows.ItemsSourceView.Count - 1;
+                ItemContainer VisibleRow() => Enumerable.Range(0, newest + 1).Select(rows.TryGetElement).OfType<ItemContainer>()
+                    .First(row => row.IsTabStop && row.TransformToVisual(scroll).TransformPoint(new Point()).Y is > 0 and < 400);
+                var options = new ScrollingScrollOptions(ScrollingAnimationMode.Disabled, ScrollingSnapPointsMode.Ignore);
+                string Describe() => $"offset={scroll.VerticalOffset}/{scroll.ScrollableHeight}; gap={LargestTranscriptGap(scroll, rows)}; newest={rows.TryGetElement(newest) is not null}";
+
+                // Opening the chat can leave its own request behind. An ordinary bring into view ends it.
+                VisibleRow().StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                await WaitForRenderedFramesAsync(30);
+                for (var attempt = 0; attempt < 10 && (attempt == 0 || rows.TryGetElement(newest) is not null); attempt++)
+                {
+                    scroll.ScrollTo(0, 3000 - 10 * attempt, options);
+                    await WaitForRenderedFramesAsync(30);
+                }
+                Assert.True(rows.TryGetElement(newest) is null, Describe());
+                Assert.True(VisibleRow().Focus(FocusState.Pointer));
+
+                Invoke(FindControl<Button>(surface, "ChatJumpLatest"));
+                await WaitForRenderedConditionAsync(() => rows.TryGetElement(newest) is not null, "the newest row to be requested", Describe);
+                // A wheel notch is reader input and then a scroll. Control is input that does nothing else.
+                NativeKeyboardProof.PostToFocus(WinRT.Interop.WindowNative.GetWindowHandle(_captureWindow), Windows.System.VirtualKey.Control);
+                for (var step = 0; step < 6; step++)
+                {
+                    scroll.ScrollBy(0, -200, options);
+                    await WaitForRenderedFramesAsync(20);
+                    Assert.True(LargestTranscriptGap(scroll, rows) <= 5, $"step={step}; {Describe()}");
+                }
+
+                Assert.True(VisibleRow().Focus(FocusState.Pointer));
+                NativeKeyboardProof.PostToFocus(WinRT.Interop.WindowNative.GetWindowHandle(_captureWindow), Windows.System.VirtualKey.End);
+                await WaitForRenderedConditionAsync(
+                    () => scroll.State == ScrollingInteractionState.Idle && scroll.ScrollableHeight - scroll.VerticalOffset <= 2
+                        && LargestTranscriptGap(scroll, rows) <= 5,
+                    "End to reach the newest message", Describe);
+            });
+        });
+    }
+
+    private static Task WaitForRenderedFramesAsync(int count)
+    {
+        var done = new TaskCompletionSource();
+        void OnRendering(object? sender, object args)
+        {
+            if (--count > 0)
+                return;
+            CompositionTarget.Rendering -= OnRendering;
+            done.TrySetResult();
+        }
+        CompositionTarget.Rendering += OnRendering;
+        return done.Task;
+    }
+
     // #1947: messages of uneven height made WinUI's list estimate flip back and forth while a scroll
     // animated, until the frame failed with a layout cycle and no window in the app drew again.
     [Theory]
@@ -1028,17 +1107,6 @@ public sealed partial class ReactorChatLayoutProofTests
     [InlineData(true)]
     public async Task ScrollingUnevenMessages_KeepsDrawingAndFillsTheViewportWhenIdle(bool arrowKeys)
     {
-        // A separate blank-chat bug can interrupt the scroll before it tests anything. Only that starts over.
-        for (var attempt = 0; attempt < 6; attempt++)
-            if (await ScrollUnevenMessagesAsync(arrowKeys))
-                return;
-        Assert.Fail("The separate blank-chat bug interrupted every attempt.");
-    }
-
-    // False when WinUI was building rows only around the newest one. Any freeze or other gap throws.
-    private async Task<bool> ScrollUnevenMessagesAsync(bool arrowKeys)
-    {
-        var completed = true;
         await WithChatAsync(800, async (surface, _, _, provider) =>
         {
             var snapshot = await provider.LoadAsync();
@@ -1096,50 +1164,16 @@ public sealed partial class ReactorChatLayoutProofTests
                             new ScrollingScrollOptions(ScrollingAnimationMode.Enabled, ScrollingSnapPointsMode.Ignore)));
                     await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
                         () => failure is not null || scroll.State == ScrollingInteractionState.Idle
-                            && (up ? scroll.VerticalOffset < start - 100 : scroll.VerticalOffset > start + 100),
-                        "an idle transcript that moved",
-                        () => $"round={round}; offset={start}->{scroll.VerticalOffset}/{scroll.ScrollableHeight}; state={scroll.State}"));
-                    Assert.Null(failure);
-                    // Let go of a held newest row and nothing else: a gap with any other cause stays, and fails here.
-                    await ui.RunOnUIAsync(() =>
-                    {
-                        if (LargestTranscriptGap(scroll, repeater) <= 5)
-                            return;
-                        completed = false;
-                        ReleaseNewestRow(repeater);
-                    });
-                    await ui.RunOnUIAsync(() => WaitForRenderedConditionAsync(
-                        () => failure is not null || scroll.State == ScrollingInteractionState.Idle
+                            && (up ? scroll.VerticalOffset < start - 100 : scroll.VerticalOffset > start + 100)
                             && LargestTranscriptGap(scroll, repeater) <= 5,
-                        "an idle transcript that fills its viewport",
+                        "an idle transcript that moved and fills its viewport",
                         () => $"round={round}; offset={start}->{scroll.VerticalOffset}/{scroll.ScrollableHeight}; " +
                             $"state={scroll.State}; gap={LargestTranscriptGap(scroll, repeater)}"));
                     Assert.Null(failure);
-                    if (!completed)
-                        return;
                 }
             }
             finally { await ui.RunOnUIAsync(() => Application.Current.UnhandledException -= onUnhandled); }
         });
-        return completed;
-    }
-
-    // GetOrCreateElement holds a row until ItemsRepeater sees a bring-into-view request for it. Send that
-    // request and stop it at the repeater, so the view does not move. Without a held row this does nothing.
-    private static void ReleaseNewestRow(ItemsRepeater repeater)
-    {
-        if (repeater.TryGetElement(repeater.ItemsSourceView.Count - 1) is not { } newest)
-            return;
-        repeater.BringIntoViewRequested += Stop;
-        newest.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
-
-        void Stop(UIElement sender, BringIntoViewRequestedEventArgs args)
-        {
-            if (!ReferenceEquals(args.TargetElement, newest))
-                return;
-            repeater.BringIntoViewRequested -= Stop;
-            args.Handled = true;
-        }
     }
 
     // The tallest uncovered strip of the viewport between, above or below realized rows.

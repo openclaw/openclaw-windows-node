@@ -1280,6 +1280,14 @@ origin does not return within six more changes, it stops anyway and rows can shi
 once. Until the scroll view becomes idle and the layout measures again, WinUI picks
 rows to realize from one origin and arranges them from another, so a fast scroll
 can briefly show a gap.
+
+Jump to latest asks `ItemsRepeater` for a row before layout reaches it, and WinUI
+then builds rows only around that row until it is brought into view. When a reader
+leaves before the jump lands, the scroll controller asks for the row again so the
+real view returns, without a scroll request that would move the reader. Two gaps
+remain: pressing End as the first key while a jump is landing can hang inside WinUI
+([upstream fix](https://github.com/microsoft/microsoft-ui-xaml/pull/12320)), and a very
+long arriving message can still leave the view blank until the reader scrolls.
 Normal bottom anchoring uses the nearest representable ratio below `1.0`
 (`Math.BitDecrement(1.0)`). This selects native content anchoring at the bottom,
 not WinUI's special extent-edge mode at exactly `1.0`, which can undo an offset
