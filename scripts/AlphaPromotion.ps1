@@ -114,15 +114,18 @@ function Get-ScheduledAlphaPromotionTag {
 }
 
 function Assert-PromotionApproval {
-    $environment = Invoke-PromotionApi -Path 'environments/stable-release'
+    param([switch]$DirectTag)
+    $name = if ($DirectTag) { 'release-signing' } else { 'stable-release' }
+    $environment = Invoke-PromotionApi -Path "environments/$name"
     $review = @($environment.protection_rules | Where-Object type -CEQ 'required_reviewers')
     if ($review.Count -ne 1 -or @($review[0].reviewers).Count -eq 0 -or $environment.can_admins_bypass -ne $false) {
-        throw 'Configure stable-release with required reviewers and no admin bypass before preparing a promotion.'
+        throw "Configure $name with required reviewers and no admin bypass before stable publication."
     }
     $reviewers = @($review[0].reviewers)
     if ($reviewers.Count -ne 1 -or $reviewers[0].type -cne 'Team' -or $reviewers[0].reviewer.id -ne 16590423) {
         throw 'Stable publication requires the OpenClaw release managers team as the only required reviewer.'
     }
+    if ($DirectTag) { return }
     if (-not $environment.deployment_branch_policy -or
         $environment.deployment_branch_policy.custom_branch_policies -ne $true) {
         throw 'Restrict stable-release deployments to the main branch.'
