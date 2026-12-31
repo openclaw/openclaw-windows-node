@@ -752,6 +752,15 @@ public sealed partial class ConfigPage : Page
                     InfoBarSeverity.Warning);
                 return;
             }
+            var blockedPath = ConfigEditorModel.FindPlaceholderReplacement(saveBase.Root, plan.Updated);
+            if (blockedPath != null)
+            {
+                ShowStatus(
+                    L("ConfigPage_StatusSaveFailedTitle"),
+                    Lf("ConfigPage_StatusSaveBlockedSentinelFormat", blockedPath),
+                    InfoBarSeverity.Error);
+                return;
+            }
             var result = await client.PatchConfigDetailedAsync(
                 plan.Updated, saveBase.BaseHash, replacePaths: plan.ReplacePaths, requireReplacePaths: plan.RemovesId);
             if (!result.Ok)
