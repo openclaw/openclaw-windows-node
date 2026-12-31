@@ -769,11 +769,17 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             }
             finally
             {
-                await cleaned.Task.WaitAsync(StepTimeout);
-                hold.TrySetResult();
-                SingleFlightDownload.TestOnlyAfterCleanup = null;
-                if (Directory.Exists(otherRoot))
-                    Directory.Delete(otherRoot, recursive: true);
+                try
+                {
+                    await cleaned.Task.WaitAsync(StepTimeout);
+                }
+                finally
+                {
+                    hold.TrySetResult();
+                    SingleFlightDownload.TestOnlyAfterCleanup = null;
+                    if (Directory.Exists(otherRoot))
+                        Directory.Delete(otherRoot, recursive: true);
+                }
             }
         }
     }
