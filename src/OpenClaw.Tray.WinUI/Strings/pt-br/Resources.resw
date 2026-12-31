@@ -4829,6 +4829,9 @@ Não foi possível verificar o MXC. Os comandos são bloqueados. Repare a instal
   <data name="ChatPage_AttachFile" xml:space="preserve">
     <value>Anexar arquivo</value>
   </data>
+  <data name="ChatPage_AttachmentUnreadable" xml:space="preserve">
+    <value>Não foi possível ler "{0}". Se o arquivo estiver aberto em outro programa, feche-o e tente novamente.</value>
+  </data>
   <data name="ChatPage_Cancel" xml:space="preserve">
     <value>Cancelar</value>
   </data>
