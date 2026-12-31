@@ -373,6 +373,88 @@ public sealed partial class GatewayFixtureUiTests
         }, allowSessionMutations: true, scenario: scenario);
     }
 
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task ResetRunlessSkewedFinalLeavesQueuedFollowUpActive()
+    {
+        var scenario = GatewayScenario.CreateBrowse(allowChatSend: true, allowSessionMutations: true);
+        await WithAppAsync(async run =>
+        {
+            await OpenCorrelationChatAsync(run);
+            var sessionKey = GatewayScenario.MainSessionKey;
+            var reset = await run.InvokeAsync("app.chat.reset", new { threadId = sessionKey });
+            Assert.True(reset.GetProperty("reset").GetBoolean(), reset.ToString());
+            var skewed = DateTimeOffset.UtcNow.AddSeconds(-5).ToUnixTimeMilliseconds();
+
+            run.Gateway.HoldChatSends();
+            var hello = SendCorrelationPromptAsync(run, "hello");
+            await run.Gateway.WaitForRequestAsync("chat.send", sessionKey);
+            await run.InvokeAsync("app.chat.send", new { threadId = sessionKey, message = "next" });
+            await run.WaitForAsync(async () =>
+            {
+                var listed = await run.InvokeAsync("app.chat.queue.list", new { threadId = sessionKey });
+                return listed.GetProperty("selectedThread").GetProperty("messages").EnumerateArray()
+                    .Any(message => message.GetProperty("text").GetString() == "next"
+                        && message.GetProperty("sendState").GetString() == "Queued");
+            }, "queued follow-up before the skewed echo");
+            await WaitPrimaryActionAsync(run, "Stop");
+            run.Gateway.ReleaseChatSends();
+            await hello;
+
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "skewed-hello", "lifecycle",
+                new { phase = "start" }, skewed);
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "skewed-hello", "lifecycle",
+                new { phase = "end" }, skewed + 1);
+            await run.Gateway.PublishTimestampedChatAsync(sessionKey, "user", "hello", "final", skewed + 2);
+            await run.Gateway.WaitForRequestAsync("chat.send", sessionKey, occurrence: 2);
+            await WaitPrimaryActionAsync(run, "Stop");
+            var followUp = await CorrelationTimelineAsync(run);
+            Assert.True(followUp.GetProperty("turnActive").GetBoolean());
+
+            await run.Gateway.PublishTimestampedChatAsync(sessionKey, "assistant", "skewed hello reply", "final", skewed + 3);
+            await WaitUiAsync(run, () => IsVisibleInTimeline(run, "skewed hello reply"), "skewed reply kept as transcript");
+            await WaitPrimaryActionAsync(run, "Stop");
+            var afterFinal = await CorrelationTimelineAsync(run);
+            Assert.True(afterFinal.GetProperty("turnActive").GetBoolean());
+            Assert.Contains(afterFinal.GetProperty("entries").EnumerateArray(),
+                entry => entry.GetProperty("Text").GetString() == "skewed hello reply");
+            await CaptureIfRequestedAsync(run, "reset-runless-skewed-final-follow-up-active.png");
+            await WriteCorrelationTraceAsync(run, "reset-runless-skewed-final.json", afterFinal);
+        }, allowSessionMutations: true, scenario: scenario);
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task ResetRemotePromptWithoutRunIdStaysActive()
+    {
+        var scenario = GatewayScenario.CreateBrowse(allowChatSend: true, allowSessionMutations: true);
+        await WithAppAsync(async run =>
+        {
+            await OpenCorrelationChatAsync(run);
+            var sessionKey = GatewayScenario.MainSessionKey;
+            var reset = await run.InvokeAsync("app.chat.reset", new { threadId = sessionKey });
+            Assert.True(reset.GetProperty("reset").GetBoolean(), reset.ToString());
+            var fresh = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
+
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "run-a", "lifecycle",
+                new { phase = "start" }, fresh);
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "run-a", "lifecycle",
+                new { phase = "end" }, fresh + 1);
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "run-b", "lifecycle",
+                new { phase = "start" }, fresh + 2);
+            await run.Gateway.PublishTimestampedChatAsync(sessionKey, "user", "remote user for run b", "final", fresh + 3);
+
+            await WaitUiAsync(run, () => IsVisibleInTimeline(run, "remote user for run b"), "newer remote prompt");
+            await WaitPrimaryActionAsync(run, "Stop");
+            var timeline = await CorrelationTimelineAsync(run);
+            Assert.True(timeline.GetProperty("turnActive").GetBoolean());
+            Assert.Contains(timeline.GetProperty("entries").EnumerateArray(),
+                entry => entry.GetProperty("Text").GetString() == "remote user for run b");
+            await CaptureIfRequestedAsync(run, "reset-remote-prompt-without-run-id.png");
+            await WriteCorrelationTraceAsync(run, "reset-remote-prompt-without-run-id.json", timeline);
+        }, allowSessionMutations: true, scenario: scenario);
+    }
+
     // 160x96 orange PNG with a teal diagonal band, so captures show a real decoded picture.
     private const string InlineImagePngBase64 =
         "iVBORw0KGgoAAAANSUhEUgAAAKAAAABgCAIAAAAVRe7OAAABeUlEQVR42u3bQQrCUBQEwX9uz+CdFcETZGGwpyCC61f0rJJzns8Lz+txPH/xnGvAmCeAMU8AM+4DY54AxjwBzLgPjHkCGPMEMOM+MOY7gT+/Xxljvgf4+49xG1jKfWDME8AWewJYyn1gzBPAFnsCWMp9YMwTwBZ7AljKfWDME8AWewJYyn1gzBPAFnsCWMp9YMwTwBZ7AljKfWDME8AWewJYyn1gzBPAFnsCWMp9YMwTwBZ7AljKfWDME8AWewJYyn1gzBPAFnsCWMp9YMwTwBZ7AljKfWDME8AWewJYyn1gzBPAFnsCWMp9YMxLbydNGo+9gbaX8uSbpEvMw6/8bxhvf9YxkLLPs+LMgOOLjTaeMtc4M9H4YrOMpwwyzowwvtjw4imTizMziy82rXjKqOLMkOKLjSeeMps4M5X4YvOIpwwjzowhvtgA4im7fpzZ3eOL7eLxlJ27zuzQcWYnjhu7b5zZZePMbho3dtA4s1PGmR0xbuyCbeY3ESaX3SzCCWEAAAAASUVORK5CYII=";
@@ -445,6 +527,20 @@ public sealed partial class GatewayFixtureUiTests
     private static async Task<JsonElement> CorrelationTimelineAsync(GatewayFixtureRun run) =>
         (await run.InvokeAsync("app.chat.snapshot", new { threadId = GatewayScenario.MainSessionKey }))
             .GetProperty("selectedTimeline");
+
+    private static async Task WriteCorrelationTraceAsync(GatewayFixtureRun run, string name, JsonElement timeline)
+    {
+        var composer = FindById(run, "ChatComposerPrimaryAction")?.Current.Name;
+        var trace = JsonSerializer.Serialize(new
+        {
+            endpoint = run.Gateway.Endpoint.ToString(),
+            composer,
+            chatSends = run.Gateway.Requests.Count(request => request.Method == "chat.send" && request.Outcome == "ok"),
+            turnActive = timeline.GetProperty("turnActive").GetBoolean(),
+            timeline = JsonSerializer.Deserialize<JsonElement>(timeline.GetRawText())
+        });
+        await File.WriteAllTextAsync(Path.Combine(run.ArtifactsDirectory, name), trace);
+    }
 
     private static async Task AssertStreamingAsync(GatewayFixtureRun run, string text)
     {
