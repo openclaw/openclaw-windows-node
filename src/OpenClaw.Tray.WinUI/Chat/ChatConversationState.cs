@@ -2524,7 +2524,9 @@ internal sealed class ChatConversationState
     }
 
     // A remote user row can arrive after the reset gate already settled its run.
-    // That row starts a turn no lifecycle end will close, so close it here.
+    // Close that reopened turn only when the row names the settled run. A missing
+    // id can belong to a newer prompt, and a lifecycle end for the old run must
+    // not finish that newer turn.
     private bool EndTurnReopenedBySettledRemoteUserLocked(
         string threadId,
         bool turnWasActive,
@@ -2532,7 +2534,7 @@ internal sealed class ChatConversationState
         string? userRunId)
     {
         if (string.IsNullOrEmpty(settledRunId) ||
-            !string.IsNullOrEmpty(userRunId) &&
+            string.IsNullOrEmpty(userRunId) ||
             !string.Equals(userRunId, settledRunId, StringComparison.Ordinal) ||
             turnWasActive ||
             _lifecycle.HasActiveRun(threadId) ||
@@ -2780,6 +2782,17 @@ internal sealed class ChatConversationState
             var backgroundFinal = isTerminal && !string.IsNullOrWhiteSpace(message.RunId) &&
                 (activeRunId is not null && !string.Equals(activeRunId, message.RunId, StringComparison.Ordinal) ||
                  IsTerminalRunDuringNewerTurnLocked(threadId, message.RunId));
+            // A trailing reply with no run id can still name the settled run by its
+            // timestamp floor. It must not settle a newer turn that has no lifecycle
+            // start yet. Keep the text and leave that turn active.
+            if (!backgroundFinal &&
+                isTerminal &&
+                string.IsNullOrWhiteSpace(message.RunId) &&
+                activeRunId is null &&
+                GetOrCreateTimelineLocked(threadId).TurnActive)
+            {
+                backgroundFinal = true;
+            }
             if (isTerminal && !string.IsNullOrWhiteSpace(message.RunId) &&
                 IsTerminalAssistantRetransmitLocked(message, assistantText, assistantContent,
                     includeCompleted: previousTerminal is not null))
