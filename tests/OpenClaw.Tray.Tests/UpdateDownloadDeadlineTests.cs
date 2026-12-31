@@ -84,6 +84,7 @@ public sealed class UpdateDownloadDeadlineTests
             caller.Token);
         Assert.False(timedOut.Installed);
         Assert.True(timedOut.IndependentCancellation);
+        Assert.True(timedOut.ResponseHeaderTimedOut);
 
         caller.Cancel();
         await Assert.ThrowsAsync<TaskCanceledException>(() =>
@@ -104,6 +105,7 @@ public sealed class UpdateDownloadDeadlineTests
         var attempt = await UpdateDownloadCancellation.FinishAsync(timeout, caller.Token);
         Assert.False(attempt.Installed);
         Assert.True(attempt.IndependentCancellation);
+        Assert.True(attempt.ResponseHeaderTimedOut);
     }
 
     [Fact]

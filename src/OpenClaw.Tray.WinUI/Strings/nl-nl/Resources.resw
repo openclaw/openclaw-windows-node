@@ -354,7 +354,10 @@
     <value>Time-out bij downloaden van update</value>
   </data>
   <data name="Update_Message_DownloadTimedOut" xml:space="preserve">
-    <value>De download is gestopt omdat er geen nieuwe gegevens binnenkwamen. Kies {0} om het opnieuw te proberen.</value>
+    <value>De download is gestopt omdat er geen nieuwe gegevens binnenkwamen. Sluit deze melding en kies daarna {0} om het opnieuw te proberen.</value>
+  </data>
+  <data name="Update_Message_ResponseHeaderTimedOut" xml:space="preserve">
+    <value>De updateserver antwoordde niet voordat de download begon. Sluit deze melding en kies daarna {0} om het opnieuw te proberen.</value>
   </data>
   <data name="Update_Title_Skipped" xml:space="preserve">
     <value>Updatecontrole overgeslagen</value>

@@ -377,7 +377,10 @@
     <value>O download da atualização expirou</value>
   </data>
   <data name="Update_Message_DownloadTimedOut" xml:space="preserve">
-    <value>O download parou porque nenhum dado novo chegou. Escolha {0} para tentar novamente.</value>
+    <value>O download parou porque nenhum dado novo chegou. Feche este aviso e depois escolha {0} para tentar novamente.</value>
+  </data>
+  <data name="Update_Message_ResponseHeaderTimedOut" xml:space="preserve">
+    <value>O servidor de atualização não respondeu antes do download começar. Feche este aviso e depois escolha {0} para tentar novamente.</value>
   </data>
   <data name="Update_Title_Skipped" xml:space="preserve">
     <value>Verificação de atualizações ignorada</value>

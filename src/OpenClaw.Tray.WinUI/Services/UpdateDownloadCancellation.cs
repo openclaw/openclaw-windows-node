@@ -5,7 +5,10 @@ using System.Threading.Tasks;
 
 namespace OpenClawTray.Services;
 
-internal readonly record struct DownloadAttempt(bool Installed, bool IndependentCancellation);
+internal readonly record struct DownloadAttempt(bool Installed, bool IndependentCancellation)
+{
+    public bool ResponseHeaderTimedOut { get; init; }
+};
 
 /// <summary>
 /// Separates a window close or download deadline from an HttpClient timeout.
@@ -32,7 +35,7 @@ internal static class UpdateDownloadCancellation
         catch (OperationCanceledException ex) when (
             !callerToken.IsCancellationRequested || ex.InnerException is TimeoutException)
         {
-            return new DownloadAttempt(false, true);
+            return new DownloadAttempt(false, true) { ResponseHeaderTimedOut = true };
         }
     }
 

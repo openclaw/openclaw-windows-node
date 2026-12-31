@@ -322,6 +322,27 @@ internal sealed class UpdateCoordinator(
                 {
                     installed = await DownloadAndInstallUpdateAsync(updater);
                 }
+                catch (UpdateDownloadHeaderTimedOutException)
+                {
+                    Logger.Warn("Update download response headers timed out.");
+                    appState.UpdateInfo = new UpdateCommandCenterInfo
+                    {
+                        Status = "Failed",
+                        CurrentVersion = AppVersionInfo.Version,
+                        LatestVersion = releaseTag,
+                        CheckedAt = DateTime.UtcNow,
+                        Detail = UpdateCommandCenterInfo.ResponseHeaderTimedOutDetail
+                    };
+                    try
+                    {
+                        await new UpdateDownloadTimeoutDialog("Update_Message_ResponseHeaderTimedOut").ShowAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn($"[Update] Download timeout notice could not be shown: {ex.Message}");
+                    }
+                    return true;
+                }
                 catch (UpdateDownloadInactivityCanceledException)
                 {
                     Logger.Warn("Update download inactivity deadline expired.");
@@ -507,9 +528,13 @@ internal sealed class UpdateCoordinator(
                         break;
                     case "Failed":
                         if (string.Equals(
-                            info.Detail,
-                            UpdateCommandCenterInfo.DownloadTimedOutDetail,
-                            StringComparison.Ordinal))
+                                info.Detail,
+                                UpdateCommandCenterInfo.DownloadTimedOutDetail,
+                                StringComparison.Ordinal) ||
+                            string.Equals(
+                                info.Detail,
+                                UpdateCommandCenterInfo.ResponseHeaderTimedOutDetail,
+                                StringComparison.Ordinal))
                         {
                             break;
                         }
@@ -644,11 +669,18 @@ internal sealed class UpdateCoordinator(
                     downloadCancellation.Token,
                     downloadDeadline.ReportDownloadedBytes),
                 downloadCancellation.Token);
+            if (attempt.ResponseHeaderTimedOut)
+                throw new UpdateDownloadHeaderTimedOutException();
             if (attempt.IndependentCancellation)
                 Logger.Error("Update download failed before the window or deadline canceled it.");
             if (!attempt.Installed)
                 TryCloseProgressDialog(progressDialog);
             return attempt.Installed;
+        }
+        catch (UpdateDownloadHeaderTimedOutException)
+        {
+            TryCloseProgressDialog(progressDialog);
+            throw;
         }
         catch (OperationCanceledException)
         {

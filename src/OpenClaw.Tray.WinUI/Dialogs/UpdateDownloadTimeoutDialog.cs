@@ -17,7 +17,7 @@ public sealed class UpdateDownloadTimeoutDialog : WindowEx
 {
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public UpdateDownloadTimeoutDialog()
+    public UpdateDownloadTimeoutDialog(string messageKey = "Update_Message_DownloadTimedOut")
     {
         Title = LocalizationHelper.GetString("Update_Title_DownloadTimedOut");
         this.SetWindowSize(480, 220);
@@ -26,7 +26,7 @@ public sealed class UpdateDownloadTimeoutDialog : WindowEx
         SystemBackdrop = new MicaBackdrop();
 
         var message = LocalizationHelper.Format(
-            "Update_Message_DownloadTimedOut",
+            messageKey,
             LocalizationHelper.GetString("Menu_CheckForUpdates"));
         var root = new StackPanel
         {

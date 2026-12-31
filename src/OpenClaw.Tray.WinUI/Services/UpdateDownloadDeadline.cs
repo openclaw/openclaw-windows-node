@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics;
 using System.Globalization;
 
@@ -13,6 +14,14 @@ internal sealed class UpdateDownloadInactivityCanceledException : OperationCance
 {
     public UpdateDownloadInactivityCanceledException()
         : base("Update download inactivity deadline expired.")
+    {
+    }
+}
+
+internal sealed class UpdateDownloadHeaderTimedOutException : Exception
+{
+    public UpdateDownloadHeaderTimedOutException()
+        : base("Update download response headers timed out.")
     {
     }
 }
