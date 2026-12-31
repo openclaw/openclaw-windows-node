@@ -727,6 +727,42 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Piper_DeleteInAnotherDirectory_IsNotBlockedByAnInFlightDownload()
+    {
+        var archive = await CreateVoiceArchiveAsync();
+        UsePiper(archive);
+        var otherRoot = Path.Combine(Path.GetTempPath(), "oc-piper-other-" + Guid.NewGuid().ToString("N"));
+        var other = new PiperVoiceManager(otherRoot, NullLogger.Instance);
+        var installed = other.GetVoiceDirectory("proof-voice");
+        Directory.CreateDirectory(Path.Combine(installed, "espeak-ng-data"));
+        await File.WriteAllBytesAsync(Path.Combine(installed, "proof-voice.onnx"), [1]);
+        await File.WriteAllTextAsync(Path.Combine(installed, "tokens.txt"), "t");
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _server.OnRequest = (_, _, ct) => hold.Task.WaitAsync(ct);
+        var manager = new PiperVoiceManager(_root, NullLogger.Instance);
+        using var caller = new CancellationTokenSource();
+        var download = manager.DownloadVoiceAsync("proof-voice", cancellationToken: caller.Token);
+        try
+        {
+            var seen = DateTime.UtcNow + StepTimeout;
+            while (_server.Requests < 1 && DateTime.UtcNow < seen)
+                await Task.Delay(20);
+            Assert.Equal(1, _server.Requests);
+            Assert.Throws<InvalidOperationException>(() => manager.DeleteVoice("proof-voice"));
+            Assert.True(other.DeleteVoice("proof-voice"));
+            Assert.False(Directory.Exists(installed));
+        }
+        finally
+        {
+            hold.TrySetResult();
+            caller.Cancel();
+            try { await download; } catch (OperationCanceledException) { }
+            if (Directory.Exists(otherRoot))
+                Directory.Delete(otherRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Piper_DelayedKill_BoundsWaitButDefersCleanupAndRetryUntilExit()
     {
         var archive = await CreateVoiceArchiveAsync();
@@ -743,7 +779,7 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         {
             var first = manager.DownloadVoiceAsync("proof-voice");
             await scheduler.Queued.Task.WaitAsync(StepTimeout);
-            var pid = await PiperVoiceExtractionTests.ReadFixturePidAsync(directory);
+            var pid = await PiperVoiceExtractionTests.ReadFixturePidAsync(directory, StepTimeout);
             using var extractor = Process.GetProcessById(pid);
             _ = extractor.SafeHandle;
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => first.WaitAsync(StepTimeout));

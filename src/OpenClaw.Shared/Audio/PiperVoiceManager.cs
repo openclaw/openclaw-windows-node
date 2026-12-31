@@ -37,10 +37,8 @@ public sealed class PiperVoiceManager
     private const string InstallMarkerSuffix = ".installing";
     private readonly string _voicesDirectory;
     private readonly IOpenClawLogger _logger;
-    // Per-voice single-flight gate: prevents racing the same voice download
-    // from two callers (e.g. UI and a programmatic caller). Static so two
-    // PiperVoiceManager instances over the same data directory still
-    // coalesce against the same in-flight task.
+    // One flight per canonical voice directory. Two managers of the same
+    // folder share a download. A download in another folder does not block delete.
     private static readonly ConcurrentDictionary<string, SingleFlightDownload.DownloadFlight> InFlightDownloads = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task> PendingCleanup = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object InstallDirectoryGate = new();
@@ -163,7 +161,7 @@ public sealed class PiperVoiceManager
         // after a long, wasted download.
         EnsureExtractorAvailable();
 
-        var key = info.VoiceId;
+        var key = Path.GetFullPath(GetVoiceDirectory(info.VoiceId));
         return SingleFlightDownload.RunAsync(
             InFlightDownloads,
             key,
@@ -342,12 +340,12 @@ public sealed class PiperVoiceManager
     public bool DeleteVoice(string voiceId)
     {
         var info = FindVoice(voiceId);
-        var dir = Path.Combine(_voicesDirectory, info.VoiceId);
+        var dir = Path.GetFullPath(GetVoiceDirectory(info.VoiceId));
         var markerPath = GetInstallMarkerPath(info.VoiceId);
         var deleted = false;
         lock (InstallDirectoryGate)
         {
-            if (InFlightDownloads.ContainsKey(info.VoiceId) || PendingCleanup.ContainsKey(Path.GetFullPath(dir)))
+            if (InFlightDownloads.ContainsKey(dir) || PendingCleanup.ContainsKey(dir))
                 throw new InvalidOperationException("The Piper voice installation is still in progress.");
             if (Directory.Exists(dir))
             {
