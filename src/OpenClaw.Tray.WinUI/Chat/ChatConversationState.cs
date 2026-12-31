@@ -2373,7 +2373,8 @@ internal sealed class ChatConversationState
                         attachmentCorrelationSignature,
                         hasMediaEnvelope),
                     activeRunId,
-                    message.RunId);
+                    message.RunId,
+                    useSettledFloor: role == "assistant" && message.IsFinal);
             var openedLifecycle =
                 ApplyBufferedLifecycleOpenLocked(
                     threadId,

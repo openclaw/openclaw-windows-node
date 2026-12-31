@@ -248,7 +248,8 @@ internal sealed class ChatResetState
         long timestampMs,
         bool hasPendingLocalEcho,
         string? activeRunId = null,
-        string? runId = null)
+        string? runId = null,
+        bool useSettledFloor = false)
     {
         if (!string.IsNullOrWhiteSpace(runId) &&
             _ignoredRunIds.TryGetValue(threadId, out var ignoredRuns) &&
@@ -314,14 +315,12 @@ internal sealed class ChatResetState
         }
         if (!_awaitingUserMessage.Contains(threadId))
         {
+            var correlatedRunId = !string.IsNullOrWhiteSpace(runId) ? runId : activeRunId;
+            if (string.IsNullOrEmpty(correlatedRunId) && useSettledFloor)
+                correlatedRunId = SettledFloorRunId(threadId);
             var timestampAccepted = role == "user"
                 ? !IsPreResetTimestamp(threadId, timestampMs)
-                : IsTimestampAcceptedForRun(
-                    threadId,
-                    !string.IsNullOrWhiteSpace(runId)
-                        ? runId
-                        : activeRunId ?? SettledFloorRunId(threadId),
-                    timestampMs);
+                : IsTimestampAcceptedForRun(threadId, correlatedRunId, timestampMs);
             return new(
                 !timestampAccepted,
                 null,
@@ -516,7 +515,7 @@ internal sealed class ChatResetState
             eventTimestampMs >= floor.TimestampMs;
     }
 
-    // A run settled from a retained terminal is no longer active, so run-less trailing frames use its floor.
+    // A settled run is no longer active. Only an assistant final may borrow this floor.
     private string? SettledFloorRunId(string threadId) =>
         _acceptedLifecycleFloors.TryGetValue(threadId, out var floor) && floor.Settled
             ? floor.RunId

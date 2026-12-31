@@ -340,11 +340,14 @@ public sealed partial class GatewayFixtureUiTests
             Assert.False(settled.GetProperty("turnActive").GetBoolean());
             await CaptureIfRequestedAsync(run, "reset-end-before-echo-composer-send.png");
 
+            var agentEventsBeforeReplay = run.Gateway.Events.Count(item => item.Event == "agent");
             await PublishLifecycleAsync(run, runId, "start");
             await WaitPrimaryActionAsync(run, "Send");
             var replay = await CorrelationTimelineAsync(run);
             Assert.False(replay.GetProperty("turnActive").GetBoolean());
+            Assert.True(run.Gateway.Events.Count(item => item.Event == "agent") > agentEventsBeforeReplay);
             await CaptureIfRequestedAsync(run, "reset-replay-composer-send.png");
+            await WriteCorrelationTraceAsync(run, "reset-replay-after-start.json", replay);
 
             var secondReset = await run.InvokeAsync("app.chat.reset", new { threadId = sessionKey });
             Assert.True(secondReset.GetProperty("reset").GetBoolean(), secondReset.ToString());
@@ -369,7 +372,9 @@ public sealed partial class GatewayFixtureUiTests
             await run.Gateway.PublishChatUserAsync(sessionKey, "hello");
             await PublishLifecycleAsync(run, followUpRunId, "start");
             await run.Gateway.WaitForRequestAsync("chat.send", sessionKey, occurrence: sendsBeforeDispatch + 1);
+            await WaitUiAsync(run, () => IsVisibleInTimeline(run, "next"), "follow-up visible in the transcript");
             await CaptureIfRequestedAsync(run, "reset-follow-up-dispatched.png");
+            await WriteCorrelationTraceAsync(run, "reset-follow-up-dispatched.json", await CorrelationTimelineAsync(run));
         }, allowSessionMutations: true, scenario: scenario);
     }
 
@@ -420,6 +425,55 @@ public sealed partial class GatewayFixtureUiTests
                 entry => entry.GetProperty("Text").GetString() == "skewed hello reply");
             await CaptureIfRequestedAsync(run, "reset-runless-skewed-final-follow-up-active.png");
             await WriteCorrelationTraceAsync(run, "reset-runless-skewed-final.json", afterFinal);
+        }, allowSessionMutations: true, scenario: scenario);
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task ResetRunlessSkewedDeltaDoesNotStreamOnTheFollowUp()
+    {
+        var scenario = GatewayScenario.CreateBrowse(allowChatSend: true, allowSessionMutations: true);
+        await WithAppAsync(async run =>
+        {
+            await OpenCorrelationChatAsync(run);
+            var sessionKey = GatewayScenario.MainSessionKey;
+            var reset = await run.InvokeAsync("app.chat.reset", new { threadId = sessionKey });
+            Assert.True(reset.GetProperty("reset").GetBoolean(), reset.ToString());
+            var skewed = DateTimeOffset.UtcNow.AddSeconds(-5).ToUnixTimeMilliseconds();
+
+            run.Gateway.HoldChatSends();
+            var hello = SendCorrelationPromptAsync(run, "hello");
+            await run.Gateway.WaitForRequestAsync("chat.send", sessionKey);
+            await run.InvokeAsync("app.chat.send", new { threadId = sessionKey, message = "next" });
+            await run.WaitForAsync(async () =>
+            {
+                var listed = await run.InvokeAsync("app.chat.queue.list", new { threadId = sessionKey });
+                return listed.GetProperty("selectedThread").GetProperty("messages").EnumerateArray()
+                    .Any(message => message.GetProperty("text").GetString() == "next"
+                        && message.GetProperty("sendState").GetString() == "Queued");
+            }, "queued follow-up before the skewed delta");
+            run.Gateway.ReleaseChatSends();
+            await hello;
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "skewed-hello", "lifecycle",
+                new { phase = "start" }, skewed);
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "skewed-hello", "lifecycle",
+                new { phase = "end" }, skewed + 1);
+            await run.Gateway.PublishTimestampedChatAsync(sessionKey, "user", "hello", "final", skewed + 2);
+            await run.Gateway.WaitForRequestAsync("chat.send", sessionKey, occurrence: 2);
+            await WaitUiAsync(run, () => IsVisibleInTimeline(run, "next"), "follow-up visible before the old delta");
+            await WaitPrimaryActionAsync(run, "Stop");
+
+            await run.Gateway.PublishTimestampedChatAsync(sessionKey, "assistant", "old hello stream", "delta", skewed + 3);
+            await run.Gateway.PublishTimestampedChatAsync(sessionKey, "assistant", "skewed hello reply", "final", skewed + 4);
+            await WaitUiAsync(run, () => IsVisibleInTimeline(run, "skewed hello reply"), "late final kept after the dropped delta");
+            await WaitPrimaryActionAsync(run, "Stop");
+            Assert.False(IsVisibleInTimeline(run, "old hello stream"));
+            var timeline = await CorrelationTimelineAsync(run);
+            Assert.True(timeline.GetProperty("turnActive").GetBoolean());
+            Assert.DoesNotContain(timeline.GetProperty("entries").EnumerateArray(),
+                entry => entry.GetProperty("Text").GetString() == "old hello stream");
+            await CaptureIfRequestedAsync(run, "reset-runless-skewed-delta-follow-up-active.png");
+            await WriteCorrelationTraceAsync(run, "reset-runless-skewed-delta.json", timeline);
         }, allowSessionMutations: true, scenario: scenario);
     }
 
