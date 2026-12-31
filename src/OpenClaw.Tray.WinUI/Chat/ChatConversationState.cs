@@ -2356,6 +2356,11 @@ internal sealed class ChatConversationState
             _lifecycle.TryGetActiveRun(
                 threadId,
                 out var activeRunId);
+            var admissionRunId = message.RunId is { Length: > 0 }
+                ? message.RunId
+                : role == "assistant" && message.IsFinal
+                    ? SavedReplyForCurrentSessionLocked(threadId, message)
+                    : null;
             if (role == "assistant" && !message.IsTerminal &&
                 (IsTerminalRunDuringNewerTurnLocked(threadId, message.RunId) ||
                  !message.IsTranscriptSnapshot && _lifecycle.HasChatTerminal(threadId, message.RunId)))
@@ -2373,7 +2378,7 @@ internal sealed class ChatConversationState
                         attachmentCorrelationSignature,
                         hasMediaEnvelope),
                     activeRunId,
-                    message.RunId,
+                    admissionRunId,
                     useSettledFloor: role == "assistant" && message.IsFinal);
             var openedLifecycle =
                 ApplyBufferedLifecycleOpenLocked(
@@ -4183,6 +4188,11 @@ internal sealed class ChatConversationState
     {
         if (string.IsNullOrEmpty(lifecycleStart?.RunId))
             return null;
+        if (_lifecycle.IsRetiredCancelledRun(lifecycleStart.RunId))
+        {
+            _reset.TakeOpenedTerminal(threadId, lifecycleStart.RunId);
+            return null;
+        }
 
         _lifecycle.StartRun(threadId, lifecycleStart.RunId, _history.ResolveSessionId(threadId));
         var deferredAbortCount =
