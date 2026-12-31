@@ -393,7 +393,7 @@ public sealed class GatewayAiSetupClient(
             return;
         }
         if (result.Status == "done" && result.PreparedModelRef is { Length: > 0 } &&
-            Selection?.Kind == GatewayAiSetupChoiceKind.Prepare && result.ModelActivation is null &&
+            Selection?.Kind == GatewayAiSetupChoiceKind.Prepare &&
             result.ActivationRejection is null && string.IsNullOrEmpty(result.Error))
         {
             Phase = GatewayAiSetupPhase.Prepared;
