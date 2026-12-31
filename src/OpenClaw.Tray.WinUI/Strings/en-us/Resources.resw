@@ -4860,6 +4860,9 @@ MXC could not be verified. Commands are blocked. Repair the installation or retr
   <data name="ChatPage_AttachFile" xml:space="preserve">
     <value>Attach file</value>
   </data>
+  <data name="ChatPage_AttachmentUnreadable" xml:space="preserve">
+    <value>"{0}" could not be read. If it is open in another program, close it there and try again.</value>
+  </data>
   <data name="ChatPage_Cancel" xml:space="preserve">
     <value>Cancel</value>
   </data>

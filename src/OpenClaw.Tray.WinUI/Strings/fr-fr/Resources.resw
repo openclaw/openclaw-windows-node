@@ -4856,6 +4856,9 @@ MXC n'a pas pu être vérifié. Les commandes sont bloquées. Réparez l'install
   <data name="ChatPage_AttachFile" xml:space="preserve">
     <value>Joindre un fichier</value>
   </data>
+  <data name="ChatPage_AttachmentUnreadable" xml:space="preserve">
+    <value>Impossible de lire « {0} ». S'il est ouvert dans un autre programme, fermez-le puis réessayez.</value>
+  </data>
   <data name="ChatPage_Cancel" xml:space="preserve">
     <value>Annuler</value>
   </data>

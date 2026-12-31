@@ -1711,6 +1711,7 @@ public sealed partial class ChatPage : Page
     private async Task PickAndAttachFileAsync(
         Action<IReadOnlyList<ChatAttachment>> addAttachments)
     {
+        var fileName = "";
         try
         {
             if (_ownerWindow is null)
@@ -1731,6 +1732,7 @@ public sealed partial class ChatPage : Page
             foreach (var path in paths)
             {
                 Logger.Info($"[ChatPage] File selected: {path}");
+                fileName = Path.GetFileName(path);
                 attachments.Add(await ChatAttachment.FromFileAsync(path));
             }
             addAttachments(attachments);
@@ -1739,6 +1741,11 @@ public sealed partial class ChatPage : Page
         {
             Logger.Warn($"[ChatPage] Attachment rejected: {ex.Message}");
             await ShowAttachmentErrorAsync(ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warn($"[ChatPage] Attachment unreadable: {ex}");
+            await ShowAttachmentErrorAsync(LocalizationHelper.Format("ChatPage_AttachmentUnreadable", fileName));
         }
         catch (Exception ex)
         {

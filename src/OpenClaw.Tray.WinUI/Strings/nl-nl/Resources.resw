@@ -4857,6 +4857,9 @@ MXC kon niet worden geverifieerd. Opdrachten worden geblokkeerd. Herstel de inst
   <data name="ChatPage_AttachFile" xml:space="preserve">
     <value>Bestand bijvoegen</value>
   </data>
+  <data name="ChatPage_AttachmentUnreadable" xml:space="preserve">
+    <value>Kan "{0}" niet lezen. Als het bestand in een ander programma is geopend, sluit het daar en probeer het opnieuw.</value>
+  </data>
   <data name="ChatPage_Cancel" xml:space="preserve">
     <value>Annuleren</value>
   </data>
