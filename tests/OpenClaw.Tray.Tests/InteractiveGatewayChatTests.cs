@@ -1654,12 +1654,73 @@ public sealed class InteractiveGatewayChatTests
         Assert.Empty(chat.Server.UnexpectedRequests);
     }
 
-    // When a Claude CLI run fails, the Gateway saves its finished replies as text-only rows without a stop reason
-    // and never clears the live preview. Its live text covers the whole run (cli-run-transcript.ts, 2026.12.15).
+    [Theory]
+    [InlineData("Count: 120", "Count: 12")]
+    [InlineData("The build is healthy.", "The build is healthy.")]
+    [InlineData("The build is healthy.", "The build is healthy. All 12 tests pass.")]
+    public async Task FinalAnswer_ShowsInFullWhenItRepeatsTheProgressReply(string progress, string answer)
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string runId = "fixture-chat-1";
+        await using var chat = await SameSessionChat.StartAsync(key);
+        await chat.Provider.SendMessageAsync(key, "Check the build.");
+        await chat.SaveAsync(runId, "prompt", "user", "Check the build.");
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = progress }], isFinal: false);
+        await chat.Server.PublishSessionToolEventAsync(key, runId,
+            new { phase = "start", name = "exec", toolCallId = "call-0", args = new { command = "dir" } });
+        await chat.SaveAsync(runId, "progress", "assistant", progress, "call-0");
+        await chat.Server.PublishChatPreviewClearedAsync(key, runId);
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = answer }], isFinal: false);
+        await chat.SaveAsync(runId, "answer", "assistant", answer);
+        await chat.Server.PublishChatPreviewClearedAsync(key, runId);
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "end" });
+        await chat.Server.PublishChatTerminalAsync(key, runId, "final", $"{progress}\n\n{answer}", displayContent: []);
+        await WaitAsync(() => chat.Finals.Contains(runId), HistoryMergeTimeout);
+
+        string[] expected = ["Check the build.", progress, "[tool]", answer];
+        Assert.Equal(expected, await chat.RowsAsync());
+        await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(expected, await chat.RowsAsync());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task FailedRun_KeepsEachReplyOnceIncludingAPartialOne(bool secondReplyFinished)
+    public async Task RepliesWithoutAToolBetweenThem_EachShowOnce(bool finalBeforeEnd)
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string runId = "fixture-chat-1";
+        string[] replies = ["Fair point, checking the config first.", "The build is healthy."];
+        await using var chat = await SameSessionChat.StartAsync(key);
+        await chat.Provider.SendMessageAsync(key, "Check the build.");
+        await chat.SaveAsync(runId, "prompt", "user", "Check the build.");
+        chat.SavedAgeMs = 6_000;
+        await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
+        foreach (var reply in replies)
+        {
+            await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = reply }], isFinal: false);
+            await chat.SaveAsync(runId, reply, "assistant", reply);
+            await chat.Server.PublishChatPreviewClearedAsync(key, runId);
+        }
+        if (!finalBeforeEnd)
+            await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "end" });
+        await chat.Server.PublishChatFinalAsync(key, runId, replies[1]);
+        await WaitAsync(() => chat.Finals.Contains(runId), HistoryMergeTimeout);
+
+        string[] expected = ["Check the build.", .. replies];
+        Assert.Equal(expected, await chat.RowsAsync());
+        await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(expected, await chat.RowsAsync());
+    }
+
+    // When a Claude CLI run fails, the Gateway saves its finished replies as text-only rows without a stop reason
+    // and never clears the live preview. Its live text covers the whole run (cli-run-transcript.ts, 2026.12.15).
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    [InlineData(false, "\n")]
+    public async Task FailedRun_KeepsEachReplyOnceIncludingAPartialOne(bool secondReplyFinished, string liveLineEnd)
     {
         const string key = GatewayScenario.EmptySessionKey;
         const string runId = "fixture-chat-1";
@@ -1678,7 +1739,7 @@ public sealed class InteractiveGatewayChatTests
         await chat.Provider.SendMessageAsync(key, "Check the build.");
         await chat.SaveAsync(runId, "prompt", "user", "Check the build.");
         await chat.Server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
-        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = first }], isFinal: false);
+        await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = first + liveLineEnd }], isFinal: false);
         await UseToolAsync("call-0", finish: true);
         await chat.Server.PublishChatContentAsync(key, runId, [new { type = "text", text = $"{first}\n\n{second}" }], isFinal: false);
         if (secondReplyFinished)
@@ -1690,12 +1751,12 @@ public sealed class InteractiveGatewayChatTests
         await chat.Server.PublishChatTerminalAsync(key, runId, "error");
         await WaitAsync(() => chat.Errors.Contains(runId), HistoryMergeTimeout);
 
-        string[] live = ["Check the build.", first, "[tool]", second, .. secondReplyFinished ? new[] { "[tool]" } : []];
+        string[] live = ["Check the build.", first + liveLineEnd, "[tool]", second, .. secondReplyFinished ? new[] { "[tool]" } : []];
         Assert.Equal(live, await chat.RowsAsync());
         await chat.Provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
         Assert.Equal(["Check the build.", first, second], await chat.MessagesAsync());
         if (!secondReplyFinished)
-            Assert.Equal(live, await chat.RowsAsync());
+            Assert.Equal(["Check the build.", first, "[tool]", second], await chat.RowsAsync());
         Assert.Empty(chat.Server.UnexpectedRequests);
     }
 

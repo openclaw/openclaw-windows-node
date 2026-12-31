@@ -1471,7 +1471,7 @@ public static class ChatTimelineReducer
                 var adoptsReply = incoming.MessageId is not null &&
                     candidate.Presentation is { MessageId: null, StreamItemId: null, RunId: { } liveRun } &&
                     liveRun == incoming.RunId && (candidate.Presentation.Phase ?? incoming.Phase) == incoming.Phase &&
-                    (candidate.Text == text || text.Length > cutMarker.Length && text.EndsWith(cutMarker, StringComparison.Ordinal) &&
+                    (candidate.Text.TrimEnd() == text.TrimEnd() || text.Length > cutMarker.Length && text.EndsWith(cutMarker, StringComparison.Ordinal) &&
                         candidate.Text.StartsWith(text[..^cutMarker.Length], StringComparison.Ordinal));
                 if (candidate.Kind == ChatTimelineItemKind.Assistant &&
                     SameAssistantSegment(candidate.Presentation, incoming, ignorePhase: true) &&
@@ -1721,7 +1721,7 @@ public static class ChatTimelineReducer
     {
         // Explicit segments carry their own text, not the legacy flattened turn.
         // Stripping another phase/run's prefix would silently remove authored text.
-        if (presentation is { Phase: not null } or { BlockId: not null } or { StreamItemId: not null } ||
+        if (presentation is { Phase: not null } or { BlockId: not null } or { StreamItemId: not null } or { MessageId: not null } ||
             presentation?.TurnBoundary == true || presentation?.IsIndependent == true)
             return text;
         // Only the current turn can be peeled. Earlier turns' runs must not disable
