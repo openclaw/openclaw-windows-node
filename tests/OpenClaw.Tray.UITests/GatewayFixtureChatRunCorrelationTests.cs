@@ -612,7 +612,7 @@ public sealed partial class GatewayFixtureUiTests
             await WaitPrimaryActionAsync(run, "Stop");
 
             await run.Gateway.PublishTimestampedTranscriptAsync(sessionKey, "assistant", "saved hello reply",
-                skewed + 3, "skewed-hello", "fixture-main");
+                skewed + 3, "skewed-hello", "fixture-main", "saved-hello-1", 4);
             await WaitUiAsync(run, () => IsVisibleInTimeline(run, "saved hello reply"), "pre-reset saved reply stayed visible");
             await run.Gateway.PublishTimestampedChatAsync(sessionKey, "assistant", "saved hello reply", "final",
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "skewed-hello");

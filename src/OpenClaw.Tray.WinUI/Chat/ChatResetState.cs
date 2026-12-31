@@ -523,7 +523,7 @@ internal sealed class ChatResetState
     }
 
     // A settled run is no longer active. Only an assistant final may borrow this floor.
-    private string? SettledFloorRunId(string threadId) =>
+    internal string? SettledFloorRunId(string threadId) =>
         _acceptedLifecycleFloors.TryGetValue(threadId, out var floor) && floor.Settled
             ? floor.RunId
             : null;

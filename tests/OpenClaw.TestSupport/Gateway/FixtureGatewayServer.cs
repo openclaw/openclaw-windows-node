@@ -536,7 +536,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     /// Publishes a session.message whose run id is only in message metadata.
     /// </summary>
     public Task PublishTimestampedTranscriptAsync(string sessionKey, string role, string text, long timestampMs,
-        string persistedRunId, string sessionId, CancellationToken cancellationToken = default)
+        string persistedRunId, string sessionId, string? messageId = null, int? messageSeq = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(role);
@@ -544,19 +545,26 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(persistedRunId);
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timestampMs);
+        var metadata = new Dictionary<string, object?> { ["runId"] = persistedRunId };
+        if (!string.IsNullOrWhiteSpace(messageId))
+            metadata["id"] = messageId;
+        if (messageSeq is not null)
+            metadata["seq"] = messageSeq;
+        var message = new Dictionary<string, object?>
+        {
+            ["role"] = role,
+            ["content"] = role == "assistant" ? text : (object)new[] { new { type = "text", text } },
+            ["__openclaw"] = metadata
+        };
         var payload = new Dictionary<string, object?>
         {
             ["sessionKey"] = sessionKey,
-            ["state"] = "final",
             ["ts"] = timestampMs,
             ["sessionId"] = sessionId,
-            ["message"] = new Dictionary<string, object?>
-            {
-                ["role"] = role,
-                ["content"] = role == "assistant" ? text : (object)new[] { new { type = "text", text } },
-                ["__openclaw"] = new Dictionary<string, object?> { ["runId"] = persistedRunId }
-            }
+            ["message"] = message
         };
+        if (role != "assistant")
+            payload["state"] = "final";
         return PublishEventAsync(new { type = "event", @event = "session.message", payload }, cancellationToken);
     }
 
