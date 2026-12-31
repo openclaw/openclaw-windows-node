@@ -2516,12 +2516,35 @@ internal sealed class ChatConversationState
                     threadId,
                     turnWasActive,
                     settledRunId,
-                    message.RunId))
+                    ProducerRunId(message)))
             {
                 remoteSnapshot = BuildSnapshotLocked(context);
             }
             return new(false, remoteSnapshot);
         }
+    }
+
+    private static string? ProducerRunId(ChatMessageInfo message) =>
+        message.RunId is { Length: > 0 } runId ? runId : message.Presentation?.RunId;
+
+    private string? SavedReplyForCurrentSessionLocked(string threadId, ChatMessageInfo message)
+    {
+        if (SavedReplyRunId(message) is not { Length: > 0 } runId)
+            return null;
+        var currentSessionId = _history.ResolveSessionId(threadId);
+        if (message.TranscriptSessionId is { Length: > 0 } sessionId)
+        {
+            if (currentSessionId is { Length: > 0 } &&
+                !string.Equals(sessionId, currentSessionId, StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+        else if (currentSessionId is { Length: > 0 })
+        {
+            return null;
+        }
+        return runId;
     }
 
     // A remote user row can arrive after the reset gate already settled its run.
@@ -2780,9 +2803,12 @@ internal sealed class ChatConversationState
                 previousTerminal != terminalState)
                 return new(false, true, null, activeRunId, null, false);
             var completesTurn = isTerminal && previousTerminal is null;
-            var backgroundFinal = isTerminal && !string.IsNullOrWhiteSpace(message.RunId) &&
-                (activeRunId is not null && !string.Equals(activeRunId, message.RunId, StringComparison.Ordinal) ||
-                 IsTerminalRunDuringNewerTurnLocked(threadId, message.RunId));
+            var attributedRunId = message.RunId is { Length: > 0 } envelopeRunId
+                ? envelopeRunId
+                : SavedReplyForCurrentSessionLocked(threadId, message);
+            var backgroundFinal = isTerminal && !string.IsNullOrWhiteSpace(attributedRunId) &&
+                (activeRunId is not null && !string.Equals(activeRunId, attributedRunId, StringComparison.Ordinal) ||
+                 IsTerminalRunDuringNewerTurnLocked(threadId, attributedRunId));
             // A trailing reply with no run id can still name the settled run by its
             // timestamp floor. It must not settle a newer turn that has no lifecycle
             // start yet. Keep the text and leave that turn active.
@@ -3545,7 +3571,7 @@ internal sealed class ChatConversationState
                     openedLifecycle?.CompletionPhase is not null
                         ? openedLifecycle.CompletedRunId
                         : settledRunId,
-                    message.RunId))
+                    ProducerRunId(message)))
             {
                 snapshot = BuildSnapshotLocked(context);
             }

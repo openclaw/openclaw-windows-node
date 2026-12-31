@@ -532,6 +532,34 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         return PublishEventAsync(new { type = "event", @event = "chat", payload }, cancellationToken);
     }
 
+    /// <summary>
+    /// Publishes a session.message whose run id is only in message metadata.
+    /// </summary>
+    public Task PublishTimestampedTranscriptAsync(string sessionKey, string role, string text, long timestampMs,
+        string persistedRunId, string sessionId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        ArgumentException.ThrowIfNullOrWhiteSpace(persistedRunId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timestampMs);
+        var payload = new Dictionary<string, object?>
+        {
+            ["sessionKey"] = sessionKey,
+            ["state"] = "final",
+            ["ts"] = timestampMs,
+            ["sessionId"] = sessionId,
+            ["message"] = new Dictionary<string, object?>
+            {
+                ["role"] = role,
+                ["content"] = role == "assistant" ? text : (object)new[] { new { type = "text", text } },
+                ["__openclaw"] = new Dictionary<string, object?> { ["runId"] = persistedRunId }
+            }
+        };
+        return PublishEventAsync(new { type = "event", @event = "session.message", payload }, cancellationToken);
+    }
+
     /// <summary>Publishes the producer's optional terminal content and authoritative display-tail override.</summary>
     public Task PublishChatTerminalAsync(string sessionKey, string runId, string state,
         string? text = null, IReadOnlyList<object>? displayContent = null, bool yielded = false,

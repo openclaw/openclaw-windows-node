@@ -7895,6 +7895,68 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Reset_TerminalBeforeEcho_SavedFinalForSettledRunDoesNotEndTheFollowUp()
+    {
+        Func<Task>? drain = null;
+        var session = MainSession();
+        session.SessionId = "main-session";
+        var (bridge, provider, snapshots, _) = CreateProvider(
+            new[] { session },
+            queueDrainScheduler: work =>
+            {
+                drain = work;
+                return Task.CompletedTask;
+            });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+            await provider.SendMessageAsync("main", "hello");
+            await provider.SendMessageAsync("main", "next");
+
+            var skewed = DateTimeOffset.UtcNow.AddSeconds(-5).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "skewed-run");
+            start.Ts = skewed;
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "skewed-run");
+            end.Ts = skewed + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(end);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = skewed + 2,
+            });
+            await drain!();
+            Assert.Equal(["hello", "next"], bridge.SentMessages);
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "assistant",
+                State = "final",
+                Text = "saved hello reply",
+                IsTranscriptSnapshot = true,
+                PersistedRunId = "skewed-run",
+                TranscriptSessionId = "main-session",
+                Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            });
+
+            var timeline = snapshots[^1].Timelines["main"];
+            Assert.True(timeline.TurnActive);
+            Assert.Contains(timeline.Entries, entry => entry.Text == "saved hello reply");
+        }
+    }
+
+    [Fact]
     public async Task Reset_EndBeforeStart_PublishesSettledSnapshotAndIgnoresReplay()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
@@ -8084,6 +8146,44 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
                 entry => entry.Kind == ChatTimelineItemKind.User &&
                          entry.Text == "fresh remote user");
             Assert.True(timeline.TurnActive);
+        }
+    }
+
+    [Fact]
+    public async Task Reset_RemoteUserAfterRetainedEnd_SavedRunIdReturnsToSend()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+
+            var fresh = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "remote-run");
+            start.Ts = fresh;
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "remote-run");
+            end.Ts = fresh + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(end);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                State = "final",
+                Text = "saved remote user",
+                Ts = fresh,
+                OpenClawId = "remote-user",
+                Presentation = new(RunId: "remote-run"),
+            });
+
+            var timeline = snapshots[^1].Timelines["main"];
+            Assert.Contains(timeline.Entries, entry => entry.Text == "saved remote user");
+            Assert.False(timeline.TurnActive);
         }
     }
 
