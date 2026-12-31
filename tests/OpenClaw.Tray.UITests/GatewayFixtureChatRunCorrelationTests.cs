@@ -669,12 +669,19 @@ public sealed partial class GatewayFixtureUiTests
                         && message.GetProperty("sendState").GetString() == "Queued");
             }, "retired fallback left next queued");
             Assert.Equal(1, run.Gateway.Requests.Count(request => request.Method == "chat.send"));
-            var timeline = await CorrelationTimelineAsync(run);
-            Assert.True(timeline.GetProperty("turnActive").GetBoolean());
-            await CaptureIfRequestedAsync(run, "reset-retired-fallback-follow-up-queued.png");
-            await WriteCorrelationTraceAsync(run, "reset-retired-fallback.json", timeline);
             run.Gateway.ReleaseChatSends();
             await hello;
+            var helloRunId = Assert.Single(run.Gateway.ChatRunIds(sessionKey));
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, helloRunId, "lifecycle",
+                new { phase = "start" }, before + 4);
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, helloRunId, "lifecycle",
+                new { phase = "end" }, before + 5);
+            await run.Gateway.WaitForRequestAsync("chat.send", sessionKey, occurrence: 2);
+            await WaitUiAsync(run, () => IsVisibleInTimeline(run, "next"), "replacement completion sent next");
+            Assert.Equal(2, run.Gateway.Requests.Count(request => request.Method == "chat.send"));
+            var timeline = await CorrelationTimelineAsync(run);
+            await CaptureIfRequestedAsync(run, "reset-retired-fallback-follow-up-sent.png");
+            await WriteCorrelationTraceAsync(run, "reset-retired-fallback.json", timeline);
         }, allowSessionMutations: true, scenario: scenario);
     }
 

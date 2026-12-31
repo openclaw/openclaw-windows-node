@@ -1532,8 +1532,11 @@ internal sealed class ChatConversationState
                             request.Id),
                         allowRemoteTurn: false,
                         context);
-                if (PromoteQueuedMessageLocked(threadId, request.Id))
+                var completedRunId = openedLifecycle?.CompletedRunId;
+                if (PromoteQueuedMessageLocked(threadId, request.Id, completedRunId: completedRunId))
                     acceptedSnapshot = BuildSnapshotLocked(context);
+                if (completedRunId is not null)
+                    scheduleQueueDrain = true;
             }
             else if (PromoteQueuedMessageLocked(threadId, request.Id))
             {
