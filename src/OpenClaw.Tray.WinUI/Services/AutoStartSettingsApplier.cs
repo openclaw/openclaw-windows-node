@@ -57,6 +57,21 @@ internal static class AutoStartSettingsApplier
         InstallerStartupShortcut.RemoveAfter(RemoveRegistration, startupDirectory, displayName);
     }
 
+    internal static void EnableUnpackaged(Func<bool> registerTask, Action deleteRunKey, Func<bool> writeRunValue)
+    {
+        if (registerTask())
+        {
+            deleteRunKey();
+            return;
+        }
+
+        if (!writeRunValue())
+        {
+            throw new AutoStartRefusedException(
+                "Windows could not register the logon task or the startup Run value. Retry Start with Windows.");
+        }
+    }
+
     internal static async Task ApplyExplicitAsync(SemaphoreSlim mutationGate, bool requested,
         Func<bool> readPreference, Func<bool, Task> apply, CancellationToken ct)
     {

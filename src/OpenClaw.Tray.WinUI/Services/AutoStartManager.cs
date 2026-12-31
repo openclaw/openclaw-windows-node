@@ -241,26 +241,28 @@ public static class AutoStartManager
         try
         {
             var exePath = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
-            if (WindowsStartupTaskRegistration.Register(exePath, AppIdentity.StartupTaskName))
-            {
-                DeleteRunKey();
-                Logger.Info("Auto-start enabled via scheduled task");
-                return;
-            }
-
-            using var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
-            if (key == null)
-            {
-                Logger.Warn($"Auto-start registry key unavailable: HKCU\\{RegistryKey}");
-                return;
-            }
-
-            key.SetValue(AppName, WindowsStartupTaskRegistration.CreateBackgroundLaunchCommand(exePath));
+            AutoStartSettingsApplier.EnableUnpackaged(
+                () => WindowsStartupTaskRegistration.Register(exePath, AppIdentity.StartupTaskName),
+                DeleteRunKey,
+                () =>
+                {
+                    using var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
+                    if (key == null)
+                        return false;
+                    key.SetValue(AppName, WindowsStartupTaskRegistration.CreateBackgroundLaunchCommand(exePath));
+                    return true;
+                });
             Logger.Info("Auto-start enabled");
+        }
+        catch (AutoStartRefusedException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             Logger.Error($"Failed to set auto-start: {ex.Message}");
+            throw new AutoStartRefusedException(
+                "Windows could not enable auto-start. Retry Start with Windows.");
         }
     }
 

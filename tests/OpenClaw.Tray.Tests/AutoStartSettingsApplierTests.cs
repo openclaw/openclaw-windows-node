@@ -213,4 +213,47 @@ public sealed class AutoStartSettingsApplierTests
         Assert.Equal(false, applied);
         Assert.Equal(1, gate.CurrentCount);
     }
+
+    [Fact]
+    public void EnableUnpackaged_RegisterSucceeds_DeletesTheRunValue()
+    {
+        var deleted = false;
+        var wroteRun = false;
+        AutoStartSettingsApplier.EnableUnpackaged(
+            () => true,
+            () => deleted = true,
+            () => { wroteRun = true; return true; });
+        Assert.True(deleted);
+        Assert.False(wroteRun);
+    }
+
+    [Fact]
+    public void EnableUnpackaged_RegisterFailsAndRunValueWrites_Succeeds()
+    {
+        var deleted = false;
+        AutoStartSettingsApplier.EnableUnpackaged(
+            () => false,
+            () => deleted = true,
+            () => true);
+        Assert.False(deleted);
+    }
+
+    [Fact]
+    public void EnableUnpackaged_RegisterFailsAndRunValueUnavailable_Throws()
+    {
+        var error = Assert.Throws<AutoStartRefusedException>(() =>
+            AutoStartSettingsApplier.EnableUnpackaged(() => false, () => { }, () => false));
+        Assert.False(error.IsDurable);
+        Assert.Contains("could not register", error.Message);
+    }
+
+    [Fact]
+    public void EnableUnpackaged_RegisterThrows_IsNotSwallowed()
+    {
+        Assert.Throws<IOException>(() =>
+            AutoStartSettingsApplier.EnableUnpackaged(
+                () => throw new IOException("Task Scheduler unavailable"),
+                () => { },
+                () => true));
+    }
 }
