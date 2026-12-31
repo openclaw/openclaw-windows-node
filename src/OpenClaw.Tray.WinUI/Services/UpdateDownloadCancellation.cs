@@ -14,6 +14,13 @@ internal readonly record struct DownloadAttempt(bool Installed, bool Independent
 /// </summary>
 internal static class UpdateDownloadCancellation
 {
+    /// <summary>
+    /// A window close already requested when the download throws stays a user
+    /// cancel if the inactivity timer fires while cleanup closes the window.
+    /// </summary>
+    internal static bool StoppedForInactivity(bool windowAlreadyClosed, bool deadlineExpired) =>
+        deadlineExpired && !windowAlreadyClosed;
+
     internal static async Task<DownloadAttempt> FinishAsync(Task<bool> download, CancellationToken callerToken)
     {
         try

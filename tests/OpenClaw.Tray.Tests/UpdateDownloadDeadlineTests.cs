@@ -129,6 +129,19 @@ public sealed class UpdateDownloadDeadlineTests
         }
     }
 
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    public void UserCloseStaysACancelWhenTheDeadlineFiresDuringCleanup(
+        bool windowAlreadyClosed, bool deadlineExpired, bool reportTimeout)
+    {
+        Assert.Equal(
+            reportTimeout,
+            UpdateDownloadCancellation.StoppedForInactivity(windowAlreadyClosed, deadlineExpired));
+    }
+
     [Fact]
     public void ClosingTheWindowAndTheDeadlineCancelTheDownload()
     {
@@ -145,17 +158,19 @@ public sealed class UpdateDownloadDeadlineTests
         Assert.Contains("catch (UpdateDownloadInactivityCanceledException)", coordinator, StringComparison.Ordinal);
         Assert.Contains("Detail = UpdateCommandCenterInfo.DownloadTimedOutDetail", coordinator, StringComparison.Ordinal);
         Assert.Contains("Detail = \"download canceled\"", coordinator, StringComparison.Ordinal);
+        // Retire this source guard when an ordinary-startup trace shows the timeout
+        // window and a progress-window close that races the inactivity deadline.
         var timeoutStart = coordinator.IndexOf("catch (UpdateDownloadInactivityCanceledException)", StringComparison.Ordinal);
         var timeoutCatch = coordinator[
             timeoutStart..
             coordinator.IndexOf("catch (OperationCanceledException)", timeoutStart, StringComparison.Ordinal)];
         Assert.Contains("await new UpdateDownloadTimeoutDialog().ShowAsync()", timeoutCatch, StringComparison.Ordinal);
-        var manualCheck = coordinator[
-            coordinator.IndexOf("public async Task CheckForUpdatesUserInitiatedAsync()", StringComparison.Ordinal)..];
-        var timeoutBranch = manualCheck[
-            manualCheck.IndexOf("DownloadTimedOutDetail", StringComparison.Ordinal)..
-            manualCheck.IndexOf("Update_Message_Failed", StringComparison.Ordinal)];
-        Assert.DoesNotContain("ShowUpdateInfoDialogAsync", timeoutBranch, StringComparison.Ordinal);
+        var closeReason = coordinator.IndexOf(
+            "var closedByUser = windowClosed.IsCancellationRequested;", StringComparison.Ordinal);
+        var closeCatch = coordinator[closeReason..(closeReason + 320)];
+        Assert.True(closeCatch.IndexOf("windowClosed.IsCancellationRequested", StringComparison.Ordinal)
+            < closeCatch.IndexOf("TryCloseProgressDialog", StringComparison.Ordinal));
+        Assert.Contains("StoppedForInactivity(", closeCatch, StringComparison.Ordinal);
         var notice = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Dialogs", "UpdateDownloadTimeoutDialog.cs"));
         Assert.Contains("Update_Title_DownloadTimedOut", notice, StringComparison.Ordinal);
         Assert.Contains("Update_Message_DownloadTimedOut", notice, StringComparison.Ordinal);

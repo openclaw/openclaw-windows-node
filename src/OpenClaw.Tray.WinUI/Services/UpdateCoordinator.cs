@@ -652,8 +652,10 @@ internal sealed class UpdateCoordinator(
         }
         catch (OperationCanceledException)
         {
+            var closedByUser = windowClosed.IsCancellationRequested;
             TryCloseProgressDialog(progressDialog);
-            if (downloadDeadline.Token.IsCancellationRequested)
+            if (UpdateDownloadCancellation.StoppedForInactivity(
+                    closedByUser, downloadDeadline.Token.IsCancellationRequested))
                 throw new UpdateDownloadInactivityCanceledException();
             throw;
         }
