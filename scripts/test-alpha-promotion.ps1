@@ -123,7 +123,8 @@ function Invoke-PromotionApi {
                 }
             }) }
         }
-        '^environments/stable-release$' {
+        '^environments/(stable-release|release-signing)$' {
+            $state.checkedEnvironment = $Path
             return [pscustomobject]@{
                 can_admins_bypass = $false
                 deployment_branch_policy = [pscustomobject]@{ custom_branch_policies = $true }
@@ -299,6 +300,15 @@ try {
         $record = Candidate
         $state.reviewers[0].reviewer.id = 1
         Assert-Throws { New-AlphaPromotionTag $record } 'only required reviewer'
+        Assert-Equal $state.writes 0
+    }
+    Test-Case 'direct stable tags require the signing environment release managers' {
+        Assert-PromotionApproval -DirectTag
+        Assert-Equal $state.checkedEnvironment 'environments/release-signing'
+        $state.reviewers[0].reviewer.id = 1
+        Assert-Throws { Assert-PromotionApproval -DirectTag } 'only required reviewer'
+        $state.reviewers = @()
+        Assert-Throws { Assert-PromotionApproval -DirectTag } 'required reviewers'
         Assert-Equal $state.writes 0
     }
     Test-Case 'environment must restrict deployment to exact main' {
@@ -542,9 +552,9 @@ try {
 
     $workflow = Get-Content (Join-Path $RepoRoot '.github\workflows\ci.yml') -Raw
     $direct = [regex]::Match($workflow, '(?ms)^  release:.*?(?=^  publish-promotion:)').Value
-    if (-not $direct.Contains('environment: ${{ (inputs.promotion_alpha != '''' || needs.metadata.outputs.isPrerelease == ''true'') && ''release-signing'' || ''stable-release'' }}') -or
-        $direct -notmatch "(?s)Assert-PromotionApproval.*?name: Create Release\s+if: inputs.promotion_alpha == ''" -or
-        $workflow -match 'approve-stable-') { throw 'Only stable publication may wait for approval.' }
+    if ($direct -notmatch '(?m)^    environment: release-signing\r?$' -or
+        $direct -notmatch "(?s)Assert-PromotionApproval -DirectTag.*?name: Create Release\s+if: inputs.promotion_alpha == ''" -or
+        $workflow -match 'approve-stable-') { throw 'Direct publication must use protected release-signing.' }
     $pattern = [regex]::Match($workflow, "OPENCLAW_RELEASE_TAG -cnotmatch '([^']+)'").Groups[1].Value
     foreach ($tag in @('v1.2.3', 'v1.2.3-1', 'v1.2.3-alpha.0', 'v1.2.3-beta.2')) { Assert-Equal ($tag -cmatch $pattern) $true }
     foreach ($tag in @('v1.2.3-rc.1', 'v1.2.3-Alpha.1', 'v1.2.3-beta.01')) { Assert-Equal ($tag -cmatch $pattern) $false }

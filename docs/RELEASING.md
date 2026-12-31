@@ -502,22 +502,12 @@ gh workflow run promote-alpha-release.yml `
   -f alpha_tag=v2026.9.5-alpha.93 -f prepare=false
 ```
 
-Keep **stable-release** restricted to `main` for promotion and the exact
-stable or correction tag for direct publication. Require only
-`openclaw/release-managers-openclaw` (team ID `16590423`) with administrator
-bypass disabled. Retire the exact tag policy after publication.
-The existing `release-signing` environment is still used for Azure OIDC signing;
-it is not a substitute for this final acceptance approval.
-
-Before removing signing reviewers, retire legacy runs and reruns and restrict
-tag creation to trusted releases from reviewed revisions. Block tag changes
-and deletion. Replace `v*` with exact direct release tags and fresh prerelease
-ranges, keeping `main` for promotions. Pre-admit an unused range such as
-`v2027.*-alpha.*` **only after** checking every matching ref and the release
-line selected by `Resolve-DailyAlphaVersion.ps1`. Rotate ranges before rollover.
-Daily Alpha creates the tag and immediately dispatches CI with the release App
-so the Store handoff runs. Do not require per-alpha environment edits. If any
-historical revision can sign, keep reviewers and stop the cutover.
+Keep **stable-release** restricted to `main` for the final promotion approval.
+Direct tags (including numeric corrections) publish under `release-signing`,
+which also authorizes Azure OIDC signing. Keep `openclaw/release-managers-openclaw`
+(team ID `16590423`) as the only required reviewer on both environments, with
+administrator bypass disabled. Do not remove the signing reviewers: direct
+stable publication depends on this gate.
 
 Rerun with `prepare=true` to authorize reservation and building:
 
@@ -946,8 +936,7 @@ unpublished `vX.Y.Z-alpha.N` tag and dispatches **Build and Test** on that tag
 with the release GitHub App token. A `GITHUB_TOKEN` dispatch would start no
 `workflow_run` follow-ups, so the completed alpha could not request its
 [Store Development flight](MICROSOFT_STORE.md#development-flight) publication.
-The full CI Gate still gates publication. Alpha/beta skip release-manager
-approval; stable publication requires `stable-release` on main (promotion) or the exact stable tag.
+The full CI Gate and the `release-signing` approval still apply to alpha and beta tags.
 The release stays a public pre-release with `make_latest: false`.
 Existing 30-day alpha retention applies to its submission assets too.
 

@@ -105,10 +105,9 @@ public class LocalCustomModelTests
     }
 
     [Theory]
-    [InlineData(8, LocalInferenceEligibilityStatus.Eligible)]
-    [InlineData(1, LocalInferenceEligibilityStatus.EligibleButBusy)]
-    public void CustomModel_LongContextQwen4BUsesShorterProfileOnEightGiB(
-        int freeVramGiB, LocalInferenceEligibilityStatus expectedStatus)
+    [InlineData(8)]
+    [InlineData(1)]
+    public void CustomModel_LongContextQwen4BUsesShorterProfileOnEightGiB(int freeVramGiB)
     {
         var recipe = Recipe(2_783_447_104, trainedContext: 262144) with
         {
@@ -123,7 +122,7 @@ public class LocalCustomModelTests
 
         LocalInferenceEligibilityResult result = LocalInferenceEligibility.EvaluateCustom(hardware, model);
 
-        Assert.Equal(expectedStatus, result.Status);
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
         Assert.InRange(result.RequiredTotalMemoryBytes, 1, 8 * GiB);
         Assert.Equal(model.Id, result.Plan!.Model.Id);
         Assert.Equal("llama.cpp", result.Plan.Runtime.Family);

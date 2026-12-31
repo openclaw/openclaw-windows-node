@@ -1270,7 +1270,7 @@ install, migrate receipts, start inference, select a default or grant consent.
 
 The row distinguishes checking, eligible but absent (**Set up Local AI**),
 installed/stopped (**Start and use**), healthy (**Use this model**), damaged
-(**Repair Local AI**), busy GPU, unknown facts, unsupported hardware and an
+(**Repair Local AI**), busy GPU (RTX Spark only), unknown facts, unsupported hardware and an
 unsupported Gateway. A loaded managed model's own GPU allocation is not treated
 as another workload. Installed, healthy, reachable and Gateway-verified are
 separate facts.

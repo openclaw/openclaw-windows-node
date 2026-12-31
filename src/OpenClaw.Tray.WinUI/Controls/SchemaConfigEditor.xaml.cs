@@ -248,9 +248,9 @@ public sealed partial class SchemaConfigEditor : UserControl
                 value => StageValue(path, value, schema, required, errorBlock),
                 schema.TryGetProperty("default", out var arrayDefault) ? arrayDefault : default);
         }
-        else if (type == "object")
+        else if (type == "object" || (effectiveConfig.ValueKind == JsonValueKind.Object && !isSensitive))
         {
-            control = RenderJsonObjectField(path, headerText, description, effectiveConfig, errorBlock,
+            control = RenderJsonObjectField(path, headerText, description, effectiveConfig, errorBlock, AcceptsText(schema),
                 value => StageValue(path, value, schema, required, errorBlock));
         }
         else // string (default)
@@ -359,20 +359,33 @@ public sealed partial class SchemaConfigEditor : UserControl
     private UIElement RenderStringField(string path, string label,
         JsonElement config, Action<object?> onChanged)
     {
-        var textBox = new TextBox { Header = label, HorizontalAlignment = HorizontalAlignment.Stretch };
-        if (config.ValueKind == JsonValueKind.String)
-            textBox.Text = config.GetString() ?? "";
-        else if (config.ValueKind != JsonValueKind.Undefined
-                 && config.ValueKind != JsonValueKind.Null)
-            textBox.Text = config.ToString();
+        var textBox = CreateTextBox(label, config.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? "" : config.ToString());
 
         textBox.TextChanged += (s, e) =>
         {
             if (_loading) return;
-            onChanged(textBox.Text);
+            onChanged(ReadText(textBox));
         };
         return textBox;
     }
+
+    private static TextBox CreateTextBox(string label, string text)
+    {
+        var lineBreak = text.Contains("\r\n") ? "\r\n" : text.Contains('\r') ? "\r" : "\n";
+        var hasLineBreaks = text.Contains(lineBreak);
+        return new TextBox
+        {
+            Header = label,
+            AcceptsReturn = hasLineBreaks,
+            TextWrapping = hasLineBreaks ? TextWrapping.Wrap : TextWrapping.NoWrap,
+            Text = text,
+            Tag = lineBreak,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+    }
+
+    // TextBox.Text reports every line break as '\r', so restore the kind that was stored.
+    private static string ReadText(TextBox textBox) => textBox.Text.Replace("\r", (string)textBox.Tag);
 
     private UIElement RenderSensitiveField(string path, string label,
         JsonElement config, Action<object?> onChanged)
@@ -503,10 +516,10 @@ public sealed partial class SchemaConfigEditor : UserControl
 
         var textBox = new TextBox
         {
+            AcceptsReturn = true,
             Text = config.ValueKind == JsonValueKind.Array
                 ? JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true })
                 : "[]",
-            AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
             FontFamily = new FontFamily("Consolas"),
             MinHeight = 120,
@@ -540,8 +553,13 @@ public sealed partial class SchemaConfigEditor : UserControl
         return panel;
     }
 
+    private static bool AcceptsText(JsonElement schema) =>
+        schema.ValueKind == JsonValueKind.Object && (schema.TryGetProperty("type", out var type)
+            ? type.ValueKind == JsonValueKind.Array ? type.EnumerateArray().Any(item => item.ValueEquals("string")) : type.ValueEquals("string")
+            : (schema.TryGetProperty("anyOf", out var options) || schema.TryGetProperty("oneOf", out options)) && options.EnumerateArray().Any(AcceptsText));
+
     private UIElement RenderJsonObjectField(string path, string label, string? description,
-        JsonElement config, TextBlock errorBlock, Action<object?> onChanged)
+        JsonElement config, TextBlock errorBlock, bool acceptsText, Action<object?> onChanged)
     {
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(new InfoBar
@@ -550,7 +568,7 @@ public sealed partial class SchemaConfigEditor : UserControl
             IsClosable = false,
             Severity = InfoBarSeverity.Informational,
             Title = label,
-            Message = "Enter a JSON object, e.g. {\"key\": \"value\"}. Changes are validated before Save is enabled."
+            Message = $"Enter a JSON object, e.g. {{\"key\": \"value\"}}{(acceptsText ? ", or plain text without quotes" : "")}. Changes are validated before Save is enabled."
         });
 
         if (!string.IsNullOrEmpty(description))
@@ -566,10 +584,10 @@ public sealed partial class SchemaConfigEditor : UserControl
 
         var textBox = new TextBox
         {
+            AcceptsReturn = true,
             Text = config.ValueKind == JsonValueKind.Object
                 ? JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true })
                 : "{}",
-            AcceptsReturn = true,
             TextWrapping = TextWrapping.NoWrap,
             FontFamily = new FontFamily("Consolas"),
             MinHeight = 80,
@@ -578,6 +596,11 @@ public sealed partial class SchemaConfigEditor : UserControl
         textBox.TextChanged += (s, e) =>
         {
             if (_loading) return;
+            if (acceptsText && textBox.Text.TrimStart() is var text && !text.StartsWith('[') && !text.StartsWith(']') && text.IndexOfAny(['{', '}', '"']) < 0)
+            {
+                onChanged(textBox.Text.Replace('\r', '\n'));
+                return;
+            }
             try
             {
                 using var document = JsonDocument.Parse(textBox.Text);
@@ -1054,11 +1077,11 @@ public sealed partial class SchemaConfigEditor : UserControl
                     }
                     else
                     {
-                        var textBox = new TextBox { Header = GetLabel(childPath, prop.Name), Text = value.GetString() ?? "", HorizontalAlignment = HorizontalAlignment.Stretch };
+                        var textBox = CreateTextBox(GetLabel(childPath, prop.Name), value.GetString() ?? "");
                         textBox.TextChanged += (s, e) =>
                         {
                             if (_loading) return;
-                            _changes[childPath] = textBox.Text;
+                            _changes[childPath] = ReadText(textBox);
                             ConfigChanged?.Invoke(this, new SchemaConfigChangedEventArgs(GetChanges(), GetValidationErrors()));
                         };
                         parent.Children.Add(textBox);
@@ -1070,9 +1093,9 @@ public sealed partial class SchemaConfigEditor : UserControl
                     parent.Children.Add(arrayLabel);
                     var arrayText = new TextBox
                     {
+                        AcceptsReturn = true,
                         Text = value.ToString(),
                         IsReadOnly = true,
-                        AcceptsReturn = true,
                         TextWrapping = TextWrapping.Wrap,
                         MaxHeight = 100,
                         FontFamily = new FontFamily("Consolas"),

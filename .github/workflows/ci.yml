@@ -2707,8 +2707,8 @@ jobs:
     needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix, build-msix-bundle, ci-gate]
     if: (startsWith(github.ref, 'refs/tags/v') || inputs.promotion_alpha != '') && needs.ci-gate.result == 'success' && needs.change-classification.outputs.full == 'true' && needs.metadata.result == 'success' && needs.reserve-msix-version.result == 'success' && needs.prepare-release-assets.result == 'success' && needs.build-msix-bundle.result == 'success' && !cancelled()
     runs-on: windows-latest
-    # Promotion only stages here; publish-promotion owns its approval.
-    environment: ${{ (inputs.promotion_alpha != '' || needs.metadata.outputs.isPrerelease == 'true') && 'release-signing' || 'stable-release' }}
+    # Direct tags require the existing protected tag environment. Promotions publish separately on main.
+    environment: release-signing
     permissions:
       actions: read
       contents: write
@@ -2985,7 +2985,7 @@ jobs:
         if (-not $tag -or $tag.sha -cne $env:GITHUB_SHA) {
           throw "Tag $env:GITHUB_REF_NAME no longer resolves to $env:GITHUB_SHA. Verify the source and start a new release from a reviewed tag; do not rerun this job."
         }
-        if ('${{ needs.metadata.outputs.isPrerelease }}' -ne 'true') { Assert-PromotionApproval }
+        if ('${{ needs.metadata.outputs.isPrerelease }}' -ne 'true') { Assert-PromotionApproval -DirectTag }
 
     - name: Create Release
       if: inputs.promotion_alpha == ''
