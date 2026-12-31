@@ -333,6 +333,14 @@ internal sealed class UpdateCoordinator(
                         CheckedAt = DateTime.UtcNow,
                         Detail = UpdateCommandCenterInfo.DownloadTimedOutDetail
                     };
+                    try
+                    {
+                        await new UpdateDownloadTimeoutDialog().ShowAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn($"[Update] Download timeout notice could not be shown: {ex.Message}");
+                    }
                     return true;
                 }
                 catch (OperationCanceledException)
@@ -503,12 +511,6 @@ internal sealed class UpdateCoordinator(
                             UpdateCommandCenterInfo.DownloadTimedOutDetail,
                             StringComparison.Ordinal))
                         {
-                            await ShowUpdateInfoDialogAsync(
-                                "TimedOut",
-                                LocalizationHelper.GetString("Update_Title_DownloadTimedOut"),
-                                LocalizationHelper.Format(
-                                    "Update_Message_DownloadTimedOut",
-                                    LocalizationHelper.GetString("Menu_CheckForUpdates")));
                             break;
                         }
 

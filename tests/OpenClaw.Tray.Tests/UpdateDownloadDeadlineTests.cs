@@ -145,8 +145,22 @@ public sealed class UpdateDownloadDeadlineTests
         Assert.Contains("catch (UpdateDownloadInactivityCanceledException)", coordinator, StringComparison.Ordinal);
         Assert.Contains("Detail = UpdateCommandCenterInfo.DownloadTimedOutDetail", coordinator, StringComparison.Ordinal);
         Assert.Contains("Detail = \"download canceled\"", coordinator, StringComparison.Ordinal);
-        Assert.Contains("Update_Title_DownloadTimedOut", coordinator, StringComparison.Ordinal);
-        Assert.Contains("Update_Message_DownloadTimedOut", coordinator, StringComparison.Ordinal);
+        var timeoutStart = coordinator.IndexOf("catch (UpdateDownloadInactivityCanceledException)", StringComparison.Ordinal);
+        var timeoutCatch = coordinator[
+            timeoutStart..
+            coordinator.IndexOf("catch (OperationCanceledException)", timeoutStart, StringComparison.Ordinal)];
+        Assert.Contains("await new UpdateDownloadTimeoutDialog().ShowAsync()", timeoutCatch, StringComparison.Ordinal);
+        var manualCheck = coordinator[
+            coordinator.IndexOf("public async Task CheckForUpdatesUserInitiatedAsync()", StringComparison.Ordinal)..];
+        var timeoutBranch = manualCheck[
+            manualCheck.IndexOf("DownloadTimedOutDetail", StringComparison.Ordinal)..
+            manualCheck.IndexOf("Update_Message_Failed", StringComparison.Ordinal)];
+        Assert.DoesNotContain("ShowUpdateInfoDialogAsync", timeoutBranch, StringComparison.Ordinal);
+        var notice = File.ReadAllText(Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Dialogs", "UpdateDownloadTimeoutDialog.cs"));
+        Assert.Contains("Update_Title_DownloadTimedOut", notice, StringComparison.Ordinal);
+        Assert.Contains("Update_Message_DownloadTimedOut", notice, StringComparison.Ordinal);
+        Assert.Contains("Menu_CheckForUpdates", notice, StringComparison.Ordinal);
+        Assert.Contains("CenterOnScreen()", notice, StringComparison.Ordinal);
         Assert.Contains("_window.Closed +=", dialog, StringComparison.Ordinal);
         Assert.Equal("OPENCLAW_UPDATE_DOWNLOAD_TIMEOUT", UpdateDownloadDeadline.TimeoutEnvironmentVariable);
         Assert.Equal("download timed out", UpdateCommandCenterInfo.DownloadTimedOutDetail);
