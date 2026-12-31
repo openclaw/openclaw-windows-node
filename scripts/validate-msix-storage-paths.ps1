@@ -249,7 +249,6 @@ $script:summary = [ordered]@{
 
 # Script-level slot for engine result (populated by Invoke-CliEngineUninstall)
 $script:engineResult = $null
-. (Join-Path $PSScriptRoot "MsixStorageVerdict.ps1")
 
 # Exit-code sentinels
 $EXIT_PASS            = 0
@@ -852,10 +851,9 @@ function Invoke-CliEngineUninstall {
         try {
             $raw          = Get-Content -LiteralPath $jsonOutputPath -Raw -Encoding UTF8
             $engineJson   = $raw | ConvertFrom-Json
-            $engineSuccess = Test-EngineUninstallSucceeded -EngineJson $engineJson -ProcessExitCode $exitCode
-            # Copy postconditions only when the engine wrote them. Do not invent them.
-            $postProperty = $engineJson.PSObject.Properties["postconditions"]
-            $pc = if ($null -eq $postProperty) { $null } else { $postProperty.Value }
+            $engineSuccess = $exitCode -eq 0 -and $engineJson.outcome -eq 'Success' -and $engineJson.exitCode -eq 0
+            # Build an ordered hashtable from the postconditions object
+            $pc = $engineJson.postconditions
             if ($pc) {
                 $enginePostconds = [ordered]@{
                     wsl_distro_absent     = [bool]$pc.wsl_distro_absent
@@ -1124,7 +1122,7 @@ function Invoke-Teardown {
     # -----------------------------------------------------------------------
     $crossCheckConsistent = $false
     $er = $script:engineResult
-    if ($VerdictData -and $null -ne $er -and [bool]$er.invoked -and $er.exit_code -eq 0 -and $er.success -eq $true) {
+    if ($VerdictData -and $null -ne $er -and [bool]$er.invoked -and $er.exit_code -eq 0) {
         $enginePc             = $er.postconditions
         $engineWslAbsent      = if ($enginePc -and $null -ne $enginePc.wsl_distro_absent) { [bool]$enginePc.wsl_distro_absent } else { $false }
         $currentVerdict       = $VerdictData.verdict
@@ -1186,14 +1184,7 @@ function Get-FinalExitCode {
     $verdict = if ($VerdictData) { $VerdictData.verdict } else { $script:summary.verdict }
     if ($verdict -eq "Inconclusive") { return $EXIT_FAIL }
     if ([string]::IsNullOrWhiteSpace($verdict)) { return $EXIT_FAIL }
-
-    if ($verdict -eq "PathA-OrphanRisk" -or $verdict -eq "PathB-CleanRemove") {
-        $reason = Get-MsixStorageUnconfirmedReason -Verdict $verdict -VerdictData $VerdictData -EngineResult $script:engineResult
-        if ($reason) {
-            Write-Host "  $reason" -ForegroundColor Red
-            return $EXIT_FAIL
-        }
-    }
+    if (-not $script:engineResult -or -not $script:engineResult.success) { return $EXIT_FAIL }
 
     return $EXIT_PASS
 }
