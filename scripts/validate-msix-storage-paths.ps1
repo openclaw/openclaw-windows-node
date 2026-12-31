@@ -1124,7 +1124,7 @@ function Invoke-Teardown {
     # -----------------------------------------------------------------------
     $crossCheckConsistent = $false
     $er = $script:engineResult
-    if ($VerdictData -and $null -ne $er -and [bool]$er.invoked -and $er.exit_code -eq 0) {
+    if ($VerdictData -and $null -ne $er -and [bool]$er.invoked -and $er.exit_code -eq 0 -and $er.success -eq $true) {
         $enginePc             = $er.postconditions
         $engineWslAbsent      = if ($enginePc -and $null -ne $enginePc.wsl_distro_absent) { [bool]$enginePc.wsl_distro_absent } else { $false }
         $currentVerdict       = $VerdictData.verdict
@@ -1188,16 +1188,9 @@ function Get-FinalExitCode {
     if ([string]::IsNullOrWhiteSpace($verdict)) { return $EXIT_FAIL }
 
     if ($verdict -eq "PathA-OrphanRisk" -or $verdict -eq "PathB-CleanRemove") {
-        $consistent = $false
-        if ($VerdictData -and $VerdictData.PSObject.Properties.Name -contains "cross_check_consistent") {
-            $consistent = $VerdictData.cross_check_consistent -eq $true
-        }
-        $postconditions = $null
-        if ($null -ne $script:engineResult) {
-            $postconditions = $script:engineResult.postconditions
-        }
-        if (-not (Test-MsixStorageVerdictConfirmed -Verdict $verdict -CrossCheckConsistent $consistent -Postconditions $postconditions)) {
-            Write-Host "  Path verdict is not confirmed. The cross check must pass, and the device token and WSL distro must be cleared." -ForegroundColor Red
+        $reason = Get-MsixStorageUnconfirmedReason -Verdict $verdict -VerdictData $VerdictData -EngineResult $script:engineResult
+        if ($reason) {
+            Write-Host "  $reason" -ForegroundColor Red
             return $EXIT_FAIL
         }
     }
