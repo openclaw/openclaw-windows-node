@@ -40,7 +40,8 @@ public sealed class AppSurfaceOwnershipContractTests
         AssertInOrder(
             app,
             "InitializeTrayIcon();",
-            "InitializeServiceProvider(_windowManager.SessionEnding);",
+            "var sessionEnding = _windowManager.SessionEnding;",
+            "InitializeServiceProvider(sessionEnding);",
             "StartLocalAiRouterInBackground();");
         AssertInOrder(
             shutdown,
