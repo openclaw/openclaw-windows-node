@@ -422,7 +422,8 @@ internal sealed class ChatHistoryState
             ChatTimelineState prior,
             IReadOnlyDictionary<string, ChatEntryMetadata> priorMetadata,
             DateTimeOffset requestStartedAt,
-            bool authoritative)
+            bool authoritative,
+            Func<string, bool>? keepPartialOf = null)
     {
         var rebuilt = plan.Timeline;
         var rebuiltMetadata = new Dictionary<string, ChatEntryMetadata>(
@@ -717,6 +718,20 @@ internal sealed class ChatHistoryState
                     rebuiltTimes.RemoveAt(match);
                     continue;
                 }
+            }
+
+            // A dropped connection leaves a partial reply without a saved ID. Its finished copy replaces it, but only
+            // below the rows already matched above it: an earlier reply can begin with the same words.
+            if (entry is { Kind: ChatTimelineItemKind.Assistant, Presentation: { MessageId: null, StreamItemId: null, RunId: { } replyRunId } } &&
+                metadata is { GatewayMessageId: null, OpenClawSeq: null, AssistantContent: null } &&
+                keepPartialOf?.Invoke(replyRunId) == false && entry.Text.TrimEnd() is { Length: > 0 } partial &&
+                rebuilt.Entries.Skip(rebuilt.Entries.FindLastIndex(row => remappedEntryIds.ContainsValue(row.Id)) + 1).FirstOrDefault(row =>
+                    row is { Kind: ChatTimelineItemKind.Assistant, Presentation: { MessageId: not null, Interrupted: false } } &&
+                    row.Presentation.RunId == replyRunId && row.Text.StartsWith(partial, StringComparison.Ordinal)) is { } finished)
+            {
+                remappedEntryIds[entry.Id] = finished.Id;
+                PreserveMatchedUsage(finished, entry.Kind, metadata);
+                continue;
             }
 
             var entryToAdd = ReserveEntry(entry, metadata);

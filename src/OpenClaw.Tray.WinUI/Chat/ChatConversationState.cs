@@ -367,7 +367,9 @@ internal sealed class ChatConversationState
                 prior,
                 priorMetadata,
                 requestStartedAt,
-                authoritative);
+                authoritative,
+                keepPartialOf: runId => runId == plan.InFlightRunId || _lifecycle.IsCancelledRun(runId) ||
+                    _lifecycle.TryGetActiveRun(token.ThreadId, out var activeRunId) && runId == activeRunId);
             _timelines[token.ThreadId] = merged.Timeline;
             _entryMeta[token.ThreadId] = merged.Metadata;
             _history.MarkCommitted(token, plan.SessionId, plan.OlderCursor, plan.OlderPage is not null, plan.OlderMessageId);
