@@ -614,9 +614,13 @@ public sealed partial class GatewayFixtureUiTests
             await run.Gateway.PublishTimestampedTranscriptAsync(sessionKey, "assistant", "saved hello reply",
                 skewed + 3, "skewed-hello", "fixture-main");
             await WaitUiAsync(run, () => IsVisibleInTimeline(run, "saved hello reply"), "pre-reset saved reply stayed visible");
+            await run.Gateway.PublishTimestampedChatAsync(sessionKey, "assistant", "saved hello reply", "final",
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "skewed-hello");
             await WaitPrimaryActionAsync(run, "Stop");
             var timeline = await CorrelationTimelineAsync(run);
             Assert.True(timeline.GetProperty("turnActive").GetBoolean());
+            Assert.Equal(1, timeline.GetProperty("entries").EnumerateArray()
+                .Count(entry => entry.GetProperty("Text").GetString() == "saved hello reply"));
             await CaptureIfRequestedAsync(run, "reset-saved-final-before-cutoff.png");
             await WriteCorrelationTraceAsync(run, "reset-saved-final-before-cutoff.json", timeline);
         }, allowSessionMutations: true, scenario: scenario);
@@ -653,8 +657,13 @@ public sealed partial class GatewayFixtureUiTests
                 new { phase = "end" }, before + 1);
             await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "old-run", "lifecycle",
                 new { phase = "end" }, before + 2);
+            await run.Gateway.PublishTimestampedChatAsync(sessionKey, "user", "hello", "final", before + 3);
+            var drops = CountStaleRunDrops(run);
             await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "old-run", "lifecycle",
                 new { phase = "fallback_step" }, DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds());
+            await run.WaitForAsync(
+                () => Task.FromResult(CountStaleRunDrops(run) > drops),
+                "client handled the retired fallback");
             await WaitPrimaryActionAsync(run, "Stop");
             await run.WaitForAsync(async () =>
             {

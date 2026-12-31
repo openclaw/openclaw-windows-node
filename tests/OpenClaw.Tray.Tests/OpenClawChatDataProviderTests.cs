@@ -8068,6 +8068,130 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Reset_EchoAfterRetainedEnd_LeavesTheCompletedTurnIdle()
+    {
+        var sendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        bridge.SendBehavior = async (_, _, _) =>
+        {
+            sendStarted.TrySetResult();
+            await releaseSend.Task;
+        };
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "hello-run", Status = "started" });
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+        {
+            Method = "sessions.reset",
+            Ok = true,
+            Key = "main",
+        });
+
+        var hello = provider.SendMessageReportingAcceptanceAsync("main", "hello");
+        try
+        {
+            await WaitForConditionAsync(() => sendStarted.Task.IsCompleted);
+            await provider.SendMessageAsync("main", "next");
+            var skewed = DateTimeOffset.UtcNow.AddSeconds(-5).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "hello-run");
+            start.Ts = skewed;
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "hello-run");
+            end.Ts = skewed + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(end);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = skewed + 2,
+            });
+
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
+            Assert.Contains(GetQueuedMessages(snapshots[^1], "main"), queued => queued.Text == "next");
+        }
+        finally
+        {
+            releaseSend.TrySetResult();
+            await hello;
+        }
+    }
+
+    [Fact]
+    public async Task Reset_LiveFinalAfterSavedFinal_DoesNotRepeatTheReply()
+    {
+        Func<Task>? drain = null;
+        var session = MainSession();
+        session.SessionId = "main-session";
+        var (bridge, provider, snapshots, _) = CreateProvider(
+            new[] { session },
+            queueDrainScheduler: work =>
+            {
+                drain = work;
+                return Task.CompletedTask;
+            });
+        await using (provider)
+        {
+            await provider.LoadAsync();
+            bridge.RaiseStatus(ConnectionStatus.Connected);
+            bridge.RaiseSessionCommandCompleted(new SessionCommandResult
+            {
+                Method = "sessions.reset",
+                Ok = true,
+                Key = "main",
+            });
+            await provider.SendMessageAsync("main", "hello");
+            await provider.SendMessageAsync("main", "next");
+            var skewed = DateTimeOffset.UtcNow.AddSeconds(-5).ToUnixTimeMilliseconds();
+            var start = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "skewed-run");
+            start.Ts = skewed;
+            var end = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "skewed-run");
+            end.Ts = skewed + 1;
+            bridge.RaiseAgent(start);
+            bridge.RaiseAgent(end);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = skewed + 2,
+            });
+            await drain!();
+            var nextStart = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "next-run");
+            nextStart.Ts = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
+            bridge.RaiseAgent(nextStart);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "assistant",
+                State = "final",
+                Text = "saved hello reply",
+                IsTranscriptSnapshot = true,
+                PersistedRunId = "skewed-run",
+                TranscriptSessionId = "main-session",
+                Ts = skewed + 3,
+            });
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                RunId = "skewed-run",
+                Role = "assistant",
+                State = "final",
+                Text = "saved hello reply",
+                Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            });
+
+            var replies = snapshots[^1].Timelines["main"].Entries
+                .Where(entry => entry.Text == "saved hello reply")
+                .ToArray();
+            Assert.Single(replies);
+            Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+        }
+    }
+
+    [Fact]
     public async Task Reset_EndBeforeStart_PublishesSettledSnapshotAndIgnoresReplay()
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });

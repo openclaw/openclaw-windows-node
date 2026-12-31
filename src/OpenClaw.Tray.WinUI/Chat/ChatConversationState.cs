@@ -2410,7 +2410,8 @@ internal sealed class ChatConversationState
                     if (ReconcileQueuedMessageEchoLocked(
                             threadId,
                             queuedMessageId,
-                            confirmed))
+                            confirmed,
+                            openedLifecycle?.CompletedRunId))
                     {
                         snapshot = BuildSnapshotLocked(context);
                     }
@@ -2827,8 +2828,9 @@ internal sealed class ChatConversationState
             {
                 backgroundFinal = true;
             }
-            if (isTerminal && !string.IsNullOrWhiteSpace(message.RunId) &&
+            if (isTerminal && !string.IsNullOrWhiteSpace(attributedRunId) &&
                 IsTerminalAssistantRetransmitLocked(message, assistantText, assistantContent,
+                    attributedRunId,
                     includeCompleted: previousTerminal is not null))
                 return new(false, true, null, activeRunId, null, false);
             // Identityless media-only frames bypass text classification after
@@ -2895,7 +2897,7 @@ internal sealed class ChatConversationState
             {
                 if (!message.IsFinal || assistantText.Length == 0 && assistantContent is null)
                     return new(false, true, null, activeRunId, null, false);
-                metadata = metadata with { BackgroundFinalRunId = message.RunId };
+                metadata = metadata with { BackgroundFinalRunId = attributedRunId };
                 ApplyEventLocked(threadId, new ChatBackgroundFinalEvent(assistantText), metadata);
                 return new(false, true, BuildSnapshotLocked(context), activeRunId, null, false);
             }
@@ -3054,6 +3056,7 @@ internal sealed class ChatConversationState
         ChatMessageInfo message,
         string text,
         ChatAssistantContentPresentation? content,
+        string runId,
         bool includeCompleted)
     {
         if (!string.IsNullOrEmpty(message.OpenClawId) || message.OpenClawSeq is not null ||
@@ -3064,9 +3067,9 @@ internal sealed class ChatConversationState
         return timeline.Entries.Any(entry =>
             entry.Kind == ChatTimelineItemKind.Assistant && entry.Text == text &&
             metadata.TryGetValue(entry.Id, out var existing) &&
-            (entry.IsBackgroundFinal && existing.BackgroundFinalRunId == message.RunId &&
+            (entry.IsBackgroundFinal && existing.BackgroundFinalRunId == runId &&
                  string.IsNullOrEmpty(existing.GatewayMessageId) && existing.OpenClawSeq is null ||
-             includeCompleted && existing.LiveRunId == message.RunId &&
+             includeCompleted && existing.LiveRunId == runId &&
                  (entry.Presentation ?? existing.Presentation) is not { Phase: "commentary" } and not { StopReason: "toolUse" }) &&
             ChatAssistantContentProjector.HasSameMedia(existing.AssistantContent, content));
     }
@@ -3829,9 +3832,10 @@ internal sealed class ChatConversationState
     private bool ReconcileQueuedMessageEchoLocked(
         string threadId,
         string messageId,
-        ChatEntryMetadata confirmed)
+        ChatEntryMetadata confirmed,
+        string? completedRunId = null)
     {
-        if (PromoteQueuedMessageLocked(threadId, messageId, confirmed))
+        if (PromoteQueuedMessageLocked(threadId, messageId, confirmed, completedRunId))
             return true;
         if (!HasGatewayIdentity(confirmed) ||
             !_entryMeta.TryGetValue(threadId, out var metadata))
