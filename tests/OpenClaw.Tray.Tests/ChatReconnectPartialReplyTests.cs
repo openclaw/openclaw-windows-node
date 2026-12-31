@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using OpenClaw.Chat;
 using OpenClaw.Shared;
 using OpenClaw.TestSupport;
@@ -95,11 +96,38 @@ public sealed class ChatReconnectPartialReplyTests
         Assert.Equal([Prompt, Answer], await chat.RowsAsync());
     }
 
+    // The Gateway can save the full reply just before the run ends, so the first read after a reconnect may show both.
+    [Theory]
+    [InlineData("")]
+    [InlineData(Partial)]
+    public async Task PartialReply_GoesOnceItsRunEndsWhenAnEarlierReadAlreadyHadTheFullReply(string inFlightText)
+    {
+        await using var chat = await ReconnectingChat.StartAsync();
+        await chat.StreamAsync(Partial);
+        chat.InFlightText = inFlightText;
+        await chat.DropAsync(() => chat.Save("answer", Answer));
+        await chat.DropAsync(() => chat.InFlightText = null);
+
+        Assert.Equal([Prompt, Answer], await chat.RowsAsync());
+        await chat.ReloadAsync();
+        Assert.Equal([Prompt, Answer], await chat.RowsAsync());
+    }
+
+    [Fact]
+    public async Task PartialProgressNote_StaysWhenTheFinalAnswerBeginsWithTheSameWords()
+    {
+        await using var chat = await ReconnectingChat.StartAsync();
+        await chat.StreamAsync(Partial, phase: "commentary");
+        await chat.DropAsync(() => chat.Save("answer", Answer, phase: "final_answer"));
+
+        Assert.Contains(Partial, await chat.RowsAsync());
+    }
+
     [Fact]
     public async Task PartialReply_StaysWhenItCarriesAnAttachment()
     {
         await using var chat = await ReconnectingChat.StartAsync();
-        await chat.StreamAsync(Partial, new { type = "image", url = "https://example.invalid/chart.png", fileName = "chart.png", mimeType = "image/png" });
+        await chat.StreamAsync(Partial, attachment: new { type = "image", url = "https://example.invalid/chart.png", fileName = "chart.png", mimeType = "image/png" });
         await chat.DropAsync(() => chat.Save("answer", Answer));
 
         Assert.Contains(Partial, await chat.RowsAsync());
@@ -167,9 +195,14 @@ public sealed class ChatReconnectPartialReplyTests
             return chat;
         }
 
-        public async Task StreamAsync(string text, params object[] attachments)
+        private static object Text(string text, string? phase) => phase is null
+            ? new { type = "text", text }
+            : new { type = "text", text, textSignature = JsonSerializer.Serialize(new { v = 1, id = phase, phase }) };
+
+        public async Task StreamAsync(string text, string? phase = null, object? attachment = null)
         {
-            await _server.PublishChatContentAsync(Key, RunId, [new { type = "text", text }, .. attachments], isFinal: false);
+            object[] content = attachment is null ? [Text(text, phase)] : [Text(text, phase), attachment];
+            await _server.PublishChatContentAsync(Key, RunId, content, isFinal: false);
             await WaitForAsync(snapshot => snapshot.Timelines[Key].Entries.Any(row => row.Text == text));
         }
 
@@ -190,11 +223,12 @@ public sealed class ChatReconnectPartialReplyTests
             ? new { phase, name = "exec", toolCallId = "call-0", args = new { command = "dir" } }
             : new { phase, name = "exec", toolCallId = "call-0", result = new { content = "ok" } });
 
-        public object Save(string id, string text, string role = "assistant", string? toolCallId = null, bool stopped = false)
+        public object Save(string id, string text, string role = "assistant", string? toolCallId = null,
+            bool stopped = false, string? phase = null)
         {
             object[] content = toolCallId is null
-                ? [new { type = "text", text }]
-                : [new { type = "text", text },
+                ? [Text(text, phase)]
+                : [Text(text, phase),
                     new { type = "toolCall", id = toolCallId, name = "exec", arguments = new { command = "dir" } }];
             lock (_saved)
             {
@@ -214,34 +248,43 @@ public sealed class ChatReconnectPartialReplyTests
         public Task SaveAsync(string id, string text, string role = "assistant", string? toolCallId = null) =>
             _server.PublishTranscriptEventAsync("session.message", Save(id, text, role, toolCallId));
 
-        /// <summary>Closes the socket, lets the Gateway carry on unseen, then waits for the automatic reconnect.</summary>
+        /// <summary>
+        /// Closes the socket, lets the Gateway carry on unseen, then waits for the automatic reconnect to show history.
+        /// Like the chat window, it asks for history on every change until the new connection answers.
+        /// </summary>
         public async Task DropAsync(Action? whileOffline = null)
         {
             var offline = WaitForAsync(snapshot => snapshot.ConnectionStatus != Connected);
             await _server.CloseConnectionsAsync();
             whileOffline?.Invoke();
             await offline;
-            await WaitForAsync(snapshot => snapshot.ConnectionStatus == Connected);
-            await ReloadAsync();
-        }
-
-        /// <summary>
-        /// Returns once a history read that began after this call is applied. A load returns early while another one
-        /// runs, so the first new revision can belong to that older read.
-        /// </summary>
-        public async Task ReloadAsync()
-        {
-            static long Revision(ChatDataSnapshot snapshot) => snapshot.HistoryRevisions?.GetValueOrDefault(Key) ?? 0;
-            var target = Revision(await Provider.LoadAsync()) + 2;
-            for (var revision = target - 2; revision < target;)
+            var before = Revision(await Provider.LoadAsync());
+            void Ask(object? sender, ChatDataChangedEventArgs args)
             {
-                var before = revision;
-                var applied = WaitForAsync(snapshot => Revision(snapshot) > before);
-                await Provider.LoadHistoryAsync(Key, force: true).WaitAsync(StepTimeout);
-                await applied;
-                revision = Revision(await Provider.LoadAsync());
+                if (args.Snapshot.ConnectionStatus == Connected)
+                    _ = Provider.LoadHistoryAsync(Key);
+            }
+            Provider.Changed += Ask;
+            try
+            {
+                await WaitForAsync(snapshot => Revision(snapshot) > before);
+            }
+            finally
+            {
+                Provider.Changed -= Ask;
             }
         }
+
+        /// <summary>Applies two reads, because the first can have started before this call.</summary>
+        public async Task ReloadAsync()
+        {
+            var target = Revision(await Provider.LoadAsync()) + 2;
+            await Provider.LoadHistoryAsync(Key, force: true).WaitAsync(StepTimeout);
+            await Provider.LoadHistoryAsync(Key, force: true).WaitAsync(StepTimeout);
+            await WaitForAsync(snapshot => Revision(snapshot) >= target);
+        }
+
+        private static long Revision(ChatDataSnapshot snapshot) => snapshot.HistoryRevisions?.GetValueOrDefault(Key) ?? 0;
         public async Task<string[]> RowsAsync() => (await Provider.LoadAsync()).Timelines[Key].Entries
             .Where(row => row.Kind is ChatTimelineItemKind.User or ChatTimelineItemKind.Assistant or ChatTimelineItemKind.ToolCall)
             .Select(row => row.Kind == ChatTimelineItemKind.ToolCall ? "[tool]" : row.Text).ToArray();
