@@ -616,6 +616,12 @@ public sealed partial class GatewayFixtureUiTests
             await WaitUiAsync(run, () => IsVisibleInTimeline(run, "saved hello reply"), "pre-reset saved reply stayed visible");
             await run.Gateway.PublishTimestampedChatAsync(sessionKey, "assistant", "saved hello reply", "final",
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "skewed-hello");
+            var drops = CountStaleRunDrops(run);
+            await run.Gateway.PublishTimestampedAgentAsync(sessionKey, "next-run", "lifecycle",
+                new { phase = "start" }, DateTimeOffset.UtcNow.AddSeconds(3).ToUnixTimeMilliseconds());
+            await run.WaitForAsync(
+                () => Task.FromResult(CountStaleRunDrops(run) > drops),
+                "client handled the repeated final's following start");
             await WaitPrimaryActionAsync(run, "Stop");
             var timeline = await CorrelationTimelineAsync(run);
             Assert.True(timeline.GetProperty("turnActive").GetBoolean());

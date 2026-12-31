@@ -8054,6 +8054,13 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             var duplicate = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "old-run");
             duplicate.Ts = before + 2;
             bridge.RaiseAgent(duplicate);
+            bridge.RaiseChat(new ChatMessageInfo
+            {
+                SessionKey = "main",
+                Role = "user",
+                Text = "hello",
+                Ts = DateTimeOffset.UtcNow.AddSeconds(1).ToUnixTimeMilliseconds(),
+            });
             var fallback = MakeAgentEvent("lifecycle", """{"phase":"fallback_step"}""", runId: "old-run");
             fallback.Ts = DateTimeOffset.UtcNow.AddSeconds(2).ToUnixTimeMilliseconds();
             bridge.RaiseAgent(fallback);
@@ -8064,6 +8071,14 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             Assert.Contains(
                 GetQueuedMessages(snapshots[^1], "main"),
                 queued => queued.Text == "next");
+
+            var helloStart = MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "hello-run");
+            helloStart.Ts = before + 3;
+            var helloEnd = MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "hello-run");
+            helloEnd.Ts = before + 4;
+            bridge.RaiseAgent(helloStart);
+            bridge.RaiseAgent(helloEnd);
+            Assert.False(snapshots[^1].Timelines["main"].TurnActive);
         }
     }
 

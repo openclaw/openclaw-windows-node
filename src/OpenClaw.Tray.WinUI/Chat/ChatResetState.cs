@@ -362,6 +362,11 @@ internal sealed class ChatResetState
         return new(true, null, false, null);
     }
 
+    internal Func<string, bool>? IsRunRetired { get; set; }
+
+    private bool IsRetiredRun(string? runId) =>
+        runId is { Length: > 0 } && IsRunRetired?.Invoke(runId) == true;
+
     internal ChatResetAgentGate EvaluateAgentEvent(
         AgentEventInfo evt,
         string threadId)
@@ -404,6 +409,8 @@ internal sealed class ChatResetState
                 evt,
                 _lifecycleStartSequence + 1))
         {
+            if (IsRetiredRun(evt.RunId))
+                return new(true, false, null);
             StageOpenedTerminal(threadId, TerminalForRun(threadId, evt.RunId));
             OpenGate(threadId, evt);
             return new(false, false, evt);
@@ -742,6 +749,7 @@ internal sealed class ChatResetState
                     var candidate = pending[index];
                     if (candidate.Sequence > localSubmission.StartSequence &&
                         !string.IsNullOrEmpty(candidate.Event.RunId) &&
+                        !IsRetiredRun(candidate.Event.RunId) &&
                         acceptedRuns.Contains(candidate.Event.RunId))
                     {
                         selectedIndex = index;
@@ -755,7 +763,8 @@ internal sealed class ChatResetState
                 for (var index = pending.Count - 1; index >= 0; index--)
                 {
                     if (pending[index].Sequence >
-                        localSubmission.StartSequence)
+                        localSubmission.StartSequence &&
+                        !IsRetiredRun(pending[index].Event.RunId))
                     {
                         selectedIndex = index;
                         break;
@@ -779,6 +788,8 @@ internal sealed class ChatResetState
         for (var index = 0; index < pending.Count; index++)
         {
             var start = pending[index];
+            if (IsRetiredRun(start.Event.RunId))
+                continue;
             if (acceptedRunId is not null)
             {
                 if (!string.Equals(

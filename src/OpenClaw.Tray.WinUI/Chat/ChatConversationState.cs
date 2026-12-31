@@ -30,6 +30,7 @@ internal sealed class ChatConversationState
     {
         _status = status;
         _presentation = new ChatPresentationState(lastChatState, seedModels);
+        _reset.IsRunRetired = runId => _lifecycle.IsRetiredCancelledRun(runId);
     }
 
     internal bool IsResponseSuppressed
@@ -3067,8 +3068,7 @@ internal sealed class ChatConversationState
         return timeline.Entries.Any(entry =>
             entry.Kind == ChatTimelineItemKind.Assistant && entry.Text == text &&
             metadata.TryGetValue(entry.Id, out var existing) &&
-            (entry.IsBackgroundFinal && existing.BackgroundFinalRunId == runId &&
-                 string.IsNullOrEmpty(existing.GatewayMessageId) && existing.OpenClawSeq is null ||
+            (entry.IsBackgroundFinal && existing.BackgroundFinalRunId == runId ||
              includeCompleted && existing.LiveRunId == runId &&
                  (entry.Presentation ?? existing.Presentation) is not { Phase: "commentary" } and not { StopReason: "toolUse" }) &&
             ChatAssistantContentProjector.HasSameMedia(existing.AssistantContent, content));
