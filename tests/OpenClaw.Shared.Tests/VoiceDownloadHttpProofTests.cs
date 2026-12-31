@@ -734,9 +734,13 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var otherRoot = Path.Combine(Path.GetTempPath(), "oc-piper-other-" + Guid.NewGuid().ToString("N"));
         var other = new PiperVoiceManager(otherRoot, NullLogger.Instance);
         var installed = other.GetVoiceDirectory("proof-voice");
-        Directory.CreateDirectory(Path.Combine(installed, "espeak-ng-data"));
-        await File.WriteAllBytesAsync(Path.Combine(installed, "proof-voice.onnx"), [1]);
-        await File.WriteAllTextAsync(Path.Combine(installed, "tokens.txt"), "t");
+        var packed = Path.Combine(_root, "voice-src", "proof-voice");
+        foreach (var file in Directory.EnumerateFiles(packed, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(installed, Path.GetRelativePath(packed, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _server.OnRequest = (_, _, ct) => hold.Task.WaitAsync(ct);
         var manager = new PiperVoiceManager(_root, NullLogger.Instance);
@@ -744,13 +748,12 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         var download = manager.DownloadVoiceAsync("proof-voice", cancellationToken: caller.Token);
         try
         {
-            var seen = DateTime.UtcNow + StepTimeout;
-            while (_server.Requests < 1 && DateTime.UtcNow < seen)
-                await Task.Delay(20);
+            await _server.WaitForRequestAsync(download);
             Assert.Equal(1, _server.Requests);
             Assert.Throws<InvalidOperationException>(() => manager.DeleteVoice("proof-voice"));
             Assert.True(other.DeleteVoice("proof-voice"));
             Assert.False(Directory.Exists(installed));
+            Trace("piper same-directory delete refused; other directory removed");
         }
         finally
         {
