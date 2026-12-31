@@ -121,6 +121,7 @@ public sealed class NativeGatewaySetupUxContractTests
             ["pt-br"] = "{0} min",
             ["zh-cn"] = "{0} 分钟",
             ["zh-tw"] = "{0} 分鐘",
+            ["hu-hu"] = "{0} perc",
         };
         var root = TestRepositoryPaths.GetRepositoryRoot();
         var strings = Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Strings");
