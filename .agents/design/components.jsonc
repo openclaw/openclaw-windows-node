@@ -350,7 +350,7 @@
     },
     {
       "name": "ChartLegendItem",
-      "note": "Atom, standalone. Pages/Usage/UsageUi.cs:210 LegendItem: 10x10 swatch, radius 2, 6-DIP gap, 12-DIP secondary label and semibold value. No interaction. Always include the label/value so palette hue is not the only signal. Synthetic values only; choose the same categorical brush as the corresponding data mark.",
+      "note": "Atom, standalone. Synthetic preview example, not a native helper. Natively, Pages/Usage/UsageSections.cs:320 UsageContributorsSection.ContributorRow draws a 10x10, radius-2 swatch with the label and value in each contributor row's native Expander header; the value moves below the label in narrow layouts. This preview: 10x10 swatch, radius 2, 6-DIP gap, 12-DIP secondary label and semibold value. No interaction. Always include the label/value so palette hue is not the only signal. Synthetic values only; choose the same categorical brush as the corresponding data mark.",
       "props": { "label": "Provider A", "value": "60%" },
       "root": {
         "id": "legend-item", "el": "div",
@@ -2277,7 +2277,7 @@
     },
     {
       "name": "UsageBreakdown",
-      "note": "Molecule, standalone. Pages/Usage/UsageUi.cs StackedBar/LegendItem composition: shared ProportionBar plus labeled ChartLegendItems. Actual contributor shares render only when known (UsageSections.cs); empty/missing is not fabricated as zero. Synthetic 60/40 provider example, not native contributor-row interaction. Color never carries the values alone. No hover/pressed target; this is not the stock determinate ProgressBar.",
+      "note": "Molecule, standalone. Synthetic preview composition of ProportionBar plus labeled ChartLegendItems, not a native Usage helper. Natively, Pages/Usage/UsageSections.cs:380 UsageContributorsSection renders UsageUi.StackedBar only when contributor shares are known, above separate ContributorRow expanders whose headers carry each contributor's swatch, label and value; empty/missing is not fabricated as zero. Synthetic 60/40 provider example, not native contributor-row interaction. Color never carries the values alone. No hover/pressed target; this is not the stock determinate ProgressBar.",
       "root": {
         "id": "usage-breakdown", "el": "section", "attrs": { "aria-label": "Example provider shares: Provider A 60 percent, Provider B 40 percent" },
         "layout": { "mode": "vertical", "gap": "3", "padding": "4", "width": "fill" },

@@ -70,7 +70,7 @@ public sealed class WorkerCacheProcessTests(Xunit.Abstractions.ITestOutputHelper
             Assert.False(worker.HasExited);
             using (var exclusive = CreateFileW(@"\\?\" + image, 0x80010000, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero))
             {
-                Assert.False(exclusive.IsInvalid);
+                Assert.False(exclusive.IsInvalid, $"Exclusive open of the worker image failed (Windows error {Marshal.GetLastWin32Error()}).");
                 var delete = 1;
                 Assert.False(SetFileInformationByHandle(exclusive, 4, ref delete, 4));
                 Assert.Equal(5, Marshal.GetLastWin32Error());
@@ -103,10 +103,16 @@ public sealed class WorkerCacheProcessTests(Xunit.Abstractions.ITestOutputHelper
             {
                 if (!worker.HasExited)
                 {
-                    Assert.Equal(started, worker.StartTime);
-                    Assert.Equal(image, worker.MainModule!.FileName, ignoreCase: true);
-                    worker.Kill();
-                    await worker.WaitForExitAsync();
+                    // After Kill, Windows can briefly refuse to delete the worker files, and that error hides
+                    // the real failure. Closing stdin ends the worker without that delay.
+                    worker.StandardInput.Close();
+                    if (!worker.WaitForExit(TimeSpan.FromSeconds(15)))
+                    {
+                        Assert.Equal(started, worker.StartTime);
+                        Assert.Equal(image, worker.MainModule!.FileName, ignoreCase: true);
+                        worker.Kill();
+                        await worker.WaitForExitAsync();
+                    }
                 }
                 worker.Dispose();
             }

@@ -3,8 +3,9 @@
 // Qualification (LocalInferenceEligibility) answers "can this model run here"; this policy
 // answers "should it be shown as a choice", so an explicit request for a model that is not
 // listed is still evaluated on its own merits. Every model that qualifies stays listed; the
-// policy only picks which Inkling 2 Mini quantization a PC lists. The model already
-// configured on the PC is always kept, so a picker always shows the user's real choice.
+// policy only picks which Inkling 2 Mini quantization and which Qwen4 quantization a PC
+// lists. The model already configured on the PC is always kept, so a picker always shows
+// the user's real choice.
 // Usage:
 //   IReadOnlyList<LocalInferencePlan> offered =
 //       LocalInferenceOfferPolicy.Apply(hardware, qualifyingPlans, configuredModelId);
@@ -35,12 +36,32 @@ internal static class LocalInferenceOfferPolicy
         bool largerInklingListed = listLargerInkling && qualifying.Any(
             plan => IsModel(plan, LocalModelCatalog.Inkling2MiniQ4KXlModelId));
 
+        // One Qwen4 choice per PC: the 24 GB quantization is listed only where the
+        // Q4_K_M recipe does not qualify. Like the larger Inkling, it passes the 32 GB RTX
+        // Spark's fit-test without really fitting, so it is not listed there.
+        bool listSmallerQwen4 = listLargerInkling && !qualifying.Any(
+            plan => IsModel(plan, LocalModelCatalog.Qwen4_35BModelId));
+
         return qualifying
             .Where(plan => IsModel(plan, configuredModelId) || IsModel(plan, defaultModelId) ||
-                (IsModel(plan, LocalModelCatalog.Inkling2MiniQ4KXlModelId)
-                    ? listLargerInkling
-                    : !IsModel(plan, LocalModelCatalog.Inkling2MiniIq3XxsModelId) || !largerInklingListed))
+                IsListed(plan, listLargerInkling, largerInklingListed, listSmallerQwen4))
             .ToArray();
+    }
+
+    private static bool IsListed(
+        LocalInferencePlan plan,
+        bool listLargerInkling,
+        bool largerInklingListed,
+        bool listSmallerQwen4)
+    {
+        if (IsModel(plan, LocalModelCatalog.Inkling2MiniQ4KXlModelId))
+            return listLargerInkling;
+        if (IsModel(plan, LocalModelCatalog.Inkling2MiniIq3XxsModelId))
+            return !largerInklingListed;
+        if (IsModel(plan, LocalModelCatalog.Qwen4_35B_Iq4XsModelId))
+            return listSmallerQwen4;
+        // The full-context Qwen4 recipe is listed only where it is the default.
+        return !IsModel(plan, LocalModelCatalog.Qwen4_35B_UnslothModelId);
     }
 
     private static bool IsSharedMemory32GbSparkOnly(HostHardwareInfo hardware) =>

@@ -24,18 +24,30 @@ public sealed class LocalManagedInferenceProfileTests
     [Fact]
     public void LargeGpu_PrefersExistingQwenProfile()
     {
+        // A 96 GiB x64 GPU gets the unsloth Qwen4 recipe, and that is not explained as a step down.
         var result = LocalInferenceEligibility.Evaluate(Hardware(96, disk: 100));
-        Assert.Equal(LocalModelCatalog.Default.Id, result.Plan!.Model.Id);
+        Assert.Equal(LocalModelCatalog.Qwen4_35B_UnslothModelId, result.Plan!.Model.Id);
         Assert.Equal("llama.cpp", result.Plan.Runtime.Family);
         Assert.Null(LocalInferenceProfileRecommendation.From(result));
     }
 
-    [Fact]
-    public void BusyGpu_DoesNotDowngradeProfile()
+    // Total and free MiB as CUDA reports them. The first three are idle cards.
+    [Theory]
+    [InlineData(8_187, 7_107, LocalModelCatalog.Bonsai2ModelId)]
+    [InlineData(15_352, 14_250, LocalModelCatalog.Inkling2MiniIq3XxsModelId)]
+    [InlineData(23_028, 21_501, LocalModelCatalog.Inkling2MiniQ4KXlModelId)]
+    [InlineData(8_192, 1_024, LocalModelCatalog.Bonsai2ModelId)]
+    public void DiscreteGpu_IsNeverBusyAndKeepsItsProfile(long totalMiB, long freeMiB, string expectedModel)
     {
-        var result = LocalInferenceEligibility.Evaluate(Hardware(8, freeVram: 1));
-        Assert.Equal(LocalInferenceEligibilityStatus.EligibleButBusy, result.Status);
-        Assert.Equal(LocalModelCatalog.Bonsai2ModelId, result.Plan!.Model.Id);
+        var hardware = Hardware(8, ram: 64, disk: 100);
+        hardware = hardware with
+        {
+            Gpus = [hardware.Gpus[0] with { GpuVisibleMemoryBytes = totalMiB << 20, FreeGpuVisibleMemoryBytes = freeMiB << 20 }],
+        };
+        var result = LocalInferenceEligibility.Evaluate(hardware);
+        Assert.Equal(expectedModel, result.Plan!.Model.Id);
+        Assert.True(result.RequiredFreeMemoryBytes > result.AvailableFreeMemoryBytes);
+        Assert.Equal(LocalInferenceEligibilityStatus.Eligible, result.Status);
     }
 
     [Theory]

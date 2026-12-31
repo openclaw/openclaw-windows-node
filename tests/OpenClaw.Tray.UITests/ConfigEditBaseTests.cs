@@ -2,12 +2,14 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using OpenClaw.Shared;
 using OpenClawTray.Controls;
 using OpenClawTray.Pages;
+using static OpenClaw.Tray.UITests.TestSupport;
 
 namespace OpenClaw.Tray.UITests;
 
@@ -320,6 +322,69 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Theory]
+    [InlineData("talk.realtime", "Instructions", "Model",
+        """{"talk":{"realtime":{"instructions":"Speak slowly.\n\nNever read links aloud.","model":"demo"}}}""")]
+    [InlineData("talk.realtime", "Instructions", "Model",
+        """{"talk":{"realtime":{"instructions":"Speak slowly.\r\n\r\nNever read links aloud.","model":"demo"}}}""")]
+    [InlineData("channels.telegram.groups", "System Prompt", "Agent Id",
+        """{"channels":{"telegram":{"groups":{"-1001":{"topics":{"7":{"systemPrompt":"Speak slowly.\n\nNever read links aloud.","agentId":"demo"}}}}}}}""")]
+    public async Task TextWithLineBreaksIsShownWholeAndSavedWithTheSameLineBreaks(
+        string section, string label, string otherLabel, string config)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{
+                      "talk":{"type":"object","properties":{"realtime":{"type":"object","properties":{
+                        "instructions":{"type":"string"},"model":{"type":"string"}}}}},
+                      "channels":{"type":"object","properties":{"telegram":{"type":"object","properties":{
+                        "groups":{"type":"object","additionalProperties":{"type":"object"}}}}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                using var response = JsonDocument.Parse($$"""{"hash":"h","parsed":{{config}}}""");
+                page.UpdateConfig(response.RootElement);
+                await ShowDetail(page, section, section.Split('.').Aggregate(
+                    response.RootElement.GetProperty("parsed"), (element, name) => element.GetProperty(name)));
+
+                async Task<TextBox> FindBox(string header)
+                {
+                    Detail(page).UpdateLayout();
+                    await ui.YieldToRenderAsync();
+                    return TestSupport.FindDescendants<TextBox>(Detail(page)).Single(box => Equals(box.Header, header));
+                }
+
+                async Task EditAndSave(TextBox box, string from, string to)
+                {
+                    box.Text = box.Text.Replace(from, to, StringComparison.Ordinal);
+                    await TestSupport.WaitForRenderedConditionAsync(
+                        () => Pending(page).Values.OfType<string>().Any(value => value.Contains(to, StringComparison.Ordinal)),
+                        "the edited field to be staged");
+                    await Save(page);
+                    config = config.Replace(from, to, StringComparison.Ordinal);
+                    using var expected = JsonDocument.Parse(config);
+                    var sent = gateway.Patches[^1].Config;
+                    Assert.True(JsonElement.DeepEquals(expected.RootElement, sent), sent.GetRawText());
+                }
+
+                var text = await FindBox(label);
+                Assert.Equal("Speak slowly.\n\nNever read links aloud.", text.Text.ReplaceLineEndings("\n"));
+                Assert.Empty(Pending(page));
+                await EditAndSave(await FindBox(otherLabel), "demo", "other");
+                await EditAndSave(await FindBox(label), "slowly", "clearly");
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
     [Fact]
     public async Task RemovingAnIdKeyedEntryFromAListWithAHiddenTokenSavesWithoutAPush()
     {
@@ -355,6 +420,120 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
                 ui.Container.Children.Clear();
             }
         });
+    }
+
+    [Theory]
+    [InlineData("""{"primary":"demo/one","fallbacks":["demo/two","demo/three"]}""")]
+    [InlineData("""{"name":"demo/one","private_key":"__OPENCLAW_REDACTED__"}""")]
+    [InlineData("\"demo/one\"")]
+    public async Task ASettingThatCanBeTextOrAnObjectIsSavedTheWayItWasStored(string stored)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowTextOrObjectSetting(page, stored);
+                var shown = ShownText(page, "model");
+                Assert.Empty(Pending(page));
+
+                var box = FieldBox(page, "model");
+                box.Text = box.Text.Replace("demo/one", "demo/new", StringComparison.Ordinal);
+                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the edited field to be staged");
+                await Save(page);
+
+                var sent = Assert.Single(gateway.Patches).Config.GetProperty("a").GetProperty("model");
+                using var expected = JsonDocument.Parse(stored.Replace("demo/one", "demo/new", StringComparison.Ordinal));
+                Assert.True(JsonElement.DeepEquals(expected.RootElement, sent), sent.GetRawText());
+                using var value = JsonDocument.Parse(stored);
+                Assert.Equal(value.RootElement.ValueKind == JsonValueKind.Object ? Indented(value.RootElement) : "demo/one", shown);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("demo/plain")]
+    [InlineData("")]
+    public async Task PlainOrEmptyTextTypedOverAStoredObjectIsSavedAsThatText(string typed)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowTextOrObjectSetting(page, """{"primary":"demo/one","fallbacks":["demo/two"]}""");
+                FieldBox(page, "model").Text = typed;
+                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the text to be staged");
+                await Save(page);
+
+                using var expected = JsonDocument.Parse($$$"""{"a":{"model":"{{{typed}}}"}}""");
+                var sent = Assert.Single(gateway.Patches).Config;
+                Assert.True(JsonElement.DeepEquals(expected.RootElement, sent), sent.GetRawText());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(TextOrObject, "{\"primary\":\"demo/new\" ", "Invalid JSON: ")]
+    [InlineData(TextOrObject, "\"demo/plain", "Invalid JSON: ")]
+    [InlineData(TextOrObject, "[1, 2]", "Must be a JSON object.")]
+    [InlineData("""{"anyOf":[{"type":"boolean"},{"type":"object"}]}""", "demo/plain", "Invalid JSON: ")]
+    [InlineData("""{"anyOf":[false,{"type":"object"}]}""", "demo/plain", "Invalid JSON: ")]
+    [InlineData("""{"type":"object"}""", "demo/plain", "Invalid JSON: ")]
+    [InlineData("""{"type":"object"}""", "", "Invalid JSON: ")]
+    public async Task TextThatIsNotAValidValueForAStoredObjectBlocksTheSave(string modelSchema, string typed, string error)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowTextOrObjectSetting(page, """{"primary":"demo/one","fallbacks":["demo/two"]}""", modelSchema);
+                var editor = Assert.Single(Detail(page).Children.OfType<SchemaConfigEditor>());
+
+                FieldBox(page, "note").Text = "valid edit";
+                FieldBox(page, "model").Text = typed;
+                await WaitForRenderedConditionAsync(() => editor.GetChanges().Count == 2, "both edits to be checked");
+
+                Assert.StartsWith(error, Assert.Contains("model", editor.GetValidationErrors()));
+                Assert.Equal(["a.note"], Pending(page).Keys.Cast<string>());
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private const string TextOrObject = """{"anyOf":[{"type":"string"},{"type":"object","properties":{"primary":{"type":"string"}}}]}""";
+
+    private async Task<ConfigSaveGatewayProxy> ShowTextOrObjectSetting(ConfigPage page, string stored, string modelSchema = TextOrObject)
+    {
+        UnlockEditing(page);
+        var gateway = UseGateway(page);
+        using var schema = JsonDocument.Parse("""
+            {"type":"object","properties":{"a":{"type":"object","properties":{"note":{"type":"string"},"model":SCHEMA}}}}
+            """.Replace("SCHEMA", modelSchema, StringComparison.Ordinal));
+        page.UpdateConfigSchema(schema.RootElement);
+        using var response = JsonDocument.Parse("""{"hash":"h","parsed":{"a":{"model":STORED}}}""".Replace("STORED", stored, StringComparison.Ordinal));
+        page.UpdateConfig(response.RootElement);
+        await ShowDetail(page, "a", response.RootElement.GetProperty("parsed").GetProperty("a"));
+        Detail(page).UpdateLayout();
+        await ui.YieldToRenderAsync();
+        return gateway;
     }
 
     [Fact]
@@ -546,6 +725,255 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
         });
     }
 
+    [Theory]
+    [InlineData("a.providers", "https://alpha.example.test", "https://edited.example.test")]
+    [InlineData("a.mappings", "/first", "/edited")]
+    [InlineData("a.note", "stored note", "edited note")]
+    public async Task JsonBoxesShowTheWholeStoredValueAndASaveChangesOnlyTheEditedField(
+        string field, string stored, string edited)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                var gateway = UseGateway(page);
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{"a":{"type":"object","properties":{
+                      "providers":{"type":"object"},
+                      "mappings":{"type":"array","items":{"type":"object"}},
+                      "note":{"type":"string"}}}}}
+                    """);
+                page.UpdateConfigSchema(schema.RootElement);
+                const string config = """
+                    {"a":{
+                      "providers":{
+                        "alpha":{"baseUrl":"https://alpha.example.test","apiKey":"__OPENCLAW_REDACTED__","models":[{"id":"m1"},{"id":"m2"}]},
+                        "beta":{"baseUrl":"https://beta.example.test","apiKey":"__OPENCLAW_REDACTED__"}},
+                      "mappings":[
+                        {"id":"one","path":"/first","token":"__OPENCLAW_REDACTED__"},
+                        {"id":"two","path":"/second","token":"__OPENCLAW_REDACTED__"}],
+                      "note":"stored note"},
+                     "b":{"untouched":[1,2]}}
+                    """;
+                using var response = JsonDocument.Parse($$"""{"hash":"h","parsed":{{config}}}""");
+                page.UpdateConfig(response.RootElement);
+                var section = response.RootElement.GetProperty("parsed").GetProperty("a");
+                await ShowDetail(page, "a", section);
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+
+                Assert.Equal(Indented(section.GetProperty("providers")), ShownText(page, "providers"));
+                Assert.Equal(Indented(section.GetProperty("mappings")), ShownText(page, "mappings"));
+                Assert.Empty(Pending(page));
+                Assert.Empty(Assert.Single(Detail(page).Children.OfType<SchemaConfigEditor>()).GetValidationErrors());
+
+                var box = FieldBox(page, field["a.".Length..]);
+                box.Text = box.Text.Replace(stored, edited, StringComparison.Ordinal);
+                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the edited field to be staged");
+                Assert.Equal([field], Pending(page).Keys.Cast<string>());
+                await Save(page);
+
+                var patch = Assert.Single(gateway.Patches);
+                using var expected = JsonDocument.Parse(config.Replace(stored, edited, StringComparison.Ordinal));
+                Assert.True(JsonElement.DeepEquals(expected.RootElement, patch.Config), patch.Config.GetRawText());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task AReadOnlyListStaysWholeAfterAnotherFieldInItsSectionIsEdited()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                UnlockEditing(page);
+                UseGateway(page);
+                using var schema = JsonDocument.Parse("""{"type":"object","properties":{"a":{"type":"object"}}}""");
+                page.UpdateConfigSchema(schema.RootElement);
+                using var config = JsonDocument.Parse("""{"hash":"h","parsed":{"a":{"note":"old","list":[{"id":"m1"},{"id":"m2"}]}}}""");
+                page.UpdateConfig(config.RootElement);
+                await ShowDetail(page, "a", config.RootElement.GetProperty("parsed").GetProperty("a"));
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+
+                FindDescendants<TextBox>(Detail(page)).Single(box => !box.IsReadOnly).Text = "new";
+                await WaitForRenderedConditionAsync(() => Pending(page).Count > 0, "the edited field to be staged");
+                page.UpdateConfig(config.RootElement);
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+
+                var list = FindDescendants<TextBox>(Detail(page)).Single(box => box.IsReadOnly);
+                using var shown = JsonDocument.Parse(list.Text);
+                Assert.Equal(["m1", "m2"], shown.RootElement.EnumerateArray().Select(entry => entry.GetProperty("id").GetString()));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private static TextBox FieldBox(ConfigPage page, string field)
+    {
+        var control = FindDescendants<FrameworkElement>(Detail(page))
+            .Single(element => AutomationProperties.GetAutomationId(element) == $"ConfigField:{field}");
+        return control as TextBox ?? Assert.Single(FindDescendants<TextBox>(control));
+    }
+
+    private static string ShownText(ConfigPage page, string field) => FieldBox(page, field).Text.ReplaceLineEndings("\n");
+
+    private static string Indented(JsonElement value) =>
+        JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }).ReplaceLineEndings("\n");
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARefusedPlaceholderInOneFieldDoesNotBlockTheNextSave(bool otherEditIsAlreadyPending)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowSecretSettings(page);
+                PasswordBox Secret() => FindDescendants<PasswordBox>(Detail(page)).Single();
+                async Task EditNote()
+                {
+                    FieldBox(page, "note").Text = "edited";
+                    await WaitForRenderedConditionAsync(() => Pending(page).Contains("a.note"), "the other edit to be staged");
+                }
+
+                Secret().Password = "***";
+                await WaitForRenderedConditionAsync(() => Pending(page).Contains("a.apiKey"), "the placeholder to be staged");
+                if (otherEditIsAlreadyPending) await EditNote();
+
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+                Assert.Contains("a.apiKey", Assert.IsType<InfoBar>(page.FindName("StatusInfoBar")).Message, StringComparison.Ordinal);
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+                Assert.Empty(Secret().Password);
+                if (!otherEditIsAlreadyPending) await EditNote();
+                Assert.Equal(["a.note"], Pending(page).Keys.Cast<string>());
+                Assert.Equal("edited", ShownText(page, "note"));
+
+                await Save(page);
+                using var expected = JsonDocument.Parse(SecretSettings.Replace("stored", "edited", StringComparison.Ordinal));
+                var sent = Assert.Single(gateway.Patches).Config;
+                Assert.True(JsonElement.DeepEquals(expected.RootElement, sent), sent.GetRawText());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task ARefusedPlaceholderInsideAJsonBoxKeepsWhatWasTyped()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowSecretSettings(page);
+                var box = FieldBox(page, "providers");
+                box.Text = box.Text.Replace("__OPENCLAW_REDACTED__", "***", StringComparison.Ordinal)
+                    .Replace("https://old.example.test", "https://new.example.test", StringComparison.Ordinal);
+                var typed = box.Text.ReplaceLineEndings("\n");
+                await WaitForRenderedConditionAsync(() => Pending(page).Count == 1, "the edit to be staged");
+
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+                Assert.Equal(["a.providers"], Pending(page).Keys.Cast<string>());
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+                Assert.Equal(typed, ShownText(page, "providers"));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task ARefusedPlaceholderInAJsonBoxKeepsARealSecretTypedInItsOwnField()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowSecretSettings(page);
+                using var config = JsonDocument.Parse(SecretSettings);
+                var section = config.RootElement.GetProperty("a");
+                const string path = "a.providers.demo.apiKey";
+
+                async Task TypeSecret(string value)
+                {
+                    await ShowDetail(page, "a.providers", section.GetProperty("providers"));
+                    Detail(page).UpdateLayout();
+                    await ui.YieldToRenderAsync();
+                    FindDescendants<PasswordBox>(Detail(page)).Single().Password = value;
+                    await WaitForRenderedConditionAsync(() => Equals(Pending(page)[path], value), "the secret to be staged");
+                }
+
+                await TypeSecret("first-secret");
+                await ShowDetail(page, "a", section);
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+                var box = FieldBox(page, "providers");
+                box.Text = box.Text.Replace("first-secret", "***", StringComparison.Ordinal);
+                await WaitForRenderedConditionAsync(() => Pending(page).Contains("a.providers"), "the JSON edit to be staged");
+                await TypeSecret("second-secret");
+
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+                Assert.Contains(path, Assert.IsType<InfoBar>(page.FindName("StatusInfoBar")).Message, StringComparison.Ordinal);
+                Assert.Equal("second-secret", Pending(page)[path]);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private const string SecretSettings = """
+        {"a":{"apiKey":"__OPENCLAW_REDACTED__","note":"stored",
+          "providers":{"demo":{"apiKey":"__OPENCLAW_REDACTED__","baseUrl":"https://old.example.test"}}}}
+        """;
+
+    private async Task<ConfigSaveGatewayProxy> ShowSecretSettings(ConfigPage page)
+    {
+        UnlockEditing(page);
+        var gateway = UseGateway(page);
+        using var schema = JsonDocument.Parse("""
+            {"type":"object","properties":{"a":{"type":"object","properties":{
+              "apiKey":{"type":"string"},"note":{"type":"string"},"providers":{"type":"object"}}}}}
+            """);
+        page.UpdateConfigSchema(schema.RootElement);
+        using var response = JsonDocument.Parse($$"""{"hash":"h","parsed":{{SecretSettings}}}""");
+        page.UpdateConfig(response.RootElement);
+        await ShowDetail(page, "a", response.RootElement.GetProperty("parsed").GetProperty("a"));
+        Detail(page).UpdateLayout();
+        await ui.YieldToRenderAsync();
+        return gateway;
+    }
     private static void ClearSaveBase(ConfigPage page)
     {
         var field = typeof(ConfigPage).GetField("_editSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)!;

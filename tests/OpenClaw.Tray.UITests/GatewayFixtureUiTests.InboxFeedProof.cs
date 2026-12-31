@@ -15,6 +15,41 @@ public sealed partial class GatewayFixtureUiTests
 
     [GatewayFixtureUiFact]
     [Trait("Category", "GatewayFixture")]
+    public async Task InboxFeed_LiveSystemAndPluginRequestsReachTheSoleOperatorAndOpenDashboardHome()
+    {
+        await WithAppAsync(async run =>
+        {
+            await OpenInboxFeedPageAsync(run, "Approvals");
+            foreach (var method in new[] { "exec.approval.list", "plugin.approval.list", "openclaw.approval.list" })
+                Assert.Equal("ok", (await run.Gateway.WaitForCompletedRequestAsync(method)).Outcome);
+            await WaitUiAsync(run, () => InboxFeedVisibleId(run, "WorkspaceNotificationsEmpty") is not null,
+                "initial empty approval inventory");
+            var listReads = run.Gateway.Requests.Count(r => r.Method.EndsWith(".approval.list", StringComparison.Ordinal));
+            await run.Gateway.PublishInboxDashboardApprovalAsync("openclaw");
+            await OpenInboxApprovalsBellAsync(run);
+            var system = await ExpandInboxFeedRowAsync(run, "Approval needed, Fixture configuration");
+            var review = await InboxFeedButtonAsync(run, system, "Open Dashboard");
+            CaptureInboxFeed(run, "inbox-system-agent.png", system);
+            Invoke(review);
+            await WaitForDashboardLaunchesAsync(run, 1, "configuration review handoff");
+            await WaitUiAsync(run, () => InboxFeedVisibleId(run, "WorkspaceNotificationsOpenPage") is null, "Dashboard closes the bell");
+
+            await OpenInboxFeedPageAsync(run, "Approvals");
+            await run.Gateway.PublishInboxDashboardApprovalAsync("plugin");
+            var plugin = await ExpandInboxFeedRowAsync(run, "Plugin approval needed, Fixture plugin");
+            review = await InboxFeedButtonAsync(run, plugin, "Open Dashboard");
+            CaptureInboxFeed(run, "inbox-plugin.png", plugin);
+            Invoke(review);
+            await WaitForDashboardLaunchesAsync(run, 2, "plugin review handoff");
+            AssertDashboardLaunchRoutes(run, (DashboardOutcome.Opened, ""), (DashboardOutcome.Opened, ""));
+            Assert.Equal("Approvals 2", InboxFeedVisibleId(run, "WorkspaceNotificationsTabApprovals")?.Current.Name);
+            Assert.Equal(listReads, run.Gateway.Requests.Count(r => r.Method.EndsWith(".approval.list", StringComparison.Ordinal)));
+            Assert.DoesNotContain(run.Gateway.Requests, r => r.Method.EndsWith(".approval.resolve", StringComparison.Ordinal));
+        }, scenario: GatewayScenario.CreateInboxFeed(adminWithoutApprovalsScope: true));
+    }
+
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
     public async Task InboxFeed_LiveApprovalIsRedactedOnPageAndBellRoutesToChatAndExpiresLocally()
     {
         await WithAppAsync(async run =>
@@ -37,10 +72,7 @@ public sealed partial class GatewayFixtureUiTests
                 "native approval countdown advances without another producer event");
             CaptureInboxFeed(run, "inbox-feed-approval-page.png", pageRow);
 
-            await run.InvokeAsync("app.navigate", new { page = "chat" });
-            Invoke(await WaitForElementByIdAsync(run, "WorkspaceNotifications", "Inbox bell"));
-            await WaitUiAsync(run, () => InboxFeedVisibleId(run, "WorkspaceNotificationsOpenPage") is not null, "Inbox bell open");
-            Invoke(InboxFeedVisibleId(run, "WorkspaceNotificationsTabApprovals")!);
+            await OpenInboxApprovalsBellAsync(run);
             var bellRow = await ExpandInboxFeedRowAsync(run, "Command approval needed,");
             await AssertInboxFeedCommandAsync(run, bellRow, "curl https://example.test/run?token=*** ; echo fixture-end");
             Assert.Equal("Approvals 1", InboxFeedVisibleId(run, "WorkspaceNotificationsTabApprovals")!.Current.Name);
@@ -167,6 +199,16 @@ public sealed partial class GatewayFixtureUiTests
             releaseHandshake = null;
             release?.Invoke();
         });
+    }
+
+    private static async Task OpenInboxApprovalsBellAsync(GatewayFixtureRun run)
+    {
+        await run.InvokeAsync("app.navigate", new { page = "chat" });
+        Invoke(await WaitForElementByIdAsync(run, "WorkspaceNotifications", "Inbox bell"));
+        AutomationElement? tab = null;
+        await WaitUiAsync(run, () => InboxFeedVisibleId(run, "WorkspaceNotificationsOpenPage") is not null &&
+            (tab = InboxFeedVisibleId(run, "WorkspaceNotificationsTabApprovals")) is not null, "Inbox bell open");
+        Invoke(tab!);
     }
 
     private static async Task OpenInboxFeedPageAsync(GatewayFixtureRun run, string tab)

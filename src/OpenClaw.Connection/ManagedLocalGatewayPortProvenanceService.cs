@@ -47,7 +47,10 @@ internal readonly record struct WslRelayTrustResult(bool IsTrusted, string? Deta
     public static WslRelayTrustResult Rejected(string detail) => new(false, detail);
 }
 
-internal sealed class WindowsManagedLocalGatewayPortPlatform : IManagedLocalGatewayPortPlatform
+internal sealed class WindowsManagedLocalGatewayPortPlatform(
+    IOpenClawLogger logger,
+    ISessionEndingSignal? sessionEnding,
+    Func<ProcessStartInfo, Process?> startProcess) : IManagedLocalGatewayPortPlatform
 {
     public WindowsTcpListenerSnapshotResult CaptureListeners() =>
         WindowsTcpListenerSnapshot.Capture();
@@ -92,12 +95,21 @@ internal sealed class WindowsManagedLocalGatewayPortPlatform : IManagedLocalGate
         }
     }
 
+    private Process? StartUnlessSessionEnding(ProcessStartInfo info)
+    {
+        if (sessionEnding?.IsSessionEnding != true)
+            return startProcess(info);
+
+        logger.Warn($"[GatewayPort] Skipping {Path.GetFileName(info.FileName)} because Windows is ending the session.");
+        return null;
+    }
+
     public bool IsExpectedWslGatewayListening(string distroName, int port)
     {
         try
         {
             var probe = CreateExpectedWslGatewayProbe(distroName, port);
-            using var process = Process.Start(probe.StartInfo);
+            using var process = StartUnlessSessionEnding(probe.StartInfo);
             if (process is null)
                 return false;
             process.StandardInput.Write(probe.StandardInput);
@@ -210,7 +222,7 @@ internal sealed class WindowsManagedLocalGatewayPortPlatform : IManagedLocalGate
         }
     }
 
-    private static async Task<(bool Success, string? Output)> RunSchtasks(
+    private async Task<(bool Success, string? Output)> RunSchtasks(
         IReadOnlyList<string> arguments,
         CancellationToken cancellationToken)
     {
@@ -228,7 +240,7 @@ internal sealed class WindowsManagedLocalGatewayPortPlatform : IManagedLocalGate
             foreach (var argument in arguments)
                 psi.ArgumentList.Add(argument);
 
-            process = Process.Start(psi);
+            process = StartUnlessSessionEnding(psi);
             if (process is null)
                 return (false, null);
 
@@ -290,7 +302,13 @@ public sealed class ManagedLocalGatewayPortProvenanceService
     }
 
     public ManagedLocalGatewayPortProvenanceService(IOpenClawLogger logger)
-        : this(new WindowsManagedLocalGatewayPortPlatform(), logger)
+        : this(logger, null)
+    {
+    }
+
+    /// <summary>Pass the host's live signal to pause new probe processes during Windows session end.</summary>
+    public ManagedLocalGatewayPortProvenanceService(IOpenClawLogger logger, ISessionEndingSignal? sessionEnding)
+        : this(new WindowsManagedLocalGatewayPortPlatform(logger, sessionEnding, Process.Start), logger)
     {
     }
 

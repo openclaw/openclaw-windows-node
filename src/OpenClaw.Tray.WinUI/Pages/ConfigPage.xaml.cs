@@ -752,6 +752,22 @@ public sealed partial class ConfigPage : Page
                     InfoBarSeverity.Warning);
                 return;
             }
+            var blockedPath = ConfigEditorModel.FindPlaceholderReplacement(saveBase.Root, plan.Updated);
+            if (blockedPath != null)
+            {
+                // Only a placeholder typed in the field itself is dropped; JSON object and list edits keep what was typed.
+                if (_pendingChanges.GetValueOrDefault(blockedPath) is string typed && ConfigEditorModel.IsLegacyPlaceholder(typed))
+                {
+                    _pendingChanges.Remove(blockedPath);
+                    _draftOrigins.Remove(blockedPath);
+                    RenderTree();
+                }
+                ShowStatus(
+                    L("ConfigPage_StatusSaveFailedTitle"),
+                    Lf("ConfigPage_StatusSaveBlockedSentinelFormat", blockedPath),
+                    InfoBarSeverity.Error);
+                return;
+            }
             var result = await client.PatchConfigDetailedAsync(
                 plan.Updated, saveBase.BaseHash, replacePaths: plan.ReplacePaths, requireReplacePaths: plan.RemovesId);
             if (!result.Ok)

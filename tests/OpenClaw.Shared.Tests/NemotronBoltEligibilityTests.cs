@@ -126,6 +126,17 @@ public class NemotronBoltEligibilityTests
         Assert.True(result.CanOffer);
     }
 
+    [Fact]
+    public void BusySpark_IsNotReplacedByADiscreteGpuWithLessFreeMemory()
+    {
+        var hardware = Hardware(20 * GiB, null);
+        hardware = hardware with { Gpus = [new GpuInfo(GpuVendor.Nvidia, "NVIDIA RTX 4090", 24 * GiB, GiB,
+            CudaMajorVersion: 13, StableId: "GPU-4090"), hardware.Gpus[0]] };
+        var result = LocalInferenceEligibility.EvaluateInstalled(hardware, LocalModelCatalog.Inkling2MiniQ4KXlModelId);
+        Assert.Equal("GPU-spark", result.SelectedGpu!.StableId);
+        Assert.Equal(LocalInferenceEligibilityStatus.EligibleButBusy, result.Status);
+    }
+
     private static HostHardwareInfo Hardware(long? free, long? commit, string name = "NVIDIA RTX Spark N1X") =>
         new(RuntimeArchitecture.Arm64, 48 * GiB, 32 * GiB,
             [new GpuInfo(GpuVendor.Nvidia, name, 48 * GiB, free, CudaMajorVersion: 13, StableId: "GPU-spark")], false)

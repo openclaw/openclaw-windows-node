@@ -13,7 +13,10 @@ Reopening an incomplete native Local AI setup uses this Companion profile's save
 Gateway ownership to offer **Recover and use Local AI**, including pending
 configuration writes not yet reflected in runtime status. Recovery preserves the
 healthy managed listener and uses the existing exact-model verification and
-conditional configuration guards, rather than reinstalling it.
+conditional configuration guards, rather than reinstalling it. An automatic
+publication whose reply was lost needs no Setup visit after a restart: while the
+Gateway still shows exactly that route, the reconnect restores its listener on
+the same port and settles it by inference, without another write.
 
 An existing provider without matching saved ownership remains unmanaged by this
 profile. Setup explains how to reopen the original Companion profile and reconnect
@@ -1267,7 +1270,7 @@ install, migrate receipts, start inference, select a default or grant consent.
 
 The row distinguishes checking, eligible but absent (**Set up Local AI**),
 installed/stopped (**Start and use**), healthy (**Use this model**), damaged
-(**Repair Local AI**), busy GPU, unknown facts, unsupported hardware and an
+(**Repair Local AI**), busy GPU (RTX Spark only), unknown facts, unsupported hardware and an
 unsupported Gateway. A loaded managed model's own GPU allocation is not treated
 as another workload. Installed, healthy, reachable and Gateway-verified are
 separate facts.

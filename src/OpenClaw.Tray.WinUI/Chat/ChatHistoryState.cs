@@ -261,15 +261,41 @@ internal sealed class ChatHistoryState
          history?.OpenClawSeq is { } historySeq &&
          liveSeq != historySeq);
 
+    // A Gateway artifact keeps its id when its reference is sanitized differently, as a managed URL's query can be.
+    private static bool IsSameMedia(ChatMediaContentInfo shown, ChatMediaContentInfo fetched) =>
+        shown.HasSameContent(fetched) ||
+        shown.ArtifactId is { Length: > 0 } artifactId &&
+        string.Equals(artifactId, fetched.ArtifactId, StringComparison.Ordinal) &&
+        string.Equals(shown.AgentId, fetched.AgentId, StringComparison.Ordinal);
+
     internal static (ChatTimelineState Timeline, Dictionary<string, ChatEntryMetadata> Metadata)
         PrependOlderPage(ChatHistoryRebuildPlan plan, ChatTimelineState prior,
             IReadOnlyDictionary<string, ChatEntryMetadata> priorMetadata)
     {
         var known = priorMetadata.Values.Where(value => !string.IsNullOrEmpty(value.GatewayMessageId))
             .Select(value => value.GatewayMessageId!).ToHashSet(StringComparer.Ordinal);
-        var entries = ImmutableList.CreateBuilder<ChatTimelineItem>();
+        // A streamed reply learns its transcript id only on its presentation, and its saved time differs. Saved speech
+        // is merged into the reply's message in history but arrives live as its own message, so the media its turn
+        // already shows runs from the reply's first row to the next prompt or turn-starting notice.
+        var presented = new Dictionary<(string MessageId, ChatTranscriptPosition Position), List<ChatMediaContentInfo>>();
+        for (var index = 0; index < prior.Entries.Count; index++)
+        {
+            var loadedEntry = prior.Entries[index];
+            var loadedMetadata = priorMetadata.GetValueOrDefault(loadedEntry.Id);
+            if (loadedEntry.Kind != ChatTimelineItemKind.Assistant ||
+                (loadedMetadata?.Presentation?.MessageId ?? loadedEntry.Presentation?.MessageId) is not { Length: > 0 } presentedId ||
+                TranscriptPosition(loadedEntry, loadedMetadata) is not { } presentedAt ||
+                presented.ContainsKey((presentedId, presentedAt)))
+                continue;
+            presented[(presentedId, presentedAt)] = prior.Entries.Skip(index)
+                .TakeWhile(entry => entry.Kind != ChatTimelineItemKind.User && !entry.StartsTurn)
+                .SelectMany(entry => priorMetadata.GetValueOrDefault(entry.Id)?.AssistantContent?.Media ?? [])
+                .Select(media => media.Reference).ToList();
+        }
+        var page = new List<(ChatTimelineItem? Entry, ChatTranscriptPosition? Position)>();
         var metadata = new Dictionary<string, ChatEntryMetadata>(priorMetadata);
         var reunitedTools = new HashSet<string>(StringComparer.Ordinal);
+        var updatedTools = new Dictionary<string, ChatTimelineItem>(StringComparer.Ordinal);
         var nextId = prior.NextId;
         foreach (var entry in plan.Timeline.Entries)
         {
@@ -287,14 +313,37 @@ internal sealed class ChatHistoryState
                         IdentityStrength: entry.ToolIdentityStrength, RunId: runId,
                         HandoffInput: entry.HandoffInput, InputDetails: entry.ToolInputDetails,
                         ParentCallId: entry.ToolParentCallId, ActivityFacts: entry.ToolActivityFacts));
-                entries.Add(KeepToolResultFacts(enriched.Entries.Single(), entry));
-                reunitedTools.Add(current.Id);
+                var reunited = KeepToolResultFacts(enriched.Entries.Single(), entry);
+                // A card belongs at its invocation: the earlier of its saved and fetched same-source positions.
+                var savedAt = TranscriptPosition(current, priorMetadata.GetValueOrDefault(current.Id));
+                var fetchedAt = TranscriptPosition(entry, detail);
+                if (savedAt is not null && fetchedAt is not null && savedAt.Source == fetchedAt.Source &&
+                    savedAt.RawSeq <= fetchedAt.RawSeq)
+                {
+                    updatedTools[current.Id] = reunited;
+                    page.Add((null, fetchedAt));
+                }
+                else
+                {
+                    page.Add((reunited, fetchedAt));
+                    reunitedTools.Add(current.Id);
+                }
                 if (detail is not null &&
                     (detail.HandoffStartTimestampMs is not null || detail.HandoffStartFromProducer))
                 {
                     var liveMetadata = metadata.GetValueOrDefault(current.Id) ?? new(null, null);
                     metadata[current.Id] = liveMetadata.MergeHandoffTimingFrom(detail);
                 }
+                continue;
+            }
+            // The loaded reply stays where it is; its fetched copy only marks where the rest of the page belongs.
+            // Media saved into the message after it streamed, such as speech, is still added unless its turn shows it.
+            if (entry.Kind == ChatTimelineItemKind.Assistant && detail?.GatewayMessageId is { Length: > 0 } fetchedId &&
+                TranscriptPosition(entry, detail) is { } fetchedPosition &&
+                presented.TryGetValue((fetchedId, fetchedPosition), out var shownMedia) &&
+                (detail.AssistantContent?.Media ?? []).All(media => shownMedia.Any(shown => IsSameMedia(shown, media.Reference))))
+            {
+                page.Add((null, fetchedPosition));
                 continue;
             }
             if (detail?.Timestamp is { } timestamp && prior.Entries.Any(existing =>
@@ -304,13 +353,65 @@ internal sealed class ChatHistoryState
                 !HasConflictingMessageIdentity(existingDetail, detail)))
                 continue;
             var id = $"e{nextId++}";
-            entries.Add(entry with { Id = id });
+            page.Add((entry with { Id = id }, TranscriptPosition(entry, detail)));
             if (detail is not null)
                 metadata[id] = detail;
         }
-        entries.AddRange(prior.Entries.Where(entry => !reunitedTools.Contains(entry.Id)));
+        var loaded = prior.Entries.Where(entry => !reunitedTools.Contains(entry.Id))
+            .Select(entry => (Entry: updatedTools.GetValueOrDefault(entry.Id, entry),
+                Position: TranscriptPosition(entry, priorMetadata.GetValueOrDefault(entry.Id)))).ToList();
         // A page is historical only. Preserve every active-run identity and live receipt.
-        return (prior with { Entries = entries.ToImmutable(), NextId = nextId }, metadata);
+        return (prior with { Entries = InsertOlderPageRows(loaded, page), NextId = nextId }, metadata);
+    }
+
+    // An older page normally precedes every loaded row, but rows retained across a same-session reset
+    // can be earlier in the transcript. Each fetched row follows loaded rows from the same source with a
+    // lower rawSeq; rows without a position stay with their page neighbours, or at the top as before.
+    // A page row without an entry marks where a card or reply that stayed in place was fetched; it only anchors.
+    private static ImmutableList<ChatTimelineItem> InsertOlderPageRows(
+        List<(ChatTimelineItem Entry, ChatTranscriptPosition? Position)> loaded,
+        List<(ChatTimelineItem? Entry, ChatTranscriptPosition? Position)> page)
+    {
+        var merged = ImmutableList.CreateBuilder<ChatTimelineItem>();
+        var leading = new List<ChatTimelineItem>();
+        var emitted = 0;
+        var scanned = 0;
+        string? scannedSource = null;
+        var anchored = false;
+        foreach (var (entry, position) in page)
+        {
+            if (position is not null)
+            {
+                // Rows an earlier scan skipped for this source have no position from it, so resume there.
+                if (position.Source != scannedSource)
+                    (scanned, scannedSource) = (emitted, position.Source);
+                var insertAt = emitted;
+                for (scanned = Math.Max(scanned, emitted); scanned < loaded.Count; scanned++)
+                {
+                    if (loaded[scanned].Position is not { } other || other.Source != position.Source)
+                        continue;
+                    if (other.RawSeq > position.RawSeq)
+                        break;
+                    insertAt = scanned + 1;
+                }
+                while (emitted < insertAt)
+                    merged.Add(loaded[emitted++].Entry);
+                merged.AddRange(leading);
+                leading.Clear();
+                anchored = true;
+            }
+            else if (!anchored)
+            {
+                leading.Add(entry!);
+                continue;
+            }
+            if (entry is not null)
+                merged.Add(entry);
+        }
+        merged.AddRange(leading);
+        while (emitted < loaded.Count)
+            merged.Add(loaded[emitted++].Entry);
+        return merged.ToImmutable();
     }
 
     internal static (
@@ -437,6 +538,7 @@ internal sealed class ChatHistoryState
         var entries = rebuilt.Entries.ToBuilder();
         var oldestHistorySequence = rebuiltMetadata.Values.Select(metadata => metadata.OpenClawSeq)
             .Where(sequence => sequence > 0).Min();
+        var windowStart = WindowStartPosition(rebuilt, rebuiltMetadata);
         var retainedOlderRows = new List<ChatTimelineItem>();
         var remappedEntryIds = new Dictionary<string, string>(StringComparer.Ordinal);
         var retainedPreambles = new HashSet<string>(StringComparer.Ordinal);
@@ -546,6 +648,27 @@ internal sealed class ChatHistoryState
                 ConsumeAnyTimestamp(
                     contentTimestamps,
                     ContentKey(entry.Kind, entry.Text));
+                continue;
+            }
+            // `seq` restarts after a reset row, so an earlier interval's row can reuse a current sequence.
+            if (windowStart is { } start && TranscriptPosition(entry, metadata) is { } position &&
+                position.Source == start.Source && position.RawSeq < start.RawSeq)
+            {
+                // A streamed reply learns its transcript id only on its presentation; the kept tail can repeat it.
+                if ((metadata?.Presentation?.MessageId ?? entry.Presentation?.MessageId) is { Length: > 0 } presentedId &&
+                    messageIds.TryGetValue(presentedId, out var presented) && presented.Kind == entry.Kind)
+                {
+                    remappedEntryIds[entry.Id] = presented.Id;
+                    PreserveMatchedUsage(presented, entry.Kind, metadata);
+                    PreserveTranscriptRun(presented, metadata);
+                    PreserveToolResultFacts(presented, entry);
+                    ConsumeAnyTimestamp(
+                        contentTimestamps,
+                        ContentKey(entry.Kind, entry.Text));
+                    continue;
+                }
+                if (!authoritative || hasEarlierHistory)
+                    retainedOlderRows.Add(ReserveEntry(entry, metadata));
                 continue;
             }
             if (metadata?.OpenClawSeq is { } sequence &&
@@ -752,6 +875,31 @@ internal sealed class ChatHistoryState
             ReconcilableAssistantId = Remap(rebuilt.ReconcilableAssistantId),
         }, metadata.Where(pair => ids.ContainsKey(pair.Key))
             .ToDictionary(pair => ids[pair.Key], pair => pair.Value, StringComparer.Ordinal));
+    }
+
+    private static ChatTranscriptPosition? TranscriptPosition(ChatTimelineItem entry, ChatEntryMetadata? metadata) =>
+        metadata?.Presentation?.TranscriptPosition ?? entry.Presentation?.TranscriptPosition;
+
+    // Gateway history pages begin with the kept tail before their reset row. Rows earlier in the
+    // transcript than that reset row (or, without one, the page's first row) are older history.
+    private static ChatTranscriptPosition? WindowStartPosition(
+        ChatTimelineState window,
+        IReadOnlyDictionary<string, ChatEntryMetadata> metadata)
+    {
+        ChatTranscriptPosition? reset = null;
+        ChatTranscriptPosition? first = null;
+        foreach (var entry in window.Entries)
+        {
+            metadata.TryGetValue(entry.Id, out var detail);
+            if (TranscriptPosition(entry, detail) is not { } position)
+                continue;
+            if (string.Equals(detail?.OpenClawKind, "reset", StringComparison.Ordinal) &&
+                (reset is null || position.Source == reset.Source && position.RawSeq > reset.RawSeq))
+                reset = position;
+            if (first is null || position.Source == first.Source && position.RawSeq < first.RawSeq)
+                first = position;
+        }
+        return reset ?? first;
     }
 
     internal static bool ShouldPreserveLiveEntryDuringAuthoritativeReload(

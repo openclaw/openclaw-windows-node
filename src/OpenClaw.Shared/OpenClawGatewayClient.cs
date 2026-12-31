@@ -2304,7 +2304,14 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         }
         finally
         {
-            _pendingRequests.TryRemove(pending.Handle);
+            // A reply or disconnect can claim the waiter before the send or wait exits.
+            // Observe its fault even if completion follows cleanup, without delaying the caller.
+            if (!_pendingRequests.TryRemove(pending.Handle) && !pending.Task.IsCompletedSuccessfully)
+                _ = pending.Task.ContinueWith(
+                    static task => { _ = task.Exception; },
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
         }
     }
 
@@ -5469,10 +5476,12 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
         var fallback = Object(message, "openclawStreamFallback");
         var sender = Object(message, "senderSession");
         var position = Object(metadata, "transcriptPosition");
-        var canonicalPosition = Identity(position, "source") is { Length: <= 128 } &&
+        ChatTranscriptPosition? transcriptPosition = Identity(position, "source") is { Length: <= 128 } positionSource &&
             position.TryGetProperty("rawSeq", out var rawSeq) && rawSeq.ValueKind == JsonValueKind.Number &&
             rawSeq.TryGetDouble(out var sequence) && sequence >= 0 && sequence <= 9007199254740991 &&
-            Math.Truncate(sequence) == sequence;
+            Math.Truncate(sequence) == sequence
+                ? new(positionSource, (long)sequence) : null;
+        var canonicalPosition = transcriptPosition is not null;
         var mirror = Identity(metadata, "mirrorOrigin");
         var role = Identity(message, "role")?.ToLowerInvariant();
         var persisted = Run(Identity(metadata, "idempotencyKey") ?? Identity(message, "idempotencyKey") ??
@@ -5548,7 +5557,8 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             LegacySkillNotice: legacySkillNotice,
             ModelFallback: role == "assistant" ? ReadModelFallbackNotice(deliveryMirror) : null,
             RunFailure: ReadRunFailureNotice(Object(message, "openclawRunError")),
-            PluginSteeringName: pluginSteeringName);
+            PluginSteeringName: pluginSteeringName,
+            TranscriptPosition: transcriptPosition);
     }
 
     private const string LegacySkillNoticeKeyPrefix = "skill-workshop-notice:";

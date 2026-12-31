@@ -135,12 +135,11 @@ internal sealed class ChatComposerViewModel : INotifyPropertyChanged, IDisposabl
     public ReactorSlashDisplayState SlashDisplay { get; private set; }
     public ChatComposerInputs? Inputs => _inputs;
     public ChatSessionModelCatalog? SessionModelCatalog => _sessionModelCatalog;
+    internal IReadOnlyList<ChatModelChoice>? ModelChoices => _inputs?.SessionModelCatalogEligible == true
+        ? _sessionModelCatalog?.Choices ?? []
+        : _inputs?.ModelChoices;
     public ThinkingProfile? ThinkingProfile => _inputs is { } inputs
-        ? ChatThinkingProfile.Resolve(
-            inputs.CurrentThread,
-            inputs.SessionModelCatalogEligible
-                ? _sessionModelCatalog?.Choices ?? []
-                : inputs.ModelChoices)
+        ? ChatThinkingProfile.Resolve(inputs.CurrentThread, ModelChoices)
         : null;
     public SandboxStatus SandboxStatus => _systemRunEnabled ? _sandboxAvailability : SandboxStatus.Disabled;
 

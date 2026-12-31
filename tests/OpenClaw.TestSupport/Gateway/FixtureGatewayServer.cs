@@ -97,7 +97,7 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     private int _deviceTokenRejections;
     private static readonly JsonElement EmptyParameters = JsonSerializer.SerializeToElement(new { });
     private sealed record ActiveConnection(WebSocket Socket, SemaphoreSlim SendLock, CancellationToken CancellationToken,
-        bool ChatOnlyAssistantText = false)
+        bool ChatOnlyAssistantText, bool InteractiveApprovals)
     {
         public int Borrowers { get; set; }
         public bool Retired { get; set; }
@@ -840,6 +840,25 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         finally { ReleaseConnections(targets); }
     }
 
+    /// <summary>Require Companion to be the sole recipient. All Inbox fixture scope sets authorize
+    /// review, but Gateway 2026.12.21 does not send these events to exec-only clients.</summary>
+    public async Task PublishInboxDashboardApprovalAsync(string prefix, CancellationToken cancellationToken = default)
+    {
+        var targets = AcquireConnections(onlyOpen: true);
+        try
+        {
+            if (targets.Length != 1)
+                throw new InvalidOperationException($"Expected one authenticated fixture connection, found {targets.Length}.");
+            if (!targets[0].InteractiveApprovals)
+                throw new InvalidOperationException($"No interactive operator advertising approvals for {prefix}.");
+            var payload = _scenario.CreateInboxDashboardApproval(prefix);
+            var name = $"{prefix}.approval.requested";
+            await PublishEventAsync(targets, new { type = "event", @event = name, payload }, cancellationToken);
+            lock (_sync) _events.Add(new GatewayFixtureEvent(name, 1));
+        }
+        finally { ReleaseConnections(targets); }
+    }
+
     /// <summary>Invalidates synthetic scheduler reads through the real top-level cron event.</summary>
     public Task PublishCronChangedAsync()
     {
@@ -1231,7 +1250,10 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                             lock (_sync)
                                 _authenticatedConnections[connectionId] =
                                     activeConnection = new ActiveConnection(socket, sendLock, connection.Token,
-                                        HasCapability(parameters, ChatOnlyAssistantTextCapability));
+                                        HasCapability(parameters, ChatOnlyAssistantTextCapability),
+                                        role == "operator" && parameters.TryGetProperty("client", out var client) &&
+                                        ReadString(client, "id") == "gateway-client" && ReadString(client, "mode") == "ui" &&
+                                        HasCapability(parameters, "approvals"));
                             Complete(requestIndex, "ok");
                             _handshake.TrySetResult();
                         }

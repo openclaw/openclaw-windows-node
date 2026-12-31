@@ -146,7 +146,7 @@ public sealed partial class GatewayScenario
         }.Concat(reads.Keys).Concat(setup is null ? [] : advertiseSetup
             ? SetupMethods : ["wizard.start", "wizard.next", "wizard.cancel", "logs.tail"])
             .Concat(cronJobs is null ? [] : inboxFeed is null ? CronMethods : ["cron.list", "cron.status", "cron.get", "cron.runs"])
-            .Concat(inboxFeed is null ? [] : ["exec.approval.list", "models.authStatus"])
+            .Concat(inboxFeed is null ? [] : ["exec.approval.list", "plugin.approval.list", "openclaw.approval.list", "models.authStatus"])
             .Concat(inboxFeed is not null && allowChatSend ? ["chat.send"] : [])
             .Concat(allowSessionMutations ? ["sessions.create", "sessions.patch", "sessions.delete", "sessions.reset"] : [])
             .Concat(hubMethods ?? [])
@@ -580,7 +580,8 @@ public sealed partial class GatewayScenario
                 methods = IsInteractive ? ReadMethods.Concat(InteractiveGatewayRuntime.Methods).Distinct().ToArray()
                     : _contextUsage is not null ? ReadMethods.Concat(["chat.send"]).ToArray() : ReadMethods,
                 events = _inboxFeed is not null
-                    ? new[] { "connect.challenge", "sessions.changed", "agent", "chat", "cron", "exec.approval.requested" }
+                    ? new[] { "connect.challenge", "sessions.changed", "agent", "chat", "cron", "exec.approval.requested",
+                        "plugin.approval.requested", "openclaw.approval.requested" }
                     : IsInteractive
                     ? new[] { "connect.challenge", "sessions.changed", "agent", "chat", "question.requested", "question.resolved", "exec.approval.requested", "exec.approval.resolved" }
                     : _contextUsage is not null ? new[] { "connect.challenge", "sessions.changed", "agent", "chat" }
@@ -661,7 +662,7 @@ public sealed partial class GatewayScenario
             return _boards.ListSessions(parameters);
         if (_inboxFeed is not null)
         {
-            if (method is "exec.approval.list" or "models.authStatus")
+            if (method is "exec.approval.list" or "plugin.approval.list" or "openclaw.approval.list" or "models.authStatus")
                 return _inboxFeed.Read(method, parameters);
             // operator.approvals is the upstream list-read scope, not permission to
             // turn this fixture into a decision server. No approval ID is issued here.

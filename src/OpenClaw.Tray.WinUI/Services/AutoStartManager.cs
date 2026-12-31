@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using OpenClaw.Shared;
 using OpenClawTray.Helpers;
 using System;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Windows.ApplicationModel;
 
@@ -36,23 +37,31 @@ public static class AutoStartManager
         if (PackageHelper.IsPackaged)
             return IsPackagedAutoStartEnabled();
 
-        return IsUnpackagedRegistrationPresent()
+        return IsUnpackagedRegistrationPresent() is not false
             || InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName);
     }
 
-    private static bool IsUnpackagedRegistrationPresent()
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(RegistryKey, false);
-            if (key?.GetValue(AppName) != null)
-                return true;
-        }
-        catch
-        {
-        }
+    // Unlike a name-only lookup, the strict executable check distinguishes our
+    // enabled logon task from a disabled task that still needs removal.
+    private static StartupTaskInspection InspectUnpackagedTask() =>
+        WindowsStartupTaskRegistration.InspectStrict(AppIdentity.StartupTaskName, Environment.ProcessPath);
 
-        return WindowsStartupTaskRegistration.Exists(AppIdentity.StartupTaskName);
+    private static bool? IsUnpackagedRegistrationPresent() =>
+        SetupStartupPolicy.ReadUnpackagedRegistration(InspectUnpackagedTask, QueryUnpackagedRunValue);
+
+    // An Off preference alone does not tell a newly opened Settings page that
+    // removal succeeded. Wait for any in-flight toggle before checking Windows.
+    internal static Func<Task<bool>>? GetRemovalCheck(SemaphoreSlim mutationGate)
+    {
+        if (AppIdentity.IsIsolated || GatewayFixtureIsolation.IsEnabled || PackageHelper.IsPackaged)
+            return null;
+
+        return async () =>
+        {
+            await mutationGate.WaitAsync();
+            try { return await IsAutoStartEnabledAsync(); }
+            finally { mutationGate.Release(); }
+        };
     }
 
     private static string StartupDirectory =>
@@ -140,9 +149,8 @@ public static class AutoStartManager
     /// <remarks>
     /// See <see cref="AutoStartReconciliation.ResolveAfterFailedChangeAsync"/> for the
     /// policy. Unpackaged builds read the registry, scheduled task and installer Startup
-    /// shortcut directly after a failed On. A failed Off keeps Off even when the shortcut,
-    /// Run key or task survived, so a later settings save cannot register a logon task;
-    /// later saves retry the removal and launch reconciliation retries the shortcut.
+    /// shortcut directly after a failed On. A failed Off keeps the requested Off
+    /// so later saves retry removal. Settings reports unconfirmed removal separately.
     /// </remarks>
     public static Task<bool> ResolveAutoStartAfterFailedChangeAsync(bool requested, Exception failure)
     {
@@ -153,16 +161,10 @@ public static class AutoStartManager
             return Task.FromResult(false);
 
         if (!PackageHelper.IsPackaged)
-            return Task.Run(() =>
-            {
-                var enabled = SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
-                    requested,
-                    IsUnpackagedRegistrationPresent,
-                    () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName));
-                if (!requested)
-                    Logger.Warn($"Keeping auto-start off; the next settings save retries startup cleanup and the next launch retries the installer shortcut: {failure.Message}");
-                return enabled;
-            });
+            return Task.Run(() => SetupStartupPolicy.ResolveUnpackagedAfterFailedChange(
+                requested,
+                IsUnpackagedRegistrationPresent,
+                () => InstallerStartupShortcut.Exists(StartupDirectory, AppIdentity.DisplayName)));
 
         return AutoStartReconciliation.ResolveAfterFailedChangeAsync(
             requested,
@@ -224,44 +226,44 @@ public static class AutoStartManager
         // Outside the legacy best-effort catch so fixture refusals cannot look successful.
         ThrowIfFixtureMutation();
 
+        if (!enable)
+        {
+            DeleteRunKey();
+            var taskName = AppIdentity.StartupTaskName;
+            AutoStartSettingsApplier.DisableUnpackaged(
+                () => WindowsStartupTaskRegistration.Unregister(taskName),
+                InspectUnpackagedTask,
+                QueryUnpackagedRunValue, StartupDirectory, AppIdentity.DisplayName);
+            Logger.Info("Auto-start disabled");
+            return;
+        }
+
         try
         {
-            if (enable)
-            {
-                var exePath = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
-                if (WindowsStartupTaskRegistration.Register(exePath, AppIdentity.StartupTaskName))
+            var exePath = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
+            AutoStartSettingsApplier.EnableUnpackaged(
+                () => WindowsStartupTaskRegistration.Register(exePath, AppIdentity.StartupTaskName),
+                DeleteRunKey,
+                () =>
                 {
-                    DeleteRunKey();
-                    Logger.Info("Auto-start enabled via scheduled task");
-                    return;
-                }
-
-                using var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
-                if (key == null)
-                {
-                    Logger.Warn($"Auto-start registry key unavailable: HKCU\\{RegistryKey}");
-                    return;
-                }
-
-                key.SetValue(AppName, WindowsStartupTaskRegistration.CreateBackgroundLaunchCommand(exePath));
-                Logger.Info("Auto-start enabled");
-            }
-            else
-            {
-                DeleteRunKey();
-                WindowsStartupTaskRegistration.Unregister(AppIdentity.StartupTaskName);
-                Logger.Info("Auto-start disabled");
-            }
+                    using var key = Registry.CurrentUser.CreateSubKey(RegistryKey, true);
+                    if (key == null)
+                        return false;
+                    key.SetValue(AppName, WindowsStartupTaskRegistration.CreateBackgroundLaunchCommand(exePath));
+                    return true;
+                });
+            Logger.Info("Auto-start enabled");
+        }
+        catch (AutoStartRefusedException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             Logger.Error($"Failed to set auto-start: {ex.Message}");
+            throw new AutoStartRefusedException(
+                "Windows could not enable auto-start. Retry Start with Windows.");
         }
-
-        // Outside the best-effort catch: a shortcut that remains still launches the app, so
-        // the failure reaches the caller, which keeps Off; later saves and launches retry it.
-        if (!enable)
-            InstallerStartupShortcut.Remove(StartupDirectory, AppIdentity.DisplayName);
     }
 
     private static bool IsPackagedAutoStartEnabled()
@@ -336,6 +338,18 @@ public static class AutoStartManager
             },
             state is StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy);
     }
+
+    private static int QueryUnpackagedRunValue()
+    {
+        // GetValue can return null on query errors. Ask for the status without reading value data.
+        const uint rrfRtAny = 0x0000ffff, rrfNoExpand = 0x10000000;
+        return RegGetValueW((nint)(int)RegistryHive.CurrentUser, RegistryKey, AppName,
+            rrfRtAny | rrfNoExpand, 0, 0, 0);
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int RegGetValueW(nint hkey, string subKey, string value, uint flags,
+        nint type, nint data, nint dataSize);
 
     private static void DeleteRunKey()
     {

@@ -502,19 +502,12 @@ gh workflow run promote-alpha-release.yml `
   -f alpha_tag=v2026.9.5-alpha.93 -f prepare=false
 ```
 
-Before preparing a release, a repository administrator must create the
-**stable-release** environment with required reviewers and administrator bypass
-disabled. Restrict its deployment branches to `main`. For normal reviewers,
-enable **Prevent self-review**. To let OpenClaw release managers publish without
-a separate reviewer, set the only required reviewer to
-`openclaw/release-managers-openclaw` (team ID `16590423`) and disable
-**Prevent self-review**. GitHub enforces team membership for approval; members
-may approve their own run, including through their authorized release agent.
-Other teams, individual reviewers, or additional reviewers cannot use this
-self-review exception. Missing or weaker protection fails before any tag is
-created.
-The existing `release-signing` environment is still used for Azure OIDC signing;
-it is not a substitute for this final acceptance approval.
+Keep **stable-release** restricted to `main` for the final promotion approval.
+Direct tags (including numeric corrections) publish under `release-signing`,
+which also authorizes Azure OIDC signing. Keep `openclaw/release-managers-openclaw`
+(team ID `16590423`) as the only required reviewer on both environments, with
+administrator bypass disabled. Do not remove the signing reviewers: direct
+stable publication depends on this gate.
 
 Rerun with `prepare=true` to authorize reservation and building:
 
@@ -943,7 +936,7 @@ unpublished `vX.Y.Z-alpha.N` tag and dispatches **Build and Test** on that tag
 with the release GitHub App token. A `GITHUB_TOKEN` dispatch would start no
 `workflow_run` follow-ups, so the completed alpha could not request its
 [Store Development flight](MICROSOFT_STORE.md#development-flight) publication.
-The full CI Gate and release-signing environment still gate publication.
+The full CI Gate and the `release-signing` approval still apply to alpha and beta tags.
 The release stays a public pre-release with `make_latest: false`.
 Existing 30-day alpha retention applies to its submission assets too.
 
@@ -1042,7 +1035,7 @@ The current Azure Artifact Signing resource is:
   `CN=OpenClaw Foundation, O=OpenClaw Foundation, L=Mill Valley, S=California, C=US`
 
 GitHub Actions authenticates with Azure through OIDC, not a stored client
-secret. The release job runs in the `release-signing` environment and requires:
+secret. Signing runs in the `release-signing` environment and requires:
 
 - `AZURE_CLIENT_ID`
 - `AZURE_TENANT_ID`
@@ -1056,7 +1049,7 @@ registration should have a federated credential for:
 
 On release tags and alpha promotion builds, `sign-cleanup-host` first builds the
 AnyCPU .NET Framework cleanup executable and signs it through the existing
-protected `release-signing` environment. The x64, ARM64 and Store/Dev MSIX build
+`release-signing` credential environment. The x64, ARM64 and Store/Dev MSIX build
 jobs download that same signed artifact before compiling SetupEngine.
 `OpenClawSignedCleanupHostPath` selects those bytes instead of rebuilding the
 helper through its project reference. Non-dev Release builds default to

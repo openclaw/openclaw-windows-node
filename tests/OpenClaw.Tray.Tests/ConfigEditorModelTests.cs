@@ -676,6 +676,170 @@ public class ConfigEditorModelTests
         Assert.Contains("if (plan.Conflicts.Count > 0)", source);
         Assert.Contains("if (plan.ShiftedRedactions.Count > 0)", source);
         Assert.Contains("requireReplacePaths: plan.RemovesId", source);
+        Assert.Contains("ConfigEditorModel.FindPlaceholderReplacement(saveBase.Root, plan.Updated)", source);
+        Assert.Contains("ConfigPage_StatusSaveBlockedSentinelFormat", source);
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_ReportsAMaskedSecretReplacedWithALegacyPlaceholder()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "channels": { "feishu": { "encryptKey": "__OPENCLAW_REDACTED__" } },
+          "gateway": { "mode": "local" }
+        }
+        """);
+        var updated = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?>
+            {
+                ["channels.feishu.encryptKey"] = "***",
+                ["gateway.mode"] = "remote",
+            });
+
+        Assert.Equal(
+            "channels.feishu.encryptKey",
+            ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_ReportsAMaskedSecretRefObjectReplacedWithALegacyPlaceholder()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "channels": {
+            "feishu": {
+              "appSecret": { "source": "env", "provider": "default", "id": "__OPENCLAW_REDACTED__" }
+            }
+          }
+        }
+        """);
+        var updated = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?> { ["channels.feishu.appSecret"] = "***" });
+
+        Assert.Equal(
+            "channels.feishu.appSecret",
+            ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_ReportsAMaskedSecretInsideAStagedJsonObject()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "models": {
+            "providers": {
+              "custom": { "apiKey": "__OPENCLAW_REDACTED__", "baseUrl": "https://api.example" }
+            }
+          }
+        }
+        """);
+        using var providers = JsonDocument.Parse("""
+        {
+          "custom": { "apiKey": "***", "baseUrl": "https://api.example" }
+        }
+        """);
+        var updated = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?> { ["models.providers"] = providers.RootElement.Clone() });
+
+        Assert.Equal(
+            "models.providers.custom.apiKey",
+            ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_ReportsAMovedMaskedModelReplacedWithALegacyPlaceholder()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "models": {
+            "providers": {
+              "custom": {
+                "models": [
+                  { "id": "a", "name": "A" },
+                  { "id": "b", "name": "B", "params": { "apiKey": "__OPENCLAW_REDACTED__" } }
+                ]
+              }
+            }
+          }
+        }
+        """);
+        using var providers = JsonDocument.Parse("""
+        {
+          "custom": {
+            "models": [
+              { "id": "b", "name": "B", "params": { "apiKey": "***" } },
+              { "id": "a", "name": "A" }
+            ]
+          }
+        }
+        """);
+        var updated = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?> { ["models.providers"] = providers.RootElement.Clone() });
+
+        Assert.Equal(
+            "models.providers.custom.models[0].params.apiKey",
+            ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_IgnoresASurvivingOrdinaryLiteralAfterDeletingAMaskedModel()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "models": {
+            "providers": {
+              "custom": {
+                "models": [
+                  { "id": "gone", "params": { "baseUrl": "__OPENCLAW_REDACTED__" } },
+                  { "id": "keep", "params": { "baseUrl": "***" } }
+                ]
+              }
+            }
+          }
+        }
+        """);
+        using var providers = JsonDocument.Parse("""
+        {
+          "custom": {
+            "models": [
+              { "id": "keep", "params": { "baseUrl": "***" } }
+            ]
+          }
+        }
+        """);
+        var updated = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?> { ["models.providers"] = providers.RootElement.Clone() });
+
+        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, updated));
+    }
+
+    [Fact]
+    public void FindPlaceholderReplacement_IgnoresUnchangedHiddenValuesAndOrdinaryFields()
+    {
+        using var document = JsonDocument.Parse("""
+        {
+          "channels": { "feishu": { "encryptKey": "__OPENCLAW_REDACTED__" } },
+          "gateway": { "mode": "local", "note": "visible" }
+        }
+        """);
+        var ordinary = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?>
+            {
+                ["gateway.mode"] = "remote",
+                ["gateway.note"] = "***",
+            });
+        var unchanged = ConfigEditorModel.ApplyChanges(
+            document.RootElement,
+            new Dictionary<string, object?> { ["channels.feishu.encryptKey"] = "__OPENCLAW_REDACTED__" });
+
+        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, ordinary));
+        Assert.Null(ConfigEditorModel.FindPlaceholderReplacement(document.RootElement, unchanged));
     }
 
     [Fact]

@@ -599,6 +599,11 @@ The health probe compares physical model paths; receipts and cleanup ownership
 remain logical. If resolution fails, rollback warns and keeps the replacement
 receipt rather than probing with the unresolved alias.
 
+When reconciliation can reuse the model but must replace the runtime,
+`AcquireLocalAiRuntimeStep` checks the existing 2 GiB runtime reserve on the
+volume containing `<LocalDataDir>\LocalAI` before installer cleanup or acquisition.
+It does not charge for the model again. A verified runtime skips this check.
+
 Runtime upgrades validate the installed executable against its recorded runtime
 release, not the current catalog release. A verified schema-3 model is migrated
 to the hub cache before reuse by the new runtime, without downloading it again.

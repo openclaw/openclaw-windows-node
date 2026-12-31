@@ -2625,8 +2625,10 @@ internal sealed class ChatConversationState
         ChatEntryMetadata existing,
         ChatEntryMetadata incoming) =>
         !HasConflictingPhysicalSession(existing, incoming) &&
-        ((!string.IsNullOrEmpty(incoming.GatewayMessageId) && incoming.GatewayMessageId == existing.GatewayMessageId) ||
-         (incoming.OpenClawSeq is not null && existing.OpenClawSeq == incoming.OpenClawSeq));
+        // Sequence numbers restart after a reset, so they only identify rows that lack a message ID.
+        (!string.IsNullOrEmpty(incoming.GatewayMessageId) && !string.IsNullOrEmpty(existing.GatewayMessageId)
+            ? incoming.GatewayMessageId == existing.GatewayMessageId
+            : incoming.OpenClawSeq is not null && existing.OpenClawSeq == incoming.OpenClawSeq);
 
     private static bool HasConflictingPhysicalSession(ChatEntryMetadata existing, ChatEntryMetadata incoming) =>
         existing.TranscriptSessionId is { } session && incoming.TranscriptSessionId is { } other && session != other;

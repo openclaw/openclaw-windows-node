@@ -2195,7 +2195,7 @@ Assert-NotContains -Text $releasePreparationJob -Unexpected "ci-gate" -Message "
 
 $releaseJob = Get-JobBlock "release"
 foreach ($token in @(
-        "needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix-bundle, ci-gate]",
+        "needs: [change-classification, metadata, reserve-msix-version, prepare-release-assets, build-msix, build-msix-bundle, ci-gate]",
         "needs.reserve-msix-version.result == 'success'",
         "needs.prepare-release-assets.result == 'success'",
         "needs.build-msix-bundle.result == 'success'",
@@ -2207,7 +2207,7 @@ foreach ($token in @(
     Assert-Contains -Text $releaseJob -Expected $token -Message "Tag release is missing '$token'."
 }
 $preparedAssetsDownload = Get-StepBlock -Text $releaseJob -Name 'Download prepared release assets'
-Assert-Contains -Text $preparedAssetsDownload -Expected 'name: openclaw-release-assets' -Message 'Publication must consume the prepared signed assets.'
+Assert-Contains -Text $preparedAssetsDownload -Expected 'artifact-ids: ${{ needs.prepare-release-assets.outputs.assets }}' -Message 'Publication must consume the prepared signed assets.'
 Assert-Contains -Text $preparedAssetsDownload -Expected 'path: .' -Message 'Prepared assets must retain the release action paths.'
 $msixX64Download = Get-StepBlock -Text $releaseJob -Name 'Download x64 signed Dev MSIX release artifact'
 $msixArm64Download = Get-StepBlock -Text $releaseJob -Name 'Download ARM64 signed Dev MSIX release artifact'
@@ -2217,8 +2217,8 @@ $msixUntrust = Get-StepBlock -Text $releaseJob -Name 'Remove trusted Dev MSIX ce
 foreach ($step in @($msixX64Download, $msixArm64Download, $msixTrust, $msixStage)) {
     Assert-NotContains -Text $step -Unexpected 'if:' -Message "Every tag release must publish signed Dev MSIX assets."
 }
-Assert-Contains -Text $msixX64Download -Expected 'name: openclaw-msix-dev-x64' -Message 'Tag releases must use the signed x64 Dev artifact.'
-Assert-Contains -Text $msixArm64Download -Expected 'name: openclaw-msix-dev-arm64' -Message 'Tag releases must use the signed ARM64 Dev artifact.'
+Assert-Contains -Text $msixX64Download -Expected 'artifact-ids: ${{ needs.build-msix.outputs.dev_x64 }}' -Message 'Tag releases must use the signed x64 Dev artifact.'
+Assert-Contains -Text $msixArm64Download -Expected 'artifact-ids: ${{ needs.build-msix.outputs.dev_arm64 }}' -Message 'Tag releases must use the signed ARM64 Dev artifact.'
 foreach ($step in @($msixX64Download, $msixArm64Download)) {
     Assert-NotContains -Text $step -Unexpected 'openclaw-msix-store-unsigned-' -Message 'Unsigned Store packages must stay workflow-only.'
 }
