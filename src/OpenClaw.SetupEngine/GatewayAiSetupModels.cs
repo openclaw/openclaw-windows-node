@@ -36,6 +36,28 @@ public enum GatewayAiSetupPhase
     Rejected, Uncertain, ClassicWizardRequired
 }
 
+/// <summary>Why reading the saved setup back could not settle an attempt that ended in a Gateway error.</summary>
+public enum GatewayAiSetupUnconfirmedReason
+{
+    /// <summary>The saved setup differs from the one read before the attempt.</summary>
+    SavedSetupChanged,
+    /// <summary>A model was configured before the attempt, so an unchanged saved setup proves nothing.</summary>
+    ModelAlreadyConfigured,
+}
+
+/// <summary>
+/// The attempt stays uncertain and must not be replayed. <see cref="Reason"/> is what a client presents
+/// in its own language; the message is an English diagnostic for logs.
+/// </summary>
+public sealed class GatewayAiSetupUnconfirmedException(GatewayAiSetupUnconfirmedReason reason)
+    : InvalidOperationException(reason == GatewayAiSetupUnconfirmedReason.SavedSetupChanged
+        ? "The saved AI setup changed during this attempt. Do not start another setup operation."
+        : "A model was already configured before this attempt, so the saved AI setup cannot confirm its outcome. " +
+          "Do not start another setup operation.")
+{
+    public GatewayAiSetupUnconfirmedReason Reason { get; } = reason;
+}
+
 public enum GatewayAiSetupChoiceKind { Candidate, ManualProvider, Auth, Prepare }
 
 public sealed record GatewayAiSetupChoice(GatewayAiSetupChoiceKind Kind, string Id, string Label, string? ModelRef = null);
