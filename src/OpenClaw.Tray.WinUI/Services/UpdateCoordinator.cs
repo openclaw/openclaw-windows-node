@@ -671,8 +671,6 @@ internal sealed class UpdateCoordinator(
                 downloadCancellation.Token);
             if (attempt.ResponseHeaderTimedOut)
                 throw new UpdateDownloadHeaderTimedOutException();
-            if (attempt.IndependentCancellation)
-                Logger.Error("Update download failed before the window or deadline canceled it.");
             if (!attempt.Installed)
                 TryCloseProgressDialog(progressDialog);
             return attempt.Installed;
