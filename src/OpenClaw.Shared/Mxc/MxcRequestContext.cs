@@ -10,6 +10,12 @@ public sealed record MxcRequestContext
     public required IReadOnlyList<MxcUserFolder> UserFolders { get; init; }
     public required IReadOnlyList<string> ProtectedPaths { get; init; }
     public IReadOnlyList<string> ExecutorPrivatePaths { get; init; } = [];
+    /// <summary>
+    /// Trusted platform runtime namespaces. Non-selected namespaces are private; the
+    /// namespace containing owned scratch retains its existing managed-upload policy.
+    /// These paths are metadata, never caller grants or exceptions to protected paths.
+    /// </summary>
+    public IReadOnlyList<string> PlatformRuntimeNamespaces { get; init; } = [];
 
     public static MxcRequestContext Capture(string settingsDirectory)
     {

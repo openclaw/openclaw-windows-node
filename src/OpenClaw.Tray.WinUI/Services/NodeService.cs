@@ -678,7 +678,10 @@ public sealed class NodeService : IDisposable, IAsyncDisposable
             GetOrProbeMxcAvailability,
             _logger,
             contextProvider: () => MxcWindowsRequestContext.Capture(settingsDirectory),
-            fileWorker: new OpenClaw.Shared.FileTransfer.InstalledFileWorkerResolver(typeof(NodeService).Assembly));
+            fileWorker: new OpenClaw.Shared.FileTransfer.InstalledFileWorkerResolver(typeof(NodeService).Assembly))
+        {
+            PlatformScratchRootProvider = MxcWindowsRequestContext.GetPackagedScratchRoot,
+        };
         return new MxcCommandRunner(_sandboxExecutor);
     }
 

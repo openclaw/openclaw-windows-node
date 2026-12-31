@@ -95,7 +95,9 @@ public static class MxcRequestBuilder
             .Select(ProtectedBoundary).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         // Unlike immutable sensitive roots, this namespace has executor-issued child grants.
         // Caller data still vetoes the entire logical/physical namespace independently.
-        var privateDenies = MxcPhysicalPaths.ProtectedPaths(context.ExecutorPrivatePaths,
+        var otherNamespaces = context.PlatformRuntimeNamespaces.Select(Normalize)
+            .Where(path => !Within(scratch, path)).ToArray();
+        var privateDenies = MxcPhysicalPaths.ProtectedPaths(context.ExecutorPrivatePaths.Concat(otherNamespaces),
                 readPhysicalMetadata ?? MxcFolderAdmission.ReadMetadata)
             .Select(ProtectedBoundary).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var ro = new List<string>();
@@ -110,7 +112,9 @@ public static class MxcRequestBuilder
             if (folder.Access is not null && folder.Error is not null)
                 throw new NotSupportedException(
                     $"{string.Join(", ", folder.KnownFolders)} {folder.Path}: {folder.Error} Review Node Sandbox settings and retry.");
-            if (folder.Access is not null && privateDenies.Any(p => Within(Normalize(folder.Path), p)))
+            if (folder.Access is not null && privateDenies.Any(p => Within(Normalize(folder.Path), p)) &&
+                (folder.Access != SandboxFolderAccess.NoAccess ||
+                    !otherNamespaces.Any(p => Within(Normalize(folder.Path), p))))
                 throw new NotSupportedException("Executor runtime folders are private and cannot be overridden in Node Sandbox settings.");
             if (folder.Access == SandboxFolderAccess.NoAccess)
                 userDenies.Add(Normalize(folder.Path));
