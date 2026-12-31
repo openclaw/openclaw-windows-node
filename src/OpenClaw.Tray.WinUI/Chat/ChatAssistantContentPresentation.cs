@@ -92,7 +92,9 @@ internal static class ChatAssistantContentProjector
             var previous = existing.Media[index];
             var next = incoming.Media[index];
             // Inline bytes resolve locally, so they always replace a legacy reference.
+            // A legacy file reference can never be downloaded, so the Gateway's attachment replaces it too.
             if (previous.Kind == next.Kind
+                && next.Kind != ChatMediaContentKind.File
                 && previous.Reference.Source == ChatMediaContentSource.LegacyDirective
                 && next.Reference.Source == ChatMediaContentSource.Structured
                 && string.IsNullOrEmpty(next.Reference.InlineDataUrl)
