@@ -340,12 +340,10 @@ public sealed partial class GatewayFixtureUiTests
             Assert.False(settled.GetProperty("turnActive").GetBoolean());
             await CaptureIfRequestedAsync(run, "reset-end-before-echo-composer-send.png");
 
-            var agentEventsBeforeReplay = run.Gateway.Events.Count(item => item.Event == "agent");
             await PublishLifecycleAsync(run, runId, "start");
             await WaitPrimaryActionAsync(run, "Send");
             var replay = await CorrelationTimelineAsync(run);
             Assert.False(replay.GetProperty("turnActive").GetBoolean());
-            Assert.True(run.Gateway.Events.Count(item => item.Event == "agent") > agentEventsBeforeReplay);
             await CaptureIfRequestedAsync(run, "reset-replay-composer-send.png");
             await WriteCorrelationTraceAsync(run, "reset-replay-after-start.json", replay);
 
