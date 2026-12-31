@@ -486,14 +486,17 @@ public sealed class GatewayAiSetupClientTests
         Assert.Equal(["wizard.next"], GatewayServerMethodAdvertisement.Parse(Json("""{"features":{"methods":["wizard.next",42,"wizard.next",""]}}""")));
     }
 
-    [Fact]
-    public async Task PreparedModel_RequiresExplicitSelection_ThenActivatesExactServerModel()
+    [Theory]
+    [InlineData("""{"done":true,"status":"done","preparedModelRef":"demo/local"}""")]
+    [InlineData("""{"done":true,"status":"done","preparedModelRef":"demo/local","modelActivation":{"modelRef":"demo/local"}}""")]
+    public async Task PreparedModel_RequiresExplicitSelection_ThenActivatesExactServerModel(string payload)
     {
         var (client, transport) = await CreateAsync();
         client.SelectPrepareOption("demo-install");
         await client.StartSelectedAsync();
-        transport.Replies.Enqueue(Json("""{"done":true,"status":"done","preparedModelRef":"demo/local"}"""));
+        transport.Replies.Enqueue(Json(payload));
         await client.RefreshAsync();
+        Assert.Null(client.SessionId);
         Assert.DoesNotContain(transport.Calls, c => c.Method == "openclaw.setup.activate.start");
         client.SelectPreparedModel();
         await client.StartSelectedAsync();
