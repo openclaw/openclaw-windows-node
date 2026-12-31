@@ -742,6 +742,8 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
             File.Copy(file, target);
         }
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleaned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SingleFlightDownload.TestOnlyAfterCleanup = cleaned;
         _server.OnRequest = (_, _, ct) => hold.Task.WaitAsync(ct);
         var manager = new PiperVoiceManager(_root, NullLogger.Instance);
         using var caller = new CancellationTokenSource();
@@ -757,11 +759,22 @@ public sealed class VoiceDownloadHttpProofTests : IAsyncLifetime
         }
         finally
         {
-            hold.TrySetResult();
             caller.Cancel();
-            try { await download; } catch (OperationCanceledException) { }
-            if (Directory.Exists(otherRoot))
-                Directory.Delete(otherRoot, recursive: true);
+            try
+            {
+                await download.WaitAsync(StepTimeout);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            finally
+            {
+                await cleaned.Task.WaitAsync(StepTimeout);
+                hold.TrySetResult();
+                SingleFlightDownload.TestOnlyAfterCleanup = null;
+                if (Directory.Exists(otherRoot))
+                    Directory.Delete(otherRoot, recursive: true);
+            }
         }
     }
 
