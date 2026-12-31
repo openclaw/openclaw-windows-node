@@ -207,8 +207,15 @@ public static class GatewayRecordEditing
             string.Equals(leftUri.Fragment, rightUri.Fragment, StringComparison.Ordinal);
     }
 
-    private static bool IsStandardLoopbackAlias(string host)
+    /// <summary>
+    /// True for <c>localhost</c>, <c>127.0.0.1</c>, and <c>::1</c>, including a
+    /// bracketed IPv6 host and a trailing DNS dot. Other loopback addresses stay distinct.
+    /// </summary>
+    public static bool IsStandardLoopbackAlias(string? host)
     {
+        if (string.IsNullOrWhiteSpace(host))
+            return false;
+
         var normalized = NormalizeHost(host);
         return string.Equals(normalized, "localhost", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(normalized, "127.0.0.1", StringComparison.Ordinal) ||

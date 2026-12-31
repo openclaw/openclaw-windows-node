@@ -175,10 +175,11 @@ public sealed class SetupWizardRunner
 
         var isManagedLocalGateway =
             GatewayHostAccessClassifier.Classify(record).CanControlWslGateway;
-        var identityPath = registry.GetIdentityDirectory(record.Id);
+        string identityPath;
         string? storedDeviceToken;
         try
         {
+            identityPath = LegacyStartupDeviceToken.SelectIdentityDirectory(registry, record.Id, record.Url);
             storedDeviceToken = DeviceIdentity.TryReadStoredDeviceToken(
                 identityPath,
                 new SetupOpenClawLogger(_ctx.Logger));

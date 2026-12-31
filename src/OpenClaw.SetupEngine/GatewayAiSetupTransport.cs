@@ -50,7 +50,7 @@ public sealed class GatewayAiSetupTransport(
         var borrowed = record.NativePackageFamilyName is not null
             ? await manager.RequireNativeSetupClientAsync(record, ct, allowRuntimeStart: !readOnlyRequests)
             : manager.ConcreteOperatorClient ?? throw new InvalidOperationException("The Gateway connection owner is unavailable.");
-        var identity = registry.GetIdentityDirectory(gatewayId);
+        var identity = LegacyStartupDeviceToken.SelectIdentityDirectory(registry, gatewayId, record.Url);
         GatewayAiSetupRoute? admitted = null;
         GatewayAiSetupRoute CaptureRoute()
         {

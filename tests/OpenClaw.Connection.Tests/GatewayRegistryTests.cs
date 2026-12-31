@@ -369,6 +369,7 @@ public class GatewayRegistryTests : IDisposable
 
         Assert.NotNull(found);
         Assert.Equal("gw-local", found.Id);
+        Assert.Equal("gw-local", _registry.FindByUrl("ws://[::1]:18789")!.Id);
     }
 
     [Fact]
