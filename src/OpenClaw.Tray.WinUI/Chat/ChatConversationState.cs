@@ -2789,7 +2789,9 @@ internal sealed class ChatConversationState
                 isTerminal &&
                 string.IsNullOrWhiteSpace(message.RunId) &&
                 activeRunId is null &&
-                GetOrCreateTimelineLocked(threadId).TurnActive)
+                GetOrCreateTimelineLocked(threadId).TurnActive &&
+                message.Ts is long finalTimestamp &&
+                _reset.IsPreResetTimestamp(threadId, finalTimestamp))
             {
                 backgroundFinal = true;
             }
