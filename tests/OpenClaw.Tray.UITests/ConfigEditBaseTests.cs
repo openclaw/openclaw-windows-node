@@ -834,6 +834,146 @@ public sealed class ConfigEditBaseTests(UIThreadFixture ui)
 
     private static string Indented(JsonElement value) =>
         JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }).ReplaceLineEndings("\n");
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARefusedPlaceholderInOneFieldDoesNotBlockTheNextSave(bool otherEditIsAlreadyPending)
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowSecretSettings(page);
+                PasswordBox Secret() => FindDescendants<PasswordBox>(Detail(page)).Single();
+                async Task EditNote()
+                {
+                    FieldBox(page, "note").Text = "edited";
+                    await WaitForRenderedConditionAsync(() => Pending(page).Contains("a.note"), "the other edit to be staged");
+                }
+
+                Secret().Password = "***";
+                await WaitForRenderedConditionAsync(() => Pending(page).Contains("a.apiKey"), "the placeholder to be staged");
+                if (otherEditIsAlreadyPending) await EditNote();
+
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+                Assert.Contains("a.apiKey", Assert.IsType<InfoBar>(page.FindName("StatusInfoBar")).Message, StringComparison.Ordinal);
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+                Assert.Empty(Secret().Password);
+                if (!otherEditIsAlreadyPending) await EditNote();
+                Assert.Equal(["a.note"], Pending(page).Keys.Cast<string>());
+                Assert.Equal("edited", ShownText(page, "note"));
+
+                await Save(page);
+                using var expected = JsonDocument.Parse(SecretSettings.Replace("stored", "edited", StringComparison.Ordinal));
+                var sent = Assert.Single(gateway.Patches).Config;
+                Assert.True(JsonElement.DeepEquals(expected.RootElement, sent), sent.GetRawText());
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task ARefusedPlaceholderInsideAJsonBoxKeepsWhatWasTyped()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowSecretSettings(page);
+                var box = FieldBox(page, "providers");
+                box.Text = box.Text.Replace("__OPENCLAW_REDACTED__", "***", StringComparison.Ordinal)
+                    .Replace("https://old.example.test", "https://new.example.test", StringComparison.Ordinal);
+                var typed = box.Text.ReplaceLineEndings("\n");
+                await WaitForRenderedConditionAsync(() => Pending(page).Count == 1, "the edit to be staged");
+
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+                Assert.Equal(["a.providers"], Pending(page).Keys.Cast<string>());
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+                Assert.Equal(typed, ShownText(page, "providers"));
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task ARefusedPlaceholderInAJsonBoxKeepsARealSecretTypedInItsOwnField()
+    {
+        await ui.RunOnUIAsync(async () =>
+        {
+            var page = new ConfigPage();
+            ui.Container.Children.Add(page);
+            try
+            {
+                var gateway = await ShowSecretSettings(page);
+                using var config = JsonDocument.Parse(SecretSettings);
+                var section = config.RootElement.GetProperty("a");
+                const string path = "a.providers.demo.apiKey";
+
+                async Task TypeSecret(string value)
+                {
+                    await ShowDetail(page, "a.providers", section.GetProperty("providers"));
+                    Detail(page).UpdateLayout();
+                    await ui.YieldToRenderAsync();
+                    FindDescendants<PasswordBox>(Detail(page)).Single().Password = value;
+                    await WaitForRenderedConditionAsync(() => Equals(Pending(page)[path], value), "the secret to be staged");
+                }
+
+                await TypeSecret("first-secret");
+                await ShowDetail(page, "a", section);
+                Detail(page).UpdateLayout();
+                await ui.YieldToRenderAsync();
+                var box = FieldBox(page, "providers");
+                box.Text = box.Text.Replace("first-secret", "***", StringComparison.Ordinal);
+                await WaitForRenderedConditionAsync(() => Pending(page).Contains("a.providers"), "the JSON edit to be staged");
+                await TypeSecret("second-secret");
+
+                await Save(page);
+                Assert.Empty(gateway.Patches);
+                Assert.Contains(path, Assert.IsType<InfoBar>(page.FindName("StatusInfoBar")).Message, StringComparison.Ordinal);
+                Assert.Equal("second-secret", Pending(page)[path]);
+            }
+            finally
+            {
+                ui.Container.Children.Clear();
+            }
+        });
+    }
+
+    private const string SecretSettings = """
+        {"a":{"apiKey":"__OPENCLAW_REDACTED__","note":"stored",
+          "providers":{"demo":{"apiKey":"__OPENCLAW_REDACTED__","baseUrl":"https://old.example.test"}}}}
+        """;
+
+    private async Task<ConfigSaveGatewayProxy> ShowSecretSettings(ConfigPage page)
+    {
+        UnlockEditing(page);
+        var gateway = UseGateway(page);
+        using var schema = JsonDocument.Parse("""
+            {"type":"object","properties":{"a":{"type":"object","properties":{
+              "apiKey":{"type":"string"},"note":{"type":"string"},"providers":{"type":"object"}}}}}
+            """);
+        page.UpdateConfigSchema(schema.RootElement);
+        using var response = JsonDocument.Parse($$"""{"hash":"h","parsed":{{SecretSettings}}}""");
+        page.UpdateConfig(response.RootElement);
+        await ShowDetail(page, "a", response.RootElement.GetProperty("parsed").GetProperty("a"));
+        Detail(page).UpdateLayout();
+        await ui.YieldToRenderAsync();
+        return gateway;
+    }
     private static void ClearSaveBase(ConfigPage page)
     {
         var field = typeof(ConfigPage).GetField("_editSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)!;

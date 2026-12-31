@@ -216,7 +216,7 @@ internal static class ConfigEditorModel
         return null;
     }
 
-    private static bool IsLegacyPlaceholder(string? value) =>
+    internal static bool IsLegacyPlaceholder(string? value) =>
         value != null && LegacyRedactionPlaceholders.Contains(value.Trim());
 
     private static bool IsHiddenSecretString(JsonElement loaded) =>
