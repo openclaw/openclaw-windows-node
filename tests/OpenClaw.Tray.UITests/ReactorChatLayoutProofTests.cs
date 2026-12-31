@@ -3858,7 +3858,9 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
         string userDisplayName = "",
         Action<MountedReactorChat>? onMounted = null,
         Func<CancellationToken, Action?, Task<string?>>? voiceRequest = null,
-        bool compact = false)
+        bool compact = false,
+        Func<ISettingsStore, SandboxStatusStore, SandboxFolderAccessService>? foldersFactory = null,
+        Func<string, Task<bool>>? confirmFolderRemoval = null)
     {
         using var diagnosticScope = ui.Diagnostics.BeginChatScope();
         await ui.ResetContainerAsync();
@@ -3881,12 +3883,14 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
             {
                 themeScope = new ChatThemeProofScope(Environment.GetEnvironmentVariable("OPENCLAW_PROOF_THEME") ?? "Light");
                 Application.Current.UnhandledException += reportException;
+                var status = sandboxStatus ?? new SandboxStatusStore();
                 session = new ChatComposerFactory(new WinUIDispatcher(ui.Dispatcher), settingsStore,
-                    sandboxStatus ?? new SandboxStatusStore()).Create(
+                    status, foldersFactory?.Invoke(settingsStore, status)).Create(
                     renderProvider ?? provider,
                     new ChatComposerHostActions(null, _ => { }, voiceRequest ?? ((_, _) => Task.FromResult<string?>(null)), _ => { },
                         SessionSelected: (key, _) => onSessionSelected?.Invoke(key),
-                        SandboxSettingsNavigation: onSandboxSettings ?? (() => { })),
+                        SandboxSettingsNavigation: onSandboxSettings ?? (() => { }),
+                        ConfirmFolderAccessRemovalAsync: confirmFolderRemoval),
                     initialSpeakerMuted: false);
                 session.ViewModel.SetDraft(Draft);
                 if (scenario == "queue")
