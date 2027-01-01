@@ -147,6 +147,63 @@ public sealed class ChatReconnectPartialReplyTests
         Assert.Contains(Partial, await chat.RowsAsync());
     }
 
+    // A model that says it is not finished replies twice in one run with no tool between. The Gateway saves the failed
+    // second reply as its own row, and chat shows that row only as "Response was stopped" (agent-loop.ts, 2026.12.24).
+    [Theory]
+    [InlineData(false, "error")]
+    [InlineData(false, "aborted")]
+    [InlineData(true, "error")]
+    [InlineData(true, "aborted")]
+    public async Task SecondReply_StaysWhenItBeginsLikeTheFirstAndItsRunFails(bool firstSavedOffline, string stopReason)
+    {
+        const string first = "Done. I also updated the docs.";
+        const string second = "Done.";
+        await using var chat = await ReconnectingChat.StartAsync();
+        if (firstSavedOffline)
+            await chat.DropAsync(() => chat.Save("first", first), readHistory: false);
+        else
+        {
+            await chat.StreamAsync(first);
+            await chat.SaveAsync("first", first);
+            await chat.ClearPreviewAsync();
+        }
+        await chat.StreamAsync(second);
+        await chat.DropAsync(() => chat.Save("second", second, stopReason: stopReason));
+
+        Assert.Equal([Prompt, first, second], await chat.RowsAsync());
+        await chat.ReloadAsync();
+        Assert.Equal([Prompt, first, second], await chat.RowsAsync());
+    }
+
+    [Fact]
+    public async Task CutOffProgressReply_StaysWhenItsRunFailsLater()
+    {
+        await using var chat = await ReconnectingChat.StartAsync();
+        await chat.StreamAsync("Checking");
+        await chat.DropAsync(() =>
+        {
+            chat.Save("progress", Progress, toolCallId: "call-0");
+            chat.Save("answer", Partial, stopReason: "error");
+        });
+
+        Assert.Equal([Prompt, Progress, "[tool]", "Checking"], await chat.RowsAsync());
+    }
+
+    // With a failure notice for the run, the Gateway returns the failed reply as an ordinary row.
+    [Fact]
+    public async Task FailedReply_ShowsOnceWhenTheGatewayAlsoSavedAFailureNotice()
+    {
+        await using var chat = await ReconnectingChat.StartAsync();
+        await chat.StreamAsync(Partial);
+        await chat.DropAsync(() =>
+        {
+            chat.Save("answer", Answer, stopReason: null);
+            chat.Save("failure", "The run failed.", role: "custom", stopReason: null);
+        });
+
+        Assert.Equal([Prompt, Answer], await chat.RowsAsync());
+    }
+
     [Fact]
     public async Task SavedReplies_StayWhenOneBeginsWithTheOther()
     {
@@ -206,6 +263,8 @@ public sealed class ChatReconnectPartialReplyTests
             await WaitForAsync(snapshot => snapshot.Timelines[Key].Entries.Any(row => row.Text == text));
         }
 
+        public Task ClearPreviewAsync() => _server.PublishChatPreviewClearedAsync(Key, RunId);
+
         public async Task FinishAsync(string text)
         {
             var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -224,7 +283,7 @@ public sealed class ChatReconnectPartialReplyTests
             : new { phase, name = "exec", toolCallId = "call-0", result = new { content = "ok" } });
 
         public object Save(string id, string text, string role = "assistant", string? toolCallId = null,
-            bool stopped = false, string? phase = null)
+            bool stopped = false, string? phase = null, string? stopReason = "stop")
         {
             object[] content = toolCallId is null
                 ? [Text(text, phase)]
@@ -236,7 +295,9 @@ public sealed class ChatReconnectPartialReplyTests
                 var message = new
                 {
                     role, content, timestamp = DateTimeOffset.UtcNow.AddSeconds(-6).ToUnixTimeMilliseconds(),
-                    stopReason = role != "assistant" ? null : toolCallId is null ? "stop" : "toolUse",
+                    stopReason = role != "assistant" ? null : toolCallId is null ? stopReason : "toolUse",
+                    customType = role == "custom" ? "run-failed-before-reply" : null,
+                    openclawRunError = role == "custom" ? new { runId = RunId, summary = text } : null,
                     openclawAbort = stopped ? new { aborted = true, origin = "rpc", runId = RunId } : null,
                     __openclaw = new { id, seq, runId = RunId, transcriptPosition = new { source = "fixture-transcript", rawSeq = seq } },
                 };
@@ -250,14 +311,20 @@ public sealed class ChatReconnectPartialReplyTests
 
         /// <summary>
         /// Closes the socket, lets the Gateway carry on unseen, then waits for the automatic reconnect to show history.
-        /// Like the chat window, it asks for history on every change until the new connection answers.
+        /// Like the chat window, it asks for history on every change until the new connection answers. Without a history
+        /// read, it returns once chat is connected again.
         /// </summary>
-        public async Task DropAsync(Action? whileOffline = null)
+        public async Task DropAsync(Action? whileOffline = null, bool readHistory = true)
         {
             var offline = WaitForAsync(snapshot => snapshot.ConnectionStatus != Connected);
             await _server.CloseConnectionsAsync();
             whileOffline?.Invoke();
             await offline;
+            if (!readHistory)
+            {
+                await WaitForAsync(snapshot => snapshot.ConnectionStatus == Connected);
+                return;
+            }
             var before = Revision(await Provider.LoadAsync());
             void Ask(object? sender, ChatDataChangedEventArgs args)
             {
