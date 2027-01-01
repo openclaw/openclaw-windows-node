@@ -851,7 +851,7 @@ function Invoke-CliEngineUninstall {
         try {
             $raw          = Get-Content -LiteralPath $jsonOutputPath -Raw -Encoding UTF8
             $engineJson   = $raw | ConvertFrom-Json
-            $engineSuccess = [bool]$engineJson.success
+            $engineSuccess = $exitCode -eq 0 -and $engineJson.outcome -eq 'Success' -and $engineJson.exitCode -eq 0
             # Build an ordered hashtable from the postconditions object
             $pc = $engineJson.postconditions
             if ($pc) {
@@ -1184,6 +1184,7 @@ function Get-FinalExitCode {
     $verdict = if ($VerdictData) { $VerdictData.verdict } else { $script:summary.verdict }
     if ($verdict -eq "Inconclusive") { return $EXIT_FAIL }
     if ([string]::IsNullOrWhiteSpace($verdict)) { return $EXIT_FAIL }
+    if (-not $script:engineResult -or -not $script:engineResult.success) { return $EXIT_FAIL }
 
     return $EXIT_PASS
 }
