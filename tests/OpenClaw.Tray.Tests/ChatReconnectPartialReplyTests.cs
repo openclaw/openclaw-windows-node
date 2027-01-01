@@ -344,13 +344,18 @@ public sealed class ChatReconnectPartialReplyTests
             }
         }
 
-        /// <summary>Applies two reads, because the first can have started before this call.</summary>
+        /// <summary>
+        /// Applies two reads, because the first can have started before this call. It waits for each one, because
+        /// requests made while a read is still finishing share the next read.
+        /// </summary>
         public async Task ReloadAsync()
         {
-            var target = Revision(await Provider.LoadAsync()) + 2;
-            await Provider.LoadHistoryAsync(Key, force: true).WaitAsync(StepTimeout);
-            await Provider.LoadHistoryAsync(Key, force: true).WaitAsync(StepTimeout);
-            await WaitForAsync(snapshot => Revision(snapshot) >= target);
+            for (var read = 0; read < 2; read++)
+            {
+                var before = Revision(await Provider.LoadAsync());
+                await Provider.LoadHistoryAsync(Key, force: true).WaitAsync(StepTimeout);
+                await WaitForAsync(snapshot => Revision(snapshot) > before);
+            }
         }
 
         private static long Revision(ChatDataSnapshot snapshot) => snapshot.HistoryRevisions?.GetValueOrDefault(Key) ?? 0;
