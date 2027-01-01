@@ -3463,7 +3463,7 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task ConnectWithSharedTokenAsync_EmptySettingsRollbackFailureKeepsTheCandidate()
+    public async Task ConnectWithSharedTokenAsync_EmptySettingsRollbackFailureKeepsRestoredRegistry()
     {
         _resolver.OperatorCredential = null;
 
@@ -3477,12 +3477,10 @@ public class GatewayConnectionManagerTests : IDisposable
                 throw new InvalidOperationException("settings restore failed"));
 
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
-        Assert.True(result.GatewayCommitted);
-        Assert.Contains("The new gateway is still active", result.ErrorMessage, StringComparison.Ordinal);
-        Assert.Contains("Open Connection settings", result.ErrorMessage, StringComparison.Ordinal);
-        var candidate = _registry.FindByUrl("wss://new.example");
-        Assert.NotNull(candidate);
-        Assert.Equal(candidate.Id, _registry.ActiveGatewayId);
+        Assert.False(result.GatewayCommitted);
+        Assert.Contains("rejected credentials were not restored", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(_registry.ActiveGatewayId);
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
     }
 
     [Fact]
@@ -4188,6 +4186,144 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal("gw-3", _registry.ActiveGatewayId);
         Assert.Equal("old-shared", _registry.GetById("gw-1")?.SharedGatewayToken);
         Assert.DoesNotContain("still active", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("not restored", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_SameGatewaySettingsConflictKeepsRestoredCredentials()
+    {
+        var tunnel = new SshTunnelConfig("user", "tunnel-host", 22, 18791);
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-1",
+            Url = "wss://test1",
+            BootstrapToken = "boot-token",
+            SshTunnel = tunnel
+        });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var commits = 0;
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://test1",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: (_, _) =>
+            {
+                commits++;
+                if (commits > 1)
+                    throw new InvalidOperationException("settings file changed");
+                return Task.CompletedTask;
+            });
+        await WaitUntilAsync(() => _factory.CreatedClients.Count == 1);
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        var restored = _registry.GetById("gw-1");
+        Assert.Equal("gw-1", _registry.ActiveGatewayId);
+        Assert.Null(restored?.SharedGatewayToken);
+        Assert.Equal("boot-token", restored?.BootstrapToken);
+        Assert.Equal(tunnel, restored?.SshTunnel);
+        Assert.Contains("not restored", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("still active", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_UnverifiedListenerBeforeDispatchKeepsCandidate()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-1",
+            Url = "ws://127.0.0.1:18789",
+            IsLocal = true,
+            SetupManagedDistroName = "OpenClawGateway",
+            BootstrapToken = "boot-token"
+        });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+
+        var result = await _manager.ConnectWithSharedTokenAsync("ws://127.0.0.1:18789", "rejected-token");
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.LocalPortConflict, result.ErrorKind);
+        Assert.True(result.GatewayCommitted);
+        Assert.Contains("could not be verified", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(_factory.CreatedClients);
+        Assert.Equal("rejected-token", _registry.GetById("gw-1")?.SharedGatewayToken);
+        Assert.Null(_registry.GetById("gw-1")?.BootstrapToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_ListenerLostAtChallengeKeepsCandidate()
+    {
+        var provenance = new GatewayEndpointProvenance(
+            GatewayEndpointProvenanceKind.ExpectedManagedGateway, 18789);
+        using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            endpointProvenanceProbe: (_, _) => Task.FromResult(provenance));
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-1",
+            Url = "ws://127.0.0.1:18789",
+            IsLocal = true,
+            SetupManagedDistroName = "OpenClawGateway",
+            BootstrapToken = "boot-token"
+        });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = manager.ConnectWithSharedTokenAsync("ws://127.0.0.1:18789", "rejected-token");
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DataClient.HandshakeAuthorizationAsync is not null);
+        provenance = new GatewayEndpointProvenance(
+            GatewayEndpointProvenanceKind.UnknownListener,
+            18789,
+            Detail: "listener changed during challenge");
+        var client = Assert.Single(_factory.CreatedClients);
+        var authorization = await client.DataClient.HandshakeAuthorizationAsync!(CancellationToken.None);
+        Assert.Equal(GatewayErrorKind.LocalPortConflict, authorization.FailureKind);
+        client.SimulateConnectionFailure(GatewayErrorKind.LocalPortConflict);
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.LocalPortConflict, result.ErrorKind);
+        Assert.True(result.GatewayCommitted);
+        Assert.Contains("listener changed during challenge", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("rejected-token", _registry.GetById("gw-1")?.SharedGatewayToken);
+        Assert.Null(_registry.GetById("gw-1")?.BootstrapToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_FailureAfterObservationCutoffStaysPending()
+    {
+        var time = new ScriptedTimeProvider();
+        using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            credentialHandoffTimeProvider: time);
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var timerReady = time.WaitForTimerAsync();
+        var attempt = manager.ConnectWithSharedTokenAsync("wss://test1", "rejected-token");
+        await timerReady.WaitAsync(StepTimeout);
+        time.Jump(TimeSpan.FromSeconds(16));
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
+        await WaitUntilAsync(() => manager.CurrentSnapshot.OperatorState == RoleConnectionState.Error);
+        time.FireDueTimers();
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.Success, result.Outcome);
+        Assert.True(result.GatewayCommitted);
+        Assert.Equal("rejected-token", _registry.GetActive()?.SharedGatewayToken);
     }
 
     [Fact]
@@ -9107,5 +9243,93 @@ public class GatewayConnectionManagerTests : IDisposable
             DeviceTokenReceived?.Invoke(this, new DeviceTokenReceivedEventArgs(token, scopes, role));
 
         public void Dispose() { }
+    }
+
+    private sealed class ScriptedTimeProvider : TimeProvider
+    {
+        private readonly object _gate = new();
+        private readonly List<ScriptedTimer> _timers = new();
+        private readonly TaskCompletionSource _timerRegistered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private long _ticks;
+
+        public Task WaitForTimerAsync() => _timerRegistered.Task;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp()
+        {
+            lock (_gate)
+                return _ticks;
+        }
+
+        public void Jump(TimeSpan by)
+        {
+            lock (_gate)
+                _ticks += by.Ticks;
+        }
+
+        public void FireDueTimers()
+        {
+            List<ScriptedTimer> due;
+            lock (_gate)
+            {
+                due = _timers.Where(timer => !timer.Fired && timer.DueTicks <= _ticks).ToList();
+                foreach (var timer in due)
+                    timer.Fired = true;
+            }
+
+            foreach (var timer in due)
+                timer.Invoke();
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ScriptedTimer(callback, state);
+            lock (_gate)
+            {
+                timer.Arm(_ticks, dueTime);
+                _timers.Add(timer);
+            }
+
+            _timerRegistered.TrySetResult();
+            return timer;
+        }
+
+        private sealed class ScriptedTimer : ITimer
+        {
+            private readonly TimerCallback _callback;
+            private readonly object? _state;
+
+            public ScriptedTimer(TimerCallback callback, object? state)
+            {
+                _callback = callback;
+                _state = state;
+            }
+
+            public long DueTicks { get; private set; }
+            public bool Fired { get; set; }
+
+            public void Arm(long now, TimeSpan dueTime)
+            {
+                DueTicks = dueTime == Timeout.InfiniteTimeSpan ? long.MaxValue : now + dueTime.Ticks;
+                Fired = false;
+            }
+
+            public void Invoke() => _callback(_state);
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                Arm(0, dueTime);
+                return true;
+            }
+
+            public void Dispose() { }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }

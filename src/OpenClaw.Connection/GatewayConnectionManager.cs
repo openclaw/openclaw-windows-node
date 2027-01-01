@@ -37,6 +37,10 @@ public sealed class GatewayConnectionManager :
     internal const string SharedTokenHandshakeTimeoutEnvironmentVariable =
         "OPENCLAW_SHARED_TOKEN_HANDSHAKE_TIMEOUT_MS";
     private const int DefaultSharedTokenHandshakeTimeoutMilliseconds = 15_000;
+    private const string SettingsConflictKeepsRestoredCredentialsDetail =
+        " Saved settings could not be updated. The rejected credentials were not restored.";
+    private const string UnverifiedListenerOwnershipMessage =
+        "Managed local gateway port is owned by a different or unverified process";
 
     private const string RoleTag = "openclaw.connection.role";
     private const string OperationTag = "openclaw.connection.operation";
@@ -115,6 +119,8 @@ public sealed class GatewayConnectionManager :
     private GatewayConnectionSnapshot _lastTelemetrySnapshot = GatewayConnectionSnapshot.Idle;
     private long _pendingOperatorFailureGeneration;
     private GatewayErrorKind? _pendingOperatorFailureKind;
+    private long _admissionFailureGeneration;
+    private long? _admissionFailureTimestamp;
     private long _pendingOperatorProtocolGeneration;
     private GatewayProtocolCompatibility _pendingOperatorProtocolCompatibility =
         GatewayProtocolCompatibility.Unknown;
@@ -841,11 +847,19 @@ public sealed class GatewayConnectionManager :
                 RecordOperatorFailureKind(gen, kind);
                 if (kind == GatewayErrorKind.ProtocolMismatch)
                 {
-                    admission?.TrySetResult(new SetupCodeResult(
+                    SettleSharedTokenAdmission(admission, gen, new SetupCodeResult(
                         SetupCodeOutcome.ConnectionFailed,
                         DescribeSharedTokenProtocolMismatch(ReadOperatorProtocolCompatibility(gen)),
                         GatewayCommitted: true,
                         ErrorKind: GatewayErrorKind.ProtocolMismatch));
+                }
+                else if (kind == GatewayErrorKind.LocalPortConflict)
+                {
+                    SettleSharedTokenAdmission(admission, gen, new SetupCodeResult(
+                        SetupCodeOutcome.ConnectionFailed,
+                        DescribeListenerOwnershipFailure(),
+                        GatewayCommitted: true,
+                        ErrorKind: GatewayErrorKind.LocalPortConflict));
                 }
             };
             lifecycle.DataClient.ProtocolCompatibilityChanged += (s, compatibility) =>
@@ -2188,6 +2202,15 @@ public sealed class GatewayConnectionManager :
                                 ErrorKind: GatewayErrorKind.ProtocolMismatch);
                         }
 
+                        if (CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.LocalPortConflict)
+                        {
+                            return new(
+                                SetupCodeOutcome.ConnectionFailed,
+                                DescribeListenerOwnershipFailure(),
+                                GatewayCommitted: true,
+                                ErrorKind: GatewayErrorKind.LocalPortConflict);
+                        }
+
                         return new(SetupCodeOutcome.ConnectionFailed, CurrentSnapshot.OperatorError ?? "The gateway connection did not start.",
                             GatewayCommitted: alreadyAccepted);
                     }
@@ -2202,9 +2225,11 @@ public sealed class GatewayConnectionManager :
 
                     var generation = Interlocked.Read(ref _generation);
                     var cancellation = _operationCts.Token;
+                    var observationStartedAt = observationStart.Value;
                     _transitionSemaphore.Release();
                     transitionLockHeld = false;
                     SetupCodeResult outcome;
+                    var timedOut = false;
                     try
                     {
                         outcome = await admission.Task.WaitAsync(
@@ -2212,7 +2237,8 @@ public sealed class GatewayConnectionManager :
                     }
                     catch (TimeoutException)
                     {
-                        // No rejection was observed. The background client still owns the attempt.
+                        // No rejection was recorded before the observation deadline.
+                        timedOut = true;
                         outcome = new(SetupCodeOutcome.Success, GatewayCommitted: true);
                     }
                     catch (OperationCanceledException) when (admission.Task.IsCompletedSuccessfully)
@@ -2227,16 +2253,15 @@ public sealed class GatewayConnectionManager :
                     if (admission.Task.IsCompletedSuccessfully)
                     {
                         var recorded = await admission.Task.ConfigureAwait(false);
-                        if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed)
+                        if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed &&
+                            AdmissionFailureIsAfterObservation(generation, observationStartedAt, timeout))
+                        {
+                            outcome = new(SetupCodeOutcome.Success, GatewayCommitted: true);
+                        }
+                        else if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed || !timedOut)
+                        {
                             outcome = recorded;
-                    }
-                    else if (ReadOperatorFailureKind(generation) == GatewayErrorKind.ProtocolMismatch)
-                    {
-                        outcome = new SetupCodeResult(
-                            SetupCodeOutcome.ConnectionFailed,
-                            DescribeSharedTokenProtocolMismatch(ReadOperatorProtocolCompatibility(generation)),
-                            GatewayCommitted: true,
-                            ErrorKind: GatewayErrorKind.ProtocolMismatch);
+                        }
                     }
                     if (_disposed || Interlocked.Read(ref _generation) != generation)
                     {
@@ -2426,14 +2451,8 @@ public sealed class GatewayConnectionManager :
                 catch (Exception settingsError)
                 {
                     _logger.Warn($"[ConnMgr] Failed to restore shared-token settings: {settingsError.Message}");
-                    if (saved.ActiveId is not null && saved.ActiveId != candidate.Id)
-                    {
-                        return (Failed(" Saved settings belong to a newer gateway. The rejected credentials were not restored."),
-                            false);
-                    }
-
-                    _registry.ReplaceSnapshotAndSave(saved, source);
-                    return (Failed(" The new gateway is still active. Open Connection settings and reconnect a valid gateway.", true), false);
+                    return (Failed(SettingsConflictKeepsRestoredCredentialsDetail),
+                        saved.ActiveId == previous.ActiveId);
                 }
             }
             catch (Exception partialError)
@@ -2569,13 +2588,7 @@ public sealed class GatewayConnectionManager :
             catch (Exception settingsError)
             {
                 _logger.Warn($"[ConnMgr] Failed to restore shared-token settings: {settingsError.Message}");
-                if (expected.ActiveId is not null && expected.ActiveId != candidate.Id)
-                {
-                    return (Failed(" Saved settings belong to a newer gateway. The rejected credentials were not restored."), true);
-                }
-
-                _registry.ReplaceSnapshotAndSave(expected, committed);
-                return (Failed(" The new gateway is still active. Open Connection settings and reconnect a valid gateway.", true), false);
+                return (Failed(SettingsConflictKeepsRestoredCredentialsDetail), true);
             }
         }
         catch (Exception rollbackError)
@@ -2862,7 +2875,7 @@ public sealed class GatewayConnectionManager :
                         MapConnectionErrorCategory(ReadOperatorFailureKind(gen)));
                     if (ReadOperatorFailureKind(gen) == GatewayErrorKind.ProtocolMismatch)
                     {
-                        admission?.TrySetResult(new SetupCodeResult(
+                        SettleSharedTokenAdmission(admission, gen, new SetupCodeResult(
                             SetupCodeOutcome.ConnectionFailed,
                             DescribeSharedTokenProtocolMismatch(ReadOperatorProtocolCompatibility(gen)),
                             GatewayCommitted: true,
@@ -2952,7 +2965,7 @@ public sealed class GatewayConnectionManager :
                 : message;
             PublishOperatorAuthenticationFailure(gen, reported, failureKind, maintenanceError);
             var rejected = !ownershipFailure && GatewayErrorClassifier.IsSharedGatewayTokenMismatch(message);
-            admission?.TrySetResult(new(SetupCodeOutcome.ConnectionFailed, reported,
+            SettleSharedTokenAdmission(admission, gen, new(SetupCodeOutcome.ConnectionFailed, reported,
                 GatewayCommitted: !rejected,
                 ErrorKind: failureKind));
         }
@@ -2978,6 +2991,43 @@ public sealed class GatewayConnectionManager :
             "failure",
             MapConnectionErrorCategory(failureKind));
         EmitStateChanged();
+    }
+
+    private string DescribeListenerOwnershipFailure()
+    {
+        var detail = CurrentSnapshot.OperatorError;
+        return string.IsNullOrWhiteSpace(detail) ? UnverifiedListenerOwnershipMessage : detail;
+    }
+
+    private void NoteAdmissionFailure(long generation)
+    {
+        lock (_operatorFailureLock)
+        {
+            if (_admissionFailureGeneration == generation && _admissionFailureTimestamp is not null)
+                return;
+            _admissionFailureGeneration = generation;
+            _admissionFailureTimestamp = _credentialHandoffTimeProvider.GetTimestamp();
+        }
+    }
+
+    private bool AdmissionFailureIsAfterObservation(long generation, long observationStart, TimeSpan timeout)
+    {
+        lock (_operatorFailureLock)
+        {
+            if (_admissionFailureGeneration != generation || _admissionFailureTimestamp is not long stamp)
+                return false;
+            return _credentialHandoffTimeProvider.GetElapsedTime(observationStart, stamp) > timeout;
+        }
+    }
+
+    private void SettleSharedTokenAdmission(
+        TaskCompletionSource<SetupCodeResult>? admission,
+        long generation,
+        SetupCodeResult result)
+    {
+        if (result.Outcome == SetupCodeOutcome.ConnectionFailed)
+            NoteAdmissionFailure(generation);
+        admission?.TrySetResult(result);
     }
 
     private void RecordOperatorFailureKind(long generation, GatewayErrorKind kind)
