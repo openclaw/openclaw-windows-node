@@ -614,8 +614,12 @@ public sealed partial class GatewayFixtureUiTests
             await run.Gateway.PublishTimestampedTranscriptAsync(sessionKey, "assistant", "saved hello reply",
                 skewed + 3, "skewed-hello", "fixture-main", "saved-hello-1", 4);
             await WaitUiAsync(run, () => IsVisibleInTimeline(run, "saved hello reply"), "pre-reset saved reply stayed visible");
+            var appliedBeforeLiveFinal = CountAppliedChatMessages(run);
             await run.Gateway.PublishTimestampedChatAsync(sessionKey, "assistant", "saved hello reply", "final",
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "skewed-hello");
+            await run.WaitForAsync(
+                () => Task.FromResult(CountAppliedChatMessages(run) > appliedBeforeLiveFinal),
+                "client applied the live final");
             await WaitPrimaryActionAsync(run, "Stop");
             var timeline = await CorrelationTimelineAsync(run);
             Assert.True(timeline.GetProperty("turnActive").GetBoolean());
@@ -845,6 +849,16 @@ public sealed partial class GatewayFixtureUiTests
         using var reader = new StreamReader(stream);
         var text = reader.ReadToEnd();
         return text.Split("Dropping stale-run agent event").Length - 1;
+    }
+
+    private static int CountAppliedChatMessages(GatewayFixtureRun run)
+    {
+        var path = Path.Combine(run.Profile.DataDirectory, "openclaw-tray.log");
+        if (!File.Exists(path))
+            return 0;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd().Split("chat.message.applied").Length - 1;
     }
 
     private static async Task<JsonElement> CorrelationTimelineAsync(GatewayFixtureRun run) =>

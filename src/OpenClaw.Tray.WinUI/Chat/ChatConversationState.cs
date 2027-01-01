@@ -2845,8 +2845,22 @@ internal sealed class ChatConversationState
                 string.IsNullOrWhiteSpace(message.RunId) &&
                 activeRunId is null &&
                 GetOrCreateTimelineLocked(threadId).TurnActive &&
-                message.Ts is long finalTimestamp &&
-                _reset.IsPreResetTimestamp(threadId, finalTimestamp))
+                (message.Ts is long finalTimestamp &&
+                 _reset.IsPreResetTimestamp(threadId, finalTimestamp) ||
+                 _reset.SettledFloorRunId(threadId) is { Length: > 0 } settledBeforeStart &&
+                 _lifecycle.IsTerminalRun(threadId, settledBeforeStart) &&
+                 (_queue.HasSendingMessages(threadId) || _queue.IsLocallyInitiated(threadId))))
+            {
+                backgroundFinal = true;
+            }
+            if (!backgroundFinal &&
+                message.IsTranscriptSnapshot &&
+                !message.IsFinal &&
+                attributedRunId is { Length: > 0 } savedRun &&
+                activeRunId is not null &&
+                !string.Equals(activeRunId, savedRun, StringComparison.Ordinal) &&
+                _lifecycle.IsTerminalRun(threadId, savedRun) &&
+                assistantText.Length > 0)
             {
                 backgroundFinal = true;
             }
@@ -2917,10 +2931,13 @@ internal sealed class ChatConversationState
             }
             if (backgroundFinal)
             {
-                if (!message.IsFinal || assistantText.Length == 0 && assistantContent is null)
+                if (assistantText.Length == 0 && assistantContent is null)
+                    return new(false, true, null, activeRunId, null, false);
+                if (!message.IsFinal && !message.IsTranscriptSnapshot)
                     return new(false, true, null, activeRunId, null, false);
                 if (assistantText.Length > 0 &&
-                    TranscriptReplyAlreadyVisibleLocked(threadId, attributedRunId, assistantText))
+                    TranscriptReplyAlreadyVisibleLocked(
+                        threadId, attributedRunId, assistantText, assistantContent, message))
                     return new(false, true, BuildSnapshotLocked(context), activeRunId, null, false);
                 metadata = metadata with { BackgroundFinalRunId = attributedRunId };
                 ApplyEventLocked(threadId, new ChatBackgroundFinalEvent(assistantText), metadata);
@@ -3077,7 +3094,12 @@ internal sealed class ChatConversationState
         }
     }
 
-    private bool TranscriptReplyAlreadyVisibleLocked(string threadId, string? runId, string text)
+    private bool TranscriptReplyAlreadyVisibleLocked(
+        string threadId,
+        string? runId,
+        string text,
+        ChatAssistantContentPresentation? content,
+        ChatMessageInfo message)
     {
         if (string.IsNullOrEmpty(runId) ||
             !_timelines.TryGetValue(threadId, out var timeline) ||
@@ -3087,7 +3109,20 @@ internal sealed class ChatConversationState
             entry.Kind == ChatTimelineItemKind.Assistant &&
             entry.Text == text &&
             metadata.TryGetValue(entry.Id, out var existing) &&
-            existing.TranscriptRunId == runId);
+            (existing.TranscriptRunId == runId || existing.BackgroundFinalRunId == runId) &&
+            SameReplyIdentity(existing, message) &&
+            ChatAssistantContentProjector.HasSameMedia(existing.AssistantContent, content));
+    }
+
+    private static bool SameReplyIdentity(ChatEntryMetadata existing, ChatMessageInfo incoming)
+    {
+        if (incoming.OpenClawId is { Length: > 0 } incomingId &&
+            existing.GatewayMessageId is { Length: > 0 } existingId &&
+            !string.Equals(incomingId, existingId, StringComparison.Ordinal))
+            return false;
+        return incoming.OpenClawSeq is not { } incomingSeq ||
+            existing.OpenClawSeq is not { } existingSeq ||
+            incomingSeq == existingSeq;
     }
 
     private bool IsTerminalAssistantRetransmitLocked(

@@ -2165,6 +2165,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var threadId = message.SessionKey;
         if (transition.SuppressNotification)
             message.SuppressNotification();
+        Logger.Info(
+            $"[ChatTrace] chat.message.applied thread='{threadId}' rendered={transition.Rendered} final={message.IsFinal}");
         if (!transition.Rendered)
         {
             if (transition.Snapshot is not null)

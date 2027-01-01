@@ -316,8 +316,14 @@ internal sealed class ChatResetState
         if (!_awaitingUserMessage.Contains(threadId))
         {
             var correlatedRunId = !string.IsNullOrWhiteSpace(runId) ? runId : activeRunId;
-            if (string.IsNullOrEmpty(correlatedRunId) && useSettledFloor)
-                correlatedRunId = SettledFloorRunId(threadId);
+            if (useSettledFloor &&
+                SettledFloorRunId(threadId) is { Length: > 0 } settledRun &&
+                IsTimestampAcceptedForRun(threadId, settledRun, timestampMs) &&
+                (string.IsNullOrEmpty(correlatedRunId) ||
+                 !IsTimestampAcceptedForRun(threadId, correlatedRunId, timestampMs)))
+            {
+                correlatedRunId = settledRun;
+            }
             var timestampAccepted = role == "user"
                 ? !IsPreResetTimestamp(threadId, timestampMs)
                 : IsTimestampAcceptedForRun(threadId, correlatedRunId, timestampMs);
