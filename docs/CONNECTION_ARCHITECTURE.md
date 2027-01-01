@@ -878,7 +878,9 @@ For `app.connection.connectSharedToken`, the manager validates a replacement
 before saving when a durable device token exists. Otherwise it watches the
 saved candidate's first handshake for up to 15 seconds. A local failure before
 the client starts (including endpoint or tunnel setup failure) or a shared-token
-rejection restores the previous selection, settings and tunnel. It resumes a
+rejection restores the previous selection, settings and tunnel. A native endpoint
+ownership or maintenance denial before dial is the exception: the candidate stays
+saved and the user sees that recovery guidance. It resumes a
 previously active operator unless the user requested a stop. Reconnection
 confirmation uses only the remaining observation time. Newer saved edits take
 precedence. After dispatch, transport errors, pending pairing, device signature

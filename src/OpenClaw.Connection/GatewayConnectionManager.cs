@@ -871,7 +871,8 @@ public sealed class GatewayConnectionManager :
                         GatewayCommitted: true,
                         ErrorKind: GatewayErrorKind.LocalPortConflict));
                 }
-                else if (kind == GatewayErrorKind.Network)
+                else if (kind == GatewayErrorKind.Network &&
+                    HasRecordedEndpointDenial(gen, GatewayErrorKind.Network))
                 {
                     SettleSharedTokenAdmission(admission, gen, new SetupCodeResult(
                         SetupCodeOutcome.ConnectionFailed,
@@ -2713,6 +2714,7 @@ public sealed class GatewayConnectionManager :
         TaskCompletionSource<SetupCodeResult> completion)
     {
         var ownershipDetail = (string?)null;
+        GatewayErrorKind? denialKind = null;
         var compatibility = GatewayProtocolCompatibility.Unknown;
         var handshake = client.HandshakeAuthorizationAsync;
         if (handshake is not null)
@@ -2721,10 +2723,11 @@ public sealed class GatewayConnectionManager :
             {
                 var authorization = await handshake(cancellationToken).ConfigureAwait(false);
                 if (!authorization.Allowed &&
-                    authorization.FailureKind == GatewayErrorKind.LocalPortConflict &&
+                    authorization.FailureKind is GatewayErrorKind.LocalPortConflict or GatewayErrorKind.Network &&
                     !string.IsNullOrWhiteSpace(authorization.Detail))
                 {
                     ownershipDetail = authorization.Detail;
+                    denialKind = authorization.FailureKind;
                 }
 
                 return authorization;
@@ -2734,6 +2737,18 @@ public sealed class GatewayConnectionManager :
         client.ProtocolCompatibilityChanged += (_, value) => compatibility = value;
         client.ConnectionFailure += (_, kind) =>
         {
+            if (kind == GatewayErrorKind.Network)
+            {
+                if (denialKind != GatewayErrorKind.Network || string.IsNullOrWhiteSpace(ownershipDetail))
+                    return;
+                completion.TrySetResult(new SetupCodeResult(
+                    SetupCodeOutcome.ConnectionFailed,
+                    ownershipDetail,
+                    gatewayUrl,
+                    ErrorKind: GatewayErrorKind.Network));
+                return;
+            }
+
             if (kind is not (GatewayErrorKind.LocalPortConflict or GatewayErrorKind.ProtocolMismatch))
                 return;
 
@@ -3139,6 +3154,12 @@ public sealed class GatewayConnectionManager :
     private long _endpointDenialGeneration;
     private GatewayErrorKind? _endpointDenialKind;
     private string? _endpointDenialDetail;
+
+    private bool HasRecordedEndpointDenial(long generation, GatewayErrorKind kind)
+    {
+        lock (_operatorFailureLock)
+            return _endpointDenialGeneration == generation && _endpointDenialKind == kind;
+    }
 
     private void NoteSharedTokenEndpointDenial(long generation, GatewayErrorKind kind, string? detail)
     {

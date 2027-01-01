@@ -5112,6 +5112,7 @@ public class GatewayConnectionManagerTests : IDisposable
         _resolver.OperatorCredential = new GatewayCredential("retry", false, CredentialResolver.SourceSharedGatewayToken);
         var attempt = _manager.ConnectWithSharedTokenAsync("wss://test1", "retry");
         var client = Assert.Single(_factory.CreatedClients);
+        client.SimulateConnectionFailure(GatewayErrorKind.Network);
         client.SimulateStatusChanged(ConnectionStatus.Error);
         await WaitUntilAsync(() => _manager.CurrentSnapshot.OperatorState == RoleConnectionState.Error);
         Assert.False(attempt.IsCompleted);
@@ -5122,6 +5123,56 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal(SetupCodeOutcome.Success, result.Outcome);
         Assert.True(result.GatewayCommitted);
         Assert.Equal("retry", _registry.GetActive()?.SharedGatewayToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_RetryableNetworkFailureStillObservesRejection()
+    {
+        SetupGateway("gw-a", "wss://old.example");
+        _registry.AddOrUpdate(_registry.GetById("gw-a")! with { BootstrapToken = "boot-a" });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        var client = _factory.CreatedClients[0];
+        client.SimulateConnectionFailure(GatewayErrorKind.Network);
+        client.SimulateStatusChanged(ConnectionStatus.Error);
+        Assert.False(attempt.IsCompleted);
+        client.SimulateAuthFailed("gateway token mismatch");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-a", _registry.ActiveGatewayId);
+        Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
+        Assert.Null(_registry.FindByUrl("wss://new.example")?.SharedGatewayToken);
+    }
+
+    [Fact]
+    public async Task SharedTokenValidation_NetworkDenialKeepsTheChallengeDetail()
+    {
+        var client = new MockGatewayClient("ws://127.0.0.1:18789", _tempDir);
+        var completion = new TaskCompletionSource<SetupCodeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.HandshakeAuthorizationAsync = _ => Task.FromResult(new ReconnectAuthorizationResult(
+            false,
+            GatewayErrorKind.Network,
+            "The Gateway data needs maintenance before this Gateway package can start."));
+        _manager.WireSharedTokenValidationObservers(client, "ws://127.0.0.1:18789", completion);
+        await client.HandshakeAuthorizationAsync!(CancellationToken.None);
+        client.SimulateConnectionFailure(GatewayErrorKind.Network);
+        client.SimulateStatusChanged(ConnectionStatus.Error);
+
+        var result = await completion.Task.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.Network, result.ErrorKind);
+        Assert.Contains("needs maintenance", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Shared token validation failed", result.ErrorMessage, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -9014,6 +9065,9 @@ public class GatewayConnectionManagerTests : IDisposable
 
         public void SimulateConnectionFailure(GatewayErrorKind kind) =>
             RaiseConnectionFailure(kind);
+
+        public void SimulateStatusChanged(ConnectionStatus status) =>
+            RaiseStatusChanged(status);
 
         public void SimulateProtocolCompatibility(GatewayProtocolCompatibility compatibility)
         {
