@@ -41,6 +41,8 @@ public sealed class GatewayConnectionManager :
         " Saved settings could not be updated. The rejected credentials were not restored.";
     private const string UnverifiedListenerOwnershipMessage =
         "Managed local gateway port is owned by a different or unverified process";
+    private const string UnverifiedGatewayAnswerMessage =
+        "Native Gateway endpoint ownership could not be verified. Companion could not verify which Gateway answered.";
 
     private const string RoleTag = "openclaw.connection.role";
     private const string OperationTag = "openclaw.connection.operation";
@@ -818,8 +820,14 @@ public sealed class GatewayConnectionManager :
 
             // The handshake runs on an already-open socket, so it may only re-inspect ownership.
             // Starting or waiting for the Gateway happens before the reconnect opens a new socket.
-            lifecycle.DataClient.HandshakeAuthorizationAsync =
-                cancellationToken => AuthorizeLiveCredentialHandoffAsync(cancellationToken, allowRuntimeStart: false);
+            lifecycle.DataClient.HandshakeAuthorizationAsync = async cancellationToken =>
+            {
+                var authorization = await AuthorizeLiveCredentialHandoffAsync(
+                    cancellationToken, allowRuntimeStart: false).ConfigureAwait(false);
+                if (!authorization.Allowed)
+                    NoteSharedTokenEndpointDenial(gen, authorization.FailureKind, authorization.Detail);
+                return authorization;
+            };
             lifecycle.DataClient.ReconnectAuthorizationAsync =
                 cancellationToken => AuthorizeLiveCredentialHandoffAsync(cancellationToken, allowRuntimeStart: true);
             _activeLifecycle = lifecycle;
@@ -862,6 +870,14 @@ public sealed class GatewayConnectionManager :
                         DescribeListenerOwnershipFailure(),
                         GatewayCommitted: true,
                         ErrorKind: GatewayErrorKind.LocalPortConflict));
+                }
+                else if (kind == GatewayErrorKind.Network)
+                {
+                    SettleSharedTokenAdmission(admission, gen, new SetupCodeResult(
+                        SetupCodeOutcome.ConnectionFailed,
+                        DescribeSharedTokenEndpointDenial(gen),
+                        GatewayCommitted: true,
+                        ErrorKind: GatewayErrorKind.Network));
                 }
             };
             lifecycle.DataClient.ProtocolCompatibilityChanged += (s, compatibility) =>
@@ -2227,6 +2243,17 @@ public sealed class GatewayConnectionManager :
                                 ErrorKind: CurrentSnapshot.OperatorErrorKind ?? GatewayErrorKind.Network);
                         }
 
+                        if (CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.Network &&
+                            OperatorClient is null &&
+                            !string.IsNullOrWhiteSpace(CurrentSnapshot.OperatorError))
+                        {
+                            return new(
+                                SetupCodeOutcome.ConnectionFailed,
+                                CurrentSnapshot.OperatorError,
+                                GatewayCommitted: true,
+                                ErrorKind: GatewayErrorKind.Network);
+                        }
+
                         return new(SetupCodeOutcome.ConnectionFailed, CurrentSnapshot.OperatorError ?? "The gateway connection did not start.",
                             GatewayCommitted: alreadyAccepted);
                     }
@@ -2279,7 +2306,10 @@ public sealed class GatewayConnectionManager :
                         }
                         else if (alreadyAccepted &&
                             recorded.Outcome == SetupCodeOutcome.ConnectionFailed &&
-                            recorded.ErrorKind is not (GatewayErrorKind.ProtocolMismatch or GatewayErrorKind.LocalPortConflict))
+                            recorded.ErrorKind is not (
+                                GatewayErrorKind.ProtocolMismatch or
+                                GatewayErrorKind.LocalPortConflict or
+                                GatewayErrorKind.Network))
                         {
                             outcome = new(SetupCodeOutcome.Success, GatewayCommitted: true);
                         }
@@ -2301,6 +2331,21 @@ public sealed class GatewayConnectionManager :
                         if (admission.Task.IsCompletedSuccessfully)
                         {
                             var recorded = await admission.Task.ConfigureAwait(false);
+                            var keepAcceptedReplacement = alreadyAccepted &&
+                                recorded.ErrorKind is not (
+                                    GatewayErrorKind.ProtocolMismatch or
+                                    GatewayErrorKind.LocalPortConflict or
+                                    GatewayErrorKind.Network);
+                            if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed &&
+                                !AdmissionFailureIsAfterObservation(generation, observationStartedAt, timeout) &&
+                                (recorded.GatewayCommitted || keepAcceptedReplacement))
+                            {
+                                newerOwner = true;
+                                return recorded.GatewayCommitted
+                                    ? recorded
+                                    : recorded with { GatewayCommitted = true };
+                            }
+
                             if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed &&
                                 !recorded.GatewayCommitted &&
                                 !AdmissionFailureIsAfterObservation(generation, observationStartedAt, timeout))
@@ -3010,8 +3055,11 @@ public sealed class GatewayConnectionManager :
             if (nativeInspectionUnavailable)
             {
                 failureKind = GatewayErrorKind.Network;
-                unverifiedListenerDetail = provenance?.Detail
-                    ?? "Native Gateway endpoint ownership could not be verified. Credentials were not sent.";
+                var detail = provenance?.Detail;
+                unverifiedListenerDetail = string.IsNullOrWhiteSpace(detail) ||
+                    detail.Contains("Credentials were not sent", StringComparison.Ordinal)
+                    ? UnverifiedGatewayAnswerMessage
+                    : detail;
             }
             var unexpectedManagedLocalOwner = !nativeInspectionUnavailable &&
                 provenance?.Kind is GatewayEndpointProvenanceKind.ConflictingOpenClawGateway
@@ -3086,6 +3134,41 @@ public sealed class GatewayConnectionManager :
             "failure",
             MapConnectionErrorCategory(failureKind));
         EmitStateChanged();
+    }
+
+    private long _endpointDenialGeneration;
+    private GatewayErrorKind? _endpointDenialKind;
+    private string? _endpointDenialDetail;
+
+    private void NoteSharedTokenEndpointDenial(long generation, GatewayErrorKind kind, string? detail)
+    {
+        lock (_operatorFailureLock)
+        {
+            _endpointDenialGeneration = generation;
+            _endpointDenialKind = kind;
+            _endpointDenialDetail = detail;
+        }
+    }
+
+    private string DescribeSharedTokenEndpointDenial(long generation)
+    {
+        lock (_operatorFailureLock)
+        {
+            if (_endpointDenialGeneration == generation &&
+                _endpointDenialKind == GatewayErrorKind.Network &&
+                !string.IsNullOrWhiteSpace(_endpointDenialDetail))
+            {
+                return _endpointDenialDetail.Contains("Credentials were not sent", StringComparison.Ordinal)
+                    ? UnverifiedGatewayAnswerMessage
+                    : _endpointDenialDetail;
+            }
+        }
+
+        var snapshotDetail = CurrentSnapshot.OperatorError;
+        return string.IsNullOrWhiteSpace(snapshotDetail) ||
+            snapshotDetail.Contains("Credentials were not sent", StringComparison.Ordinal)
+            ? UnverifiedGatewayAnswerMessage
+            : snapshotDetail;
     }
 
     private string DescribeListenerOwnershipFailure()

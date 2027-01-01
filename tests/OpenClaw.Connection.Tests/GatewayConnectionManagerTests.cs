@@ -4027,6 +4027,131 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_NativeOwnershipDenialBeforeDialKeepsCandidate()
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(_registry.GetById("native")! with { BootstrapToken = "boot-token" });
+        _registry.Save();
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            Kind = GatewayEndpointProvenanceKind.UnknownListener,
+            FailureReason = GatewayEndpointProvenanceFailureReason.ProcessIdentityUnavailable,
+            Detail = "process identity unavailable",
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+
+        var result = await manager.ConnectWithSharedTokenAsync("ws://127.0.0.1:18789", "rejected-token");
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.Network, result.ErrorKind);
+        Assert.True(result.GatewayCommitted);
+        Assert.Contains("process identity unavailable", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("rejected-token", _registry.GetById("native")?.SharedGatewayToken);
+        Assert.Null(_registry.GetById("native")?.BootstrapToken);
+        Assert.Empty(_factory.CreatedClients);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_LiveNetworkDenialKeepsTheOwnershipDiagnosis()
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(_registry.GetById("native")! with { BootstrapToken = "boot-token" });
+        _registry.Save();
+        FakeNativeGatewayRuntime? runtime = null;
+        runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeInspect = () =>
+            {
+                if (runtime!.InspectCount >= 1)
+                {
+                    runtime.Kind = GatewayEndpointProvenanceKind.UnknownListener;
+                    runtime.FailureReason = GatewayEndpointProvenanceFailureReason.ProcessIdentityUnavailable;
+                    runtime.Detail = "Native Gateway endpoint ownership could not be verified. Credentials were not sent.";
+                }
+            },
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = manager.ConnectWithSharedTokenAsync("ws://127.0.0.1:18789", "rejected-token");
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DataClient.HandshakeAuthorizationAsync is not null);
+        var client = Assert.Single(_factory.CreatedClients);
+        await client.DataClient.HandshakeAuthorizationAsync!(CancellationToken.None);
+        client.SimulateConnectionFailure(GatewayErrorKind.Network);
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.Network, result.ErrorKind);
+        Assert.True(result.GatewayCommitted);
+        Assert.Contains("could not verify which Gateway answered", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("Credentials were not sent", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("rejected-token", _registry.GetById("native")?.SharedGatewayToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_DisconnectAfterAcceptedReplacementKeepsIt()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-1",
+            Url = "ws://127.0.0.1:18789",
+            IsLocal = true,
+            SetupManagedDistroName = "OpenClawGateway",
+            BootstrapToken = "boot-token"
+        });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        var identity = new DeviceIdentity(_registry.GetIdentityDirectory("gw-1"));
+        identity.Initialize();
+        identity.StoreDeviceTokenForRole("operator", "device-token");
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var phase = 0;
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance,
+            endpointProvenanceProbe: async (_, _) =>
+            {
+                if (Volatile.Read(ref phase) == 1)
+                {
+                    blocked.TrySetResult();
+                    await hold.Task.ConfigureAwait(false);
+                }
+
+                return new GatewayEndpointProvenance(
+                    GatewayEndpointProvenanceKind.ExpectedManagedGateway, 18789);
+            })
+        {
+            SharedTokenValidator = (_, _, _, _) =>
+                Task.FromResult(new SetupCodeResult(SetupCodeOutcome.Success))
+        };
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = manager.ConnectWithSharedTokenAsync("ws://127.0.0.1:18789", "accepted-token");
+        await WaitUntilAsync(() => _factory.CreatedClients.Count == 1);
+        Volatile.Write(ref phase, 1);
+        _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+        await blocked.Task.WaitAsync(StepTimeout);
+        var disconnect = manager.DisconnectByUserAsync();
+        Volatile.Write(ref phase, 0);
+        hold.TrySetResult();
+        await disconnect.WaitAsync(StepTimeout);
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.True(result.GatewayCommitted);
+        Assert.Equal("accepted-token", _registry.GetById("gw-1")?.SharedGatewayToken);
+        Assert.Null(_registry.GetById("gw-1")?.BootstrapToken);
+        Assert.Null(manager.OperatorClient);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_ValidatedTokenStillReportsLiveProtocolFailure()
     {
         _registry.AddOrUpdate(new GatewayRecord
