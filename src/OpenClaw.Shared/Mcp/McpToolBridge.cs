@@ -488,32 +488,25 @@ public class McpToolBridge
     }
 
     private static CancellationTokenSource? TryLinkCallerDeadline(
-        JsonElement parameters, CancellationToken cancellationToken, out CancellationToken callerToken)
+        string command,
+        JsonElement parameters,
+        CancellationToken cancellationToken,
+        out CancellationToken callerToken,
+        out DateTimeOffset? callerDeadlineUtc)
     {
         callerToken = cancellationToken;
-        var hasAbsolute = parameters.TryGetProperty("deadlineAtUnixMs", out var absolute);
-        var hasDuration = parameters.TryGetProperty("deadlineMs", out var duration);
-        if (!hasAbsolute && !hasDuration)
+        callerDeadlineUtc = null;
+        if (!string.Equals(command, "app.connection.connectSharedToken", StringComparison.OrdinalIgnoreCase) ||
+            !parameters.TryGetProperty("deadlineAtUnixMs", out var absolute))
             return null;
 
-        long remainingMs;
-        if (hasAbsolute)
-        {
-            if (absolute.ValueKind != JsonValueKind.Number || !absolute.TryGetInt64(out var deadlineAt))
-                throw new McpToolException(
-                    "deadlineAtUnixMs must be an integer.",
-                    NodeToolErrorCategory.InvalidRequest);
-            remainingMs = deadlineAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        }
-        else
-        {
-            if (duration.ValueKind != JsonValueKind.Number || !duration.TryGetInt32(out var deadlineMs) || deadlineMs < 0)
-                throw new McpToolException(
-                    "deadlineMs must be a non-negative integer.",
-                    NodeToolErrorCategory.InvalidRequest);
-            remainingMs = deadlineMs;
-        }
+        if (absolute.ValueKind != JsonValueKind.Number || !absolute.TryGetInt64(out var deadlineAt))
+            throw new McpToolException(
+                "deadlineAtUnixMs must be an integer.",
+                NodeToolErrorCategory.InvalidRequest);
 
+        callerDeadlineUtc = DateTimeOffset.FromUnixTimeMilliseconds(deadlineAt);
+        var remainingMs = deadlineAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (remainingMs <= 0)
             linked.Cancel();
@@ -552,7 +545,7 @@ public class McpToolBridge
                 NodeToolErrorCategory.InvalidRequest);
         }
 
-        using var callerDeadline = TryLinkCallerDeadline(parameters, cancellationToken, out var callerToken);
+        using var callerDeadline = TryLinkCallerDeadline(name, parameters, cancellationToken, out var callerToken, out var callerDeadlineUtc);
         cancellationToken = callerToken;
 
         var caps = _capabilityProvider();
@@ -577,6 +570,7 @@ public class McpToolBridge
         {
             Id = Guid.NewGuid().ToString(),
             Command = name,
+            CallerDeadlineUtc = callerDeadlineUtc,
             Args = args,
             Telemetry = telemetry,
         };

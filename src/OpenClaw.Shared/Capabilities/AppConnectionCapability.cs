@@ -30,7 +30,7 @@ public sealed class AppConnectionCapability : NodeCapabilityBase
     public override IReadOnlyList<string> Commands => s_commands;
 
     public Func<string, Task<object?>>? ApplySetupCodeHandler;
-    public Func<string, string, CancellationToken, Task<object?>>? ConnectSharedTokenHandler;
+    public Func<string, string, CancellationToken, DateTimeOffset?, Task<object?>>? ConnectSharedTokenHandler;
     public Func<Task<object?>>? StatusHandler;
     public Func<Task<object?>>? GatewaysHandler;
     public Func<Task<object?>>? PendingApprovalsHandler;
@@ -110,7 +110,7 @@ public sealed class AppConnectionCapability : NodeCapabilityBase
             return Error("Missing required arg: token");
         if (ConnectSharedTokenHandler == null)
             return Error("Connect shared token handler not registered");
-        var result = await ConnectSharedTokenHandler(gatewayUrl, token, cancellationToken);
+        var result = await ConnectSharedTokenHandler(gatewayUrl, token, cancellationToken, request.CallerDeadlineUtc);
         return Success(result);
     }
 

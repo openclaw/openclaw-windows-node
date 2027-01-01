@@ -9024,6 +9024,26 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public void HandleRequestError_UnconfiguredToken_IsNotASharedTokenMismatch()
+    {
+        var helper = new GatewayClientTestHelper();
+        var auth = new List<string>();
+        helper.Client.AuthenticationFailed += (_, message) => auth.Add(message ?? "");
+        helper.TrackPendingRequest("req-auth-unconfigured", "connect");
+
+        helper.ProcessRawMessage("""
+        {
+            "type": "res",
+            "id": "req-auth-unconfigured",
+            "ok": false,
+            "error": { "message": "unauthorized", "code": "AUTH_TOKEN_NOT_CONFIGURED" }
+        }
+        """);
+
+        Assert.Contains(auth, message => message.StartsWith("AUTH_TOKEN_NOT_CONFIGURED:", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void HandleRequestError_TextRateLimit_IsRateLimitedNotSharedTokenRejection()
     {
         var helper = new GatewayClientTestHelper();

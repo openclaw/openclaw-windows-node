@@ -40,6 +40,10 @@ public class NodeInvokeRequest
     /// <summary>Transport-owned framed IO. Command JSON cannot supply or impersonate this channel.</summary>
     [JsonIgnore]
     internal FileTransfer.IFileInvocationChannel? FileChannel { get; set; }
+
+    /// <summary>Local shared-token caller deadline. Command JSON cannot set this.</summary>
+    [JsonIgnore]
+    internal DateTimeOffset? CallerDeadlineUtc { get; set; }
 }
 
 public class NodeInvokeCompletedEventArgs : EventArgs

@@ -4012,6 +4012,26 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public void SaveActiveCandidate_PastDeadlineDoesNotPublishEvenIfTheTokenIsLive()
+    {
+        SetupGateway("gw-1", "wss://test1");
+        _registry.Save();
+        var published = Path.Combine(_tempDir, "gateways.json");
+        var before = File.ReadAllText(published);
+        var registry = new GatewayRegistry(_tempDir, RealFileSystem.Instance);
+        registry.Load();
+
+        Assert.Throws<OperationCanceledException>(() => registry.SaveActiveCandidate(
+            registry.GetSnapshot(),
+            new GatewayRecord { Id = "new", Url = "wss://new.example" },
+            CancellationToken.None,
+            DateTimeOffset.UtcNow.AddMinutes(-1)));
+        Assert.Null(registry.FindByUrl("wss://new.example"));
+        Assert.Equal("gw-1", registry.ActiveGatewayId);
+        Assert.Equal(before, File.ReadAllText(published));
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_EarlierStopDoesNotBlockPreviousRecovery()
     {
         SetupGateway("gw-a", "wss://a.example");
@@ -4081,6 +4101,7 @@ public class GatewayConnectionManagerTests : IDisposable
         _registry.SetActive("gw-1");
         _registry.Save();
         var restoredSettings = false;
+        var clearedSettings = false;
         _resolver.OperatorCredential = new GatewayCredential(
             "pending", false, CredentialResolver.SourceSharedGatewayToken);
         var attempt = _manager.ConnectWithSharedTokenAsync(
@@ -4091,6 +4112,11 @@ public class GatewayConnectionManagerTests : IDisposable
             onNoActiveGateway: _ =>
             {
                 restoredSettings = true;
+                return Task.CompletedTask;
+            },
+            onRejectedSettingsCleared: _ =>
+            {
+                clearedSettings = true;
                 return Task.CompletedTask;
             });
         await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
@@ -4104,6 +4130,7 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
         Assert.False(result.GatewayCommitted);
         Assert.False(restoredSettings);
+        Assert.True(clearedSettings);
         Assert.Null(_registry.ActiveGatewayId);
         Assert.Null(_registry.GetById("gw-1"));
         Assert.Null(_registry.FindByUrl("wss://new.example"));
@@ -4121,6 +4148,21 @@ public class GatewayConnectionManagerTests : IDisposable
 
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
         Assert.Equal(GatewayErrorKind.RateLimited, result.ErrorKind);
+        Assert.True(result.GatewayCommitted);
+        Assert.Equal("pending", _registry.GetActive()?.SharedGatewayToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_UnconfiguredTokenKeepsCandidate()
+    {
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://test1", "pending");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("AUTH_TOKEN_NOT_CONFIGURED: unauthorized");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
         Assert.True(result.GatewayCommitted);
         Assert.Equal("pending", _registry.GetActive()?.SharedGatewayToken);
     }

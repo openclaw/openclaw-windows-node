@@ -3821,9 +3821,19 @@ public partial class OpenClawGatewayClient : WebSocketClientBase, IOperatorGatew
             var isDeviceMismatch =
                 string.Equals(detailCode, GatewayErrorClassifier.DeviceTokenMismatchCode, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(topLevelCode, GatewayErrorClassifier.DeviceTokenMismatchCode, StringComparison.OrdinalIgnoreCase);
+            var isSharedMismatch =
+                string.Equals(detailCode, GatewayErrorClassifier.SharedTokenMismatchCode, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(topLevelCode, GatewayErrorClassifier.SharedTokenMismatchCode, StringComparison.OrdinalIgnoreCase);
+            var isUnconfiguredToken =
+                string.Equals(detailCode, "AUTH_TOKEN_NOT_CONFIGURED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(topLevelCode, "AUTH_TOKEN_NOT_CONFIGURED", StringComparison.OrdinalIgnoreCase);
             var authMessage = isDeviceMismatch
                 ? $"{GatewayErrorClassifier.DeviceTokenMismatchCode}: {message}"
-                : message;
+                : isSharedMismatch
+                    ? $"{GatewayErrorClassifier.SharedTokenMismatchCode}: {message}"
+                    : isUnconfiguredToken
+                        ? $"AUTH_TOKEN_NOT_CONFIGURED: {message}"
+                        : message;
             RaiseAuthenticationFailed(authMessage);
             RaiseStatusChanged(ConnectionStatus.Error);
             return;

@@ -238,7 +238,10 @@ public sealed class GatewayRegistry
         ReplaceSnapshotAndSave(expectedMemory, replacement, expectedDisk: expectedMemory);
 
     internal GatewayRegistrySnapshot SaveActiveCandidate(
-        GatewayRegistrySnapshot previous, GatewayRecord candidate, CancellationToken cancellationToken = default)
+        GatewayRegistrySnapshot previous,
+        GatewayRecord candidate,
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? publishBeforeUtc = null)
     {
         var records = previous.Records.ToList();
         var index = records.FindIndex(r => r.Id == candidate.Id);
@@ -246,14 +249,15 @@ public sealed class GatewayRegistry
         else records[index] = candidate;
 
         // Like Save(), publish pending edits only if the last loaded disk state is unchanged.
-        return ReplaceSnapshotAndSave(previous, new(records, candidate.Id), expectedDisk: null, cancellationToken);
+        return ReplaceSnapshotAndSave(previous, new(records, candidate.Id), expectedDisk: null, cancellationToken, publishBeforeUtc);
     }
 
     private GatewayRegistrySnapshot ReplaceSnapshotAndSave(
         GatewayRegistrySnapshot expectedMemory,
         GatewayRegistrySnapshot replacement,
         GatewayRegistrySnapshot? expectedDisk,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? publishBeforeUtc = null)
     {
         GatewayRegistrySnapshot snapshot;
         lock (_lock)
@@ -264,7 +268,7 @@ public sealed class GatewayRegistry
             var previousActive = _activeId;
             _records = replacement.Records.ToList();
             _activeId = replacement.ActiveId;
-            try { SaveLocked(expectedDisk, cancellationToken); }
+            try { SaveLocked(expectedDisk, cancellationToken, publishBeforeUtc); }
             catch { _records = previousRecords; _activeId = previousActive; throw; }
             snapshot = new(_records.ToArray(), _activeId);
         }
@@ -421,7 +425,10 @@ public sealed class GatewayRegistry
             SaveLocked(expected);
     }
 
-    private void SaveLocked(GatewayRegistrySnapshot? expected = null, CancellationToken cancellationToken = default)
+    private void SaveLocked(
+        GatewayRegistrySnapshot? expected = null,
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? publishBeforeUtc = null)
     {
         using var lease = PersistenceFileLease.Acquire(_filePath);
         cancellationToken.ThrowIfCancellationRequested();
@@ -464,6 +471,8 @@ public sealed class GatewayRegistry
         {
             _fs.WriteAllText(tempPath, json);
             cancellationToken.ThrowIfCancellationRequested();
+            if (publishBeforeUtc is { } deadline && DateTimeOffset.UtcNow >= deadline)
+                throw new OperationCanceledException("The caller deadline elapsed before the Gateway registry was published.");
             _fs.MoveFile(tempPath, _filePath, overwrite: true);
             _records = records;
             _persisted = new(records.ToArray(), _activeId);
