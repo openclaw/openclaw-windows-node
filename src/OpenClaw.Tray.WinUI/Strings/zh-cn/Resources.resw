@@ -4856,6 +4856,9 @@
   <data name="ChatPage_AttachFile" xml:space="preserve">
     <value>附加文件</value>
   </data>
+  <data name="ChatPage_AttachmentUnreadable" xml:space="preserve">
+    <value>无法读取“{0}”。如果该文件已在其他程序中打开，请先在该程序中将其关闭，然后重试。</value>
+  </data>
   <data name="ChatPage_Cancel" xml:space="preserve">
     <value>取消</value>
   </data>

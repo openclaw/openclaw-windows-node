@@ -559,6 +559,95 @@ public sealed class InteractiveGatewayChatTests
         await client.DisconnectAsync();
     }
 
+    // Gateway 2026.12.24 streams and saves the raw MEDIA: line for an absolute path. The run can end with that text
+    // before a second final and chat.history carry the managed attachment (chat-send-source-finalization.ts).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DocumentStreamedAsMediaLine_BecomesDownloadableWhenTheGatewaySendsItsAttachment(bool runEndsWithRawText)
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string runId = "fixture-chat-1";
+        const string sessionId = "fixture-session";
+        const string raw = "Here is the report.\nMEDIA:/home/agent/workspace/report.docx";
+        object[] managed =
+        [
+            new { type = "text", text = "Here is the report." },
+            new
+            {
+                type = "attachment",
+                attachment = new
+                {
+                    artifactId = "fixture-artifact", url = "/api/chat/media/outgoing/fixture/report/full", kind = "document",
+                    label = "report.docx", sizeBytes = 37_406,
+                    mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                },
+            },
+        ];
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        object[] saved = [];
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(allowChatSend: true), token);
+        server.OverrideSessionListRead(_ => new { sessions = new[] { new { key, sessionId, status = "done", hasActiveRun = false } } });
+        server.OverrideChatRead("chat.history", _ => new { sessionKey = key, sessionId, messages = saved });
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        using var bridge = new GatewayClientChatBridge(client);
+        await using var provider = new OpenClawChatDataProvider(bridge, null, temp.Combine("tools.json"),
+            temp.Combine("attachments.json"), temp.Combine("last-chat.json"));
+        var attachmentReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ChatMessageReceived += (_, message) =>
+        {
+            if (message.IsFinal && message.ContentParts.Any(part => part.Media?.ArtifactId is not null))
+                attachmentReceived.TrySetResult();
+        };
+        await client.ConnectAsync();
+        await WaitAsync(() => provider.GetSessionId(key) == sessionId, HistoryMergeTimeout);
+        await provider.LoadAsync();
+        await provider.LoadHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+
+        await provider.SendMessageAsync(key, "Write the report.");
+        await server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
+        await server.PublishChatContentAsync(key, runId, [new { type = "text", text = raw }], isFinal: false);
+        if (runEndsWithRawText)
+            await server.PublishTranscriptEventAsync("session.message", new
+            {
+                sessionKey = key, sessionId, runId, messageId = "reply", messageSeq = 2,
+                message = new
+                {
+                    role = "assistant", content = new[] { new { type = "text", text = raw } }, timestamp, stopReason = "stop",
+                    __openclaw = new { id = "reply", seq = 2, runId },
+                },
+            });
+        await server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "end" });
+        if (runEndsWithRawText)
+            await server.PublishChatFinalAsync(key, runId, raw);
+        await server.PublishChatContentAsync(key, runId, managed, isFinal: true);
+        await attachmentReceived.Task.WaitAsync(HistoryMergeTimeout);
+        await AssertDownloadableAsync();
+
+        saved =
+        [
+            new { role = "user", content = "Write the report.", timestamp, __openclaw = new { id = "prompt", seq = 1, runId } },
+            new { role = "assistant", content = managed, timestamp, stopReason = "stop", __openclaw = new { id = "reply", seq = 2, runId } },
+        ];
+        await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        await AssertDownloadableAsync();
+        await client.DisconnectAsync();
+
+        async Task AssertDownloadableAsync()
+        {
+            var replies = (await provider.LoadAsync()).Timelines[key].Entries
+                .Where(entry => entry.Kind == ChatTimelineItemKind.Assistant).ToArray();
+            Assert.Equal("Here is the report.", string.Concat(replies.Select(reply => reply.Text)));
+            var metadata = provider.GetEntryMetadata(key);
+            var media = Assert.Single(replies.SelectMany(reply => metadata[reply.Id].AssistantContent?.Media ?? []));
+            Assert.Equal(("report.docx", ChatMediaContentKind.File, ChatMediaContentSource.Structured, "fixture-artifact"),
+                (media.DisplayName, media.Kind, media.Reference.Source, media.Reference.ArtifactId));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
