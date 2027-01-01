@@ -312,16 +312,18 @@ public sealed class ChatReconnectPartialReplyTests
         /// <summary>
         /// Closes the socket, lets the Gateway carry on unseen, then waits for the automatic reconnect to show history.
         /// Like the chat window, it asks for history on every change until the new connection answers. Without a history
-        /// read, it returns once chat is connected again.
+        /// read, it returns once both sides have the new connection.
         /// </summary>
         public async Task DropAsync(Action? whileOffline = null, bool readHistory = true)
         {
             var offline = WaitForAsync(snapshot => snapshot.ConnectionStatus != Connected);
+            var connects = _server.Requests.Count(request => request.Method == "connect");
             await _server.CloseConnectionsAsync();
             whileOffline?.Invoke();
             await offline;
             if (!readHistory)
             {
+                await _server.WaitForCompletedRequestAsync("connect", occurrence: connects + 1).WaitAsync(StepTimeout);
                 await WaitForAsync(snapshot => snapshot.ConnectionStatus == Connected);
                 return;
             }
