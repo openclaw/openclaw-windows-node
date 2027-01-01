@@ -4158,6 +4158,48 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_StoppedPreviousProfileDoesNotStartItsTunnel()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a",
+            SshTunnel = new SshTunnelConfig("user", "tunnel-host", 22, 18791)
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        bool? startRuntime = null;
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance);
+        manager.SetGatewayConnectionIntent("gw-a", shouldBeConnected: false);
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = manager.ConnectWithSharedTokenAsync(
+            "wss://new.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: (_, _) =>
+            {
+                startRuntime = manager.StartRuntimeWithCommittedSettings;
+                return Task.CompletedTask;
+            });
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.False(startRuntime);
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-a", _registry.ActiveGatewayId);
+        Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
+        Assert.NotNull(_registry.GetById("gw-a")?.SshTunnel);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_LiveNetworkDenialKeepsTheOwnershipDiagnosis()
     {
         SetupNativeGateway();

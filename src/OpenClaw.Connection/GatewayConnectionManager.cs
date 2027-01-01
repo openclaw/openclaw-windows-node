@@ -2403,9 +2403,11 @@ public sealed class GatewayConnectionManager :
                     failure = ex.Message;
                 }
 
+                var restoredId = previous.ActiveId;
                 var recoverPreviousRuntime = !newerOwner &&
-                    IsAutomaticReconnectAllowed(recordId) &&
-                    (restoreLiveGatewayId is null || IsAutomaticReconnectAllowed(restoreLiveGatewayId));
+                    restoredId is not null &&
+                    IsAutomaticReconnectAllowed(restoredId) &&
+                    IsAutomaticReconnectAllowed(recordId);
                 StartRuntimeWithCommittedSettings = recoverPreviousRuntime;
                 (SetupCodeResult rollback, bool restored) restore;
                 try
