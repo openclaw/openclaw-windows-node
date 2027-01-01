@@ -463,6 +463,7 @@ public sealed class GatewayRegistry
         try
         {
             _fs.WriteAllText(tempPath, json);
+            cancellationToken.ThrowIfCancellationRequested();
             _fs.MoveFile(tempPath, _filePath, overwrite: true);
             _records = records;
             _persisted = new(records.ToArray(), _activeId);

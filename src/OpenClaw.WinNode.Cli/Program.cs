@@ -246,12 +246,13 @@ internal static class CliRunner
             }
         }
 
+        var sharedTokenDeadline = !options.ListTools &&
+            ShouldSendSharedTokenDeadline(options.Command, endpointUri.IsLoopback)
+            ? CallerDeadlineAtUnixMs(options.InvokeTimeoutMs, DateTimeOffset.UtcNow)
+            : (long?)null;
         var (requestBytes, requestLength) = options.ListTools
             ? BuildToolsListBody()
-            : BuildToolsCallBody(
-                options.Command!,
-                arguments,
-                CallerDeadlineAtUnixMs(options.InvokeTimeoutMs, DateTimeOffset.UtcNow));
+            : BuildToolsCallBody(options.Command!, arguments, sharedTokenDeadline);
 
         // F-18: compute the timeout in long arithmetic so very large
         // (but in-range) --invoke-timeout values can't overflow into a
@@ -507,6 +508,10 @@ internal static class CliRunner
 
     internal static long CallerDeadlineAtUnixMs(int invokeTimeoutMs, DateTimeOffset utcNow) =>
         utcNow.ToUnixTimeMilliseconds() + CallerDeadlineMs(invokeTimeoutMs);
+
+    internal static bool ShouldSendSharedTokenDeadline(string? command, bool endpointIsLoopback) =>
+        endpointIsLoopback &&
+        string.Equals(command, "app.connection.connectSharedToken", StringComparison.Ordinal);
 
     internal static (byte[] Buffer, int Length) BuildToolsCallBody(
         string command, JsonElement arguments, long? deadlineAtUnixMs = null)

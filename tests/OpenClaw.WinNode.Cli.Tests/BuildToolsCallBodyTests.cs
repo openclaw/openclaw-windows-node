@@ -78,6 +78,9 @@ public class BuildToolsCallBodyTests
         Assert.Equal(106000, parameters.GetProperty("deadlineAtUnixMs").GetInt64());
         Assert.False(parameters.TryGetProperty("deadlineMs", out _));
         Assert.Empty(parameters.GetProperty("arguments").EnumerateObject());
+        Assert.True(CliRunner.ShouldSendSharedTokenDeadline("app.connection.connectSharedToken", endpointIsLoopback: true));
+        Assert.False(CliRunner.ShouldSendSharedTokenDeadline("app.connection.connectSharedToken", endpointIsLoopback: false));
+        Assert.False(CliRunner.ShouldSendSharedTokenDeadline("system.which", endpointIsLoopback: true));
     }
 
     [Fact]

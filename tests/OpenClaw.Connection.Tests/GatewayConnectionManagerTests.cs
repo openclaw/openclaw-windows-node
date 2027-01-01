@@ -3989,6 +3989,127 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public void SaveActiveCandidate_CancelDuringStagingDoesNotPublish()
+    {
+        SetupGateway("gw-1", "wss://test1");
+        _registry.Save();
+        var published = Path.Combine(_tempDir, "gateways.json");
+        var before = File.ReadAllText(published);
+        using var cancel = new CancellationTokenSource();
+        var files = new CancelOnWriteFileSystem(RealFileSystem.Instance, cancel);
+        var registry = new GatewayRegistry(_tempDir, files);
+        registry.Load();
+
+        Assert.Throws<OperationCanceledException>(() => registry.SaveActiveCandidate(
+            registry.GetSnapshot(),
+            new GatewayRecord { Id = "new", Url = "wss://new.example" },
+            cancel.Token));
+
+        Assert.False(files.Moved);
+        Assert.Null(registry.FindByUrl("wss://new.example"));
+        Assert.Equal("gw-1", registry.ActiveGatewayId);
+        Assert.Equal(before, File.ReadAllText(published));
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_EarlierStopDoesNotBlockPreviousRecovery()
+    {
+        SetupGateway("gw-a", "wss://a.example");
+        _registry.AddOrUpdate(new GatewayRecord { Id = "gw-b", Url = "wss://b.example" });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _manager.SetGatewayConnectionIntent("gw-b", shouldBeConnected: false);
+        _resolver.OperatorCredential = new GatewayCredential(
+            "prior", false, CredentialResolver.SourceSharedGatewayToken);
+        await _manager.ConnectAsync("gw-a");
+        Assert.Single(_factory.CreatedClients).SimulateHandshake();
+        await WaitUntilAsync(() => _manager.CurrentSnapshot.OperatorState == RoleConnectionState.Connected);
+
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://b.example", "rejected-token");
+        await WaitUntilAsync(() => _factory.CreatedClients.Count == 2);
+        var recovery = Task.Run(async () =>
+        {
+            await WaitUntilAsync(() => _factory.CreatedClients.Count >= 3);
+            _factory.CreatedClients[2].SimulateHandshake();
+        });
+        _factory.CreatedClients[1].SimulateAuthFailed("shared token rejected");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+        await recovery.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-a", _registry.ActiveGatewayId);
+        Assert.Equal(RoleConnectionState.Connected, _manager.CurrentSnapshot.OperatorState);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_EditedPreviousSshStillDropsRejectedCandidate()
+    {
+        var tunnel = new SshTunnelConfig("user", "tunnel-host", 22, 18791);
+        SetupGateway("gw-1", "wss://test1");
+        var saved = _registry.GetById("gw-1")!;
+        _registry.AddOrUpdate(saved with { SshTunnel = tunnel });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
+        await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
+        var writer = new GatewayRegistry(_tempDir);
+        writer.Load();
+        writer.AddOrUpdate(writer.GetById("gw-1")! with { SshTunnel = tunnel with { LocalPort = 18792 } });
+        writer.SetActive(writer.FindByUrl("wss://new.example")!.Id);
+        writer.Save();
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-1", _registry.ActiveGatewayId);
+        Assert.Equal(18792, _registry.GetById("gw-1")?.SshTunnel?.LocalPort);
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_RemovedPreviousGatewayDoesNotRestoreItsSettings()
+    {
+        var tunnel = new SshTunnelConfig("user", "tunnel-host", 22, 18791);
+        SetupGateway("gw-1", "wss://test1");
+        _registry.AddOrUpdate(_registry.GetById("gw-1")! with { SshTunnel = tunnel });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        var restoredSettings = false;
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://new.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: null,
+            onNoActiveGateway: _ =>
+            {
+                restoredSettings = true;
+                return Task.CompletedTask;
+            });
+        await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
+        var writer = new GatewayRegistry(_tempDir);
+        writer.Load();
+        writer.RemoveAndSave("gw-1");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.False(restoredSettings);
+        Assert.Null(_registry.ActiveGatewayId);
+        Assert.Null(_registry.GetById("gw-1"));
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_TextRateLimitKeepsCandidate()
     {
         _resolver.OperatorCredential = new GatewayCredential(
@@ -6734,6 +6855,37 @@ public class GatewayConnectionManagerTests : IDisposable
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         Assert.NotNull(field);
         return (long)field!.GetValue(manager)!;
+    }
+
+    private sealed class CancelOnWriteFileSystem : IFileSystem
+    {
+        private readonly IFileSystem _inner;
+        private readonly CancellationTokenSource _cancel;
+        public bool Moved { get; private set; }
+
+        public CancelOnWriteFileSystem(IFileSystem inner, CancellationTokenSource cancel)
+        {
+            _inner = inner;
+            _cancel = cancel;
+        }
+
+        public bool FileExists(string path) => _inner.FileExists(path);
+        public string ReadAllText(string path) => _inner.ReadAllText(path);
+        public void WriteAllText(string path, string content)
+        {
+            _inner.WriteAllText(path, content);
+            _cancel.Cancel();
+        }
+        public void CreateDirectory(string path) => _inner.CreateDirectory(path);
+        public bool DirectoryExists(string path) => _inner.DirectoryExists(path);
+        public void CopyFile(string source, string destination, bool overwrite) =>
+            _inner.CopyFile(source, destination, overwrite);
+        public void DeleteFile(string path) => _inner.DeleteFile(path);
+        public void MoveFile(string source, string destination, bool overwrite)
+        {
+            Moved = true;
+            _inner.MoveFile(source, destination, overwrite);
+        }
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
