@@ -2122,7 +2122,7 @@ public sealed class GatewayConnectionManager :
                         try
                         {
                             validationUrl = await isolatedValidationTunnel
-                                .StartAsync(validationConfig, CancellationToken.None)
+                                .StartAsync(validationConfig, cancellationToken)
                                 .ConfigureAwait(false);
                         }
                         catch (Exception ex)
@@ -2146,7 +2146,7 @@ public sealed class GatewayConnectionManager :
                     var validationAuthorization = await AuthorizeCredentialForEndpointAsync(
                         validationRecord,
                         validationCredential,
-                        CancellationToken.None).ConfigureAwait(false);
+                        cancellationToken).ConfigureAwait(false);
                     if (!validationAuthorization.Allowed)
                     {
                         return new SetupCodeResult(
@@ -2157,7 +2157,7 @@ public sealed class GatewayConnectionManager :
 
                     var validation = SharedTokenValidator is not null
                         ? await SharedTokenValidator(
-                            validationUrl, token, identityDir, CancellationToken.None).ConfigureAwait(false)
+                            validationUrl, token, identityDir, cancellationToken).ConfigureAwait(false)
                         : await ValidateSharedTokenBeforeReplacementAsync(
                         validationUrl,
                         token,
@@ -2165,7 +2165,8 @@ public sealed class GatewayConnectionManager :
                         validationRecord,
                         isolatedValidationTunnel,
                         isolatedValidationConfig,
-                        isolatedValidationTunnel?.OwnershipGeneration);
+                        isolatedValidationTunnel?.OwnershipGeneration,
+                        cancellationToken);
                     if (validation.Outcome != SetupCodeOutcome.Success)
                         return validation;
                 }
@@ -2215,6 +2216,8 @@ public sealed class GatewayConnectionManager :
                     isolatedValidationTunnel = null;
                     isolatedValidationConfig = null;
                 }
+                var previousProfileAllowsRuntime = previousActiveId is not null &&
+                    IsAutomaticReconnectAllowed(previousActiveId);
                 if (wasDisconnected)
                     SetGatewayConnectionIntent(recordId, shouldBeConnected: true);
                 long? observationStart = null;
@@ -2404,9 +2407,12 @@ public sealed class GatewayConnectionManager :
                 }
 
                 var restoredId = previous.ActiveId;
+                var restoredAllowsRuntime = restoredId is not null &&
+                    (string.Equals(restoredId, recordId, StringComparison.Ordinal)
+                        ? previousProfileAllowsRuntime
+                        : IsAutomaticReconnectAllowed(restoredId));
                 var recoverPreviousRuntime = !newerOwner &&
-                    restoredId is not null &&
-                    IsAutomaticReconnectAllowed(restoredId) &&
+                    restoredAllowsRuntime &&
                     IsAutomaticReconnectAllowed(recordId);
                 StartRuntimeWithCommittedSettings = recoverPreviousRuntime;
                 (SetupCodeResult rollback, bool restored) restore;
@@ -2551,7 +2557,7 @@ public sealed class GatewayConnectionManager :
                     var active = saved.Records.FirstOrDefault(record => record.Id == saved.ActiveId);
                     if (active is not null && onGatewayCommitted is not null)
                         await onGatewayCommitted(active, CancellationToken.None).ConfigureAwait(false);
-                    else if (active is null && PreviousGatewayWasRemoved(previous, saved))
+                    else if (active is null && previous.ActiveId is not null)
                     {
                         if (onRejectedSettingsCleared is not null)
                             await onRejectedSettingsCleared(CancellationToken.None).ConfigureAwait(false);
@@ -2647,11 +2653,6 @@ public sealed class GatewayConnectionManager :
     private static bool SameGatewayRecord(GatewayRecord left, GatewayRecord right) =>
         (left with { LastConnected = null }) == (right with { LastConnected = null });
 
-    private static bool PreviousGatewayWasRemoved(GatewayRegistrySnapshot previous, GatewayRegistrySnapshot saved) =>
-        previous.ActiveId is not null &&
-        saved.ActiveId is null &&
-        saved.Records.All(record => record.Id != previous.ActiveId);
-
     private static bool IsActiveCandidate(GatewayRecord candidate, GatewayRegistrySnapshot snapshot) =>
         snapshot.ActiveId == candidate.Id &&
         snapshot.Records.Any(r => (r with { LastConnected = null }) == (candidate with { LastConnected = null }));
@@ -2719,7 +2720,7 @@ public sealed class GatewayConnectionManager :
                 var active = observed.Records.FirstOrDefault(r => r.Id == observed.ActiveId);
                 if (!candidateActive && active is not null && onGatewayCommitted is not null)
                     await onGatewayCommitted(active, CancellationToken.None).ConfigureAwait(false);
-                else if (active is null && PreviousGatewayWasRemoved(previous, observed))
+                else if (active is null && previous.ActiveId is not null)
                 {
                     if (onRejectedSettingsCleared is not null)
                         await onRejectedSettingsCleared(CancellationToken.None).ConfigureAwait(false);
@@ -2817,7 +2818,8 @@ public sealed class GatewayConnectionManager :
         GatewayRecord existing,
         ISshTunnelManager? validationTunnel,
         SshTunnelConfig? validationTunnelConfig,
-        long? expectedTunnelOwnershipGeneration)
+        long? expectedTunnelOwnershipGeneration,
+        CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(identityDir);
         using var client = CreateSharedTokenValidationClient(
@@ -2834,12 +2836,18 @@ public sealed class GatewayConnectionManager :
 
         try
         {
-            await client.ConnectAsync();
-            var completed = await Task.WhenAny(completion.Task, Task.Delay(TimeSpan.FromSeconds(15)));
-            if (completed != completion.Task)
-                return new SetupCodeResult(SetupCodeOutcome.ConnectionFailed, "Timed out validating shared gateway token");
-
-            return await completion.Task;
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            budget.CancelAfter(TimeSpan.FromSeconds(15));
+            await client.ConnectAsync().WaitAsync(budget.Token).ConfigureAwait(false);
+            return await completion.Task.WaitAsync(budget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return new SetupCodeResult(SetupCodeOutcome.ConnectionFailed, "Timed out validating shared gateway token");
         }
         catch (Exception ex)
         {
