@@ -8181,11 +8181,12 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             {
                 SessionKey = "main",
                 Role = "assistant",
-                State = "final",
                 Text = "saved hello reply",
                 IsTranscriptSnapshot = true,
                 PersistedRunId = "skewed-run",
                 TranscriptSessionId = "main-session",
+                OpenClawId = "saved-hello-1",
+                OpenClawSeq = 4,
                 Ts = skewed + 3,
             });
             bridge.RaiseChat(new ChatMessageInfo

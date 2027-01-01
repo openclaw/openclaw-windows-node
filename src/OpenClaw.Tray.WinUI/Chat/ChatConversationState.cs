@@ -2919,6 +2919,9 @@ internal sealed class ChatConversationState
             {
                 if (!message.IsFinal || assistantText.Length == 0 && assistantContent is null)
                     return new(false, true, null, activeRunId, null, false);
+                if (assistantText.Length > 0 &&
+                    TranscriptReplyAlreadyVisibleLocked(threadId, attributedRunId, assistantText))
+                    return new(false, true, BuildSnapshotLocked(context), activeRunId, null, false);
                 metadata = metadata with { BackgroundFinalRunId = attributedRunId };
                 ApplyEventLocked(threadId, new ChatBackgroundFinalEvent(assistantText), metadata);
                 return new(false, true, BuildSnapshotLocked(context), activeRunId, null, false);
@@ -3072,6 +3075,19 @@ internal sealed class ChatConversationState
                 metadata);
             ApplyEventLocked(threadId, new ChatReasoningEndEvent(), null);
         }
+    }
+
+    private bool TranscriptReplyAlreadyVisibleLocked(string threadId, string? runId, string text)
+    {
+        if (string.IsNullOrEmpty(runId) ||
+            !_timelines.TryGetValue(threadId, out var timeline) ||
+            !_entryMeta.TryGetValue(threadId, out var metadata))
+            return false;
+        return timeline.Entries.Any(entry =>
+            entry.Kind == ChatTimelineItemKind.Assistant &&
+            entry.Text == text &&
+            metadata.TryGetValue(entry.Id, out var existing) &&
+            existing.TranscriptRunId == runId);
     }
 
     private bool IsTerminalAssistantRetransmitLocked(
