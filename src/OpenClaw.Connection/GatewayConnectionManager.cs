@@ -2001,7 +2001,8 @@ public sealed class GatewayConnectionManager :
         SshTunnelConfig? sshTunnel,
         Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted,
         Func<CancellationToken, Task>? onAttemptStarted = null,
-        Func<CancellationToken, Task>? onNoActiveGateway = null)
+        Func<CancellationToken, Task>? onNoActiveGateway = null,
+        CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
 
@@ -2014,23 +2015,15 @@ public sealed class GatewayConnectionManager :
 
         try
         {
-            // Queue time and recovery share this call's response budget. A later
-            // caller must not save a gateway after its own deadline has elapsed.
+            // The caller's cancellation stops a queued attempt before it saves.
+            // Handshake observation keeps its own budget after the save.
             var timeout = ResolveSharedTokenHandshakeTimeout(
                 Environment.GetEnvironmentVariable(SharedTokenHandshakeTimeoutEnvironmentVariable));
-            var responseStarted = _credentialHandoffTimeProvider.GetTimestamp();
-            using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
-            await _transitionSemaphore.WaitAsync();
+            using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(cancellationToken);
+            await _transitionSemaphore.WaitAsync(cancellationToken);
             var transitionLockHeld = true;
             try
             {
-                if (SharedTokenResponseBudgetExhausted(responseStarted, timeout))
-                {
-                    return new SetupCodeResult(
-                        SetupCodeOutcome.ConnectionFailed,
-                        "The shared-token connection did not start before its response deadline.");
-                }
-
                 if (onAttemptStarted is not null)
                     await onAttemptStarted(CancellationToken.None).ConfigureAwait(false);
 
@@ -2124,11 +2117,11 @@ public sealed class GatewayConnectionManager :
                         SshTunnel = sshTunnel,
                     })
                     .PreserveAdvancedFields(existing);
-                if (SharedTokenResponseBudgetExhausted(responseStarted, timeout))
+                if (cancellationToken.IsCancellationRequested)
                 {
                     return new SetupCodeResult(
                         SetupCodeOutcome.ConnectionFailed,
-                        "The shared-token connection did not start before its response deadline.");
+                        "The shared-token connection was cancelled before it saved a gateway.");
                 }
 
                 var previousActiveId = previous.ActiveId;
@@ -2163,7 +2156,7 @@ public sealed class GatewayConnectionManager :
                 }
                 if (wasDisconnected)
                     SetGatewayConnectionIntent(recordId, shouldBeConnected: true);
-                long? observationStart = responseStarted;
+                long? observationStart = null;
 
                 // Observe the first definitive outcome, not connection health at some later poll.
                 // Event handlers need the transition lock; keep the manual lease across the wait.
@@ -2300,6 +2293,12 @@ public sealed class GatewayConnectionManager :
                     _transitionSemaphore.Release();
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !gatewayCommitted)
+        {
+            return new SetupCodeResult(
+                SetupCodeOutcome.ConnectionFailed,
+                "The shared-token connection was cancelled before it saved a gateway.");
+        }
         catch (DeviceIdentityLoadException ex)
         {
             var detail = BuildIdentityFailureDetail(ex);
@@ -2332,10 +2331,6 @@ public sealed class GatewayConnectionManager :
 
         return TimeSpan.FromMilliseconds(DefaultSharedTokenHandshakeTimeoutMilliseconds);
     }
-
-    private bool SharedTokenResponseBudgetExhausted(long started, TimeSpan timeout) =>
-        timeout > TimeSpan.Zero &&
-        _credentialHandoffTimeProvider.GetElapsedTime(started) >= timeout;
 
     private static string DescribeSharedTokenProtocolMismatch(GatewayProtocolCompatibility compatibility) =>
         compatibility.State switch
@@ -2374,7 +2369,7 @@ public sealed class GatewayConnectionManager :
                         await onGatewayCommitted(active, CancellationToken.None).ConfigureAwait(false);
                     else if (active is null && onNoActiveGateway is not null)
                         await onNoActiveGateway(CancellationToken.None).ConfigureAwait(false);
-                    return (Failed(""), true);
+                    return (Failed(""), saved.ActiveId == previous.ActiveId);
                 }
                 catch (Exception settingsError)
                 {
@@ -2453,7 +2448,8 @@ public sealed class GatewayConnectionManager :
             records[index] = previousCandidate;
         }
 
-        var activeId = previous.ActiveId;
+        var candidateStillActive = string.Equals(source.ActiveId, candidate.Id, StringComparison.Ordinal);
+        var activeId = candidateStillActive ? previous.ActiveId : source.ActiveId;
         if (activeId is not null && records.All(record => record.Id != activeId))
             return false;
 

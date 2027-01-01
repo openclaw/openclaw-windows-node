@@ -321,7 +321,7 @@ public partial class App
             };
         };
 
-        connection.ConnectSharedTokenHandler = async (gatewayUrl, token) =>
+        connection.ConnectSharedTokenHandler = async (gatewayUrl, token, cancellationToken) =>
         {
             if (_connectionManager == null)
                 return new { outcome = "ConnectionFailed", error = "Connection manager is not initialized", connected = false };
@@ -350,7 +350,8 @@ public partial class App
                     if (beforeSettings is { } snapshot && candidateSettings is { } expected)
                         _gatewayDirectConnectService.RestoreConnectionSettings(snapshot, expected);
                     return Task.CompletedTask;
-                });
+                },
+                cancellationToken: cancellationToken);
             var current = _connectionManager.CurrentSnapshot;
             return new
             {

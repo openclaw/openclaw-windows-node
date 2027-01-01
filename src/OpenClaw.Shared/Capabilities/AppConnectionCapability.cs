@@ -30,7 +30,7 @@ public sealed class AppConnectionCapability : NodeCapabilityBase
     public override IReadOnlyList<string> Commands => s_commands;
 
     public Func<string, Task<object?>>? ApplySetupCodeHandler;
-    public Func<string, string, Task<object?>>? ConnectSharedTokenHandler;
+    public Func<string, string, CancellationToken, Task<object?>>? ConnectSharedTokenHandler;
     public Func<Task<object?>>? StatusHandler;
     public Func<Task<object?>>? GatewaysHandler;
     public Func<Task<object?>>? PendingApprovalsHandler;
@@ -43,14 +43,24 @@ public sealed class AppConnectionCapability : NodeCapabilityBase
 
     public AppConnectionCapability(IOpenClawLogger logger) : base(logger) { }
 
-    public override async Task<NodeInvokeResponse> ExecuteAsync(NodeInvokeRequest request)
+    public override Task<NodeInvokeResponse> ExecuteAsync(NodeInvokeRequest request) =>
+        ExecuteAsync(request, CancellationToken.None);
+
+    public override Task<NodeInvokeResponse> ExecuteAsync(NodeInvokeRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Command == "app.connection.connectSharedToken")
+            return HandleConnectSharedToken(request, cancellationToken);
+        return ExecuteCoreAsync(request);
+    }
+
+    private async Task<NodeInvokeResponse> ExecuteCoreAsync(NodeInvokeRequest request)
     {
         return request.Command switch
         {
             "app.connection.status" => await HandleStatus(),
             "app.connection.gateways" => await HandleGateways(),
             "app.connection.applySetupCode" => await HandleApplySetupCode(request),
-            "app.connection.connectSharedToken" => await HandleConnectSharedToken(request),
+            "app.connection.connectSharedToken" => await HandleConnectSharedToken(request, CancellationToken.None),
             "app.connection.pendingApprovals" => await HandlePendingApprovals(),
             "app.connection.approveDevicePairing" => await HandleApproveDevicePairing(request),
             "app.connection.rejectDevicePairing" => await HandleRejectDevicePairing(request),
@@ -89,7 +99,8 @@ public sealed class AppConnectionCapability : NodeCapabilityBase
         return Success(result);
     }
 
-    private async Task<NodeInvokeResponse> HandleConnectSharedToken(NodeInvokeRequest request)
+    private async Task<NodeInvokeResponse> HandleConnectSharedToken(
+        NodeInvokeRequest request, CancellationToken cancellationToken)
     {
         var gatewayUrl = GetStringArg(request.Args, "gatewayUrl");
         var token = GetStringArg(request.Args, "token");
@@ -99,7 +110,7 @@ public sealed class AppConnectionCapability : NodeCapabilityBase
             return Error("Missing required arg: token");
         if (ConnectSharedTokenHandler == null)
             return Error("Connect shared token handler not registered");
-        var result = await ConnectSharedTokenHandler(gatewayUrl, token);
+        var result = await ConnectSharedTokenHandler(gatewayUrl, token, cancellationToken);
         return Success(result);
     }
 

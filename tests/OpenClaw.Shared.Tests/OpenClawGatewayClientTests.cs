@@ -9005,6 +9005,26 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public void HandleRequestError_TextRateLimit_IsRateLimitedNotSharedTokenRejection()
+    {
+        var helper = new GatewayClientTestHelper();
+        var failures = helper.CaptureConnectionFailures();
+        helper.TrackPendingRequest("req-auth-rate", "connect");
+
+        helper.ProcessRawMessage("""
+        {
+            "type": "res",
+            "id": "req-auth-rate",
+            "ok": false,
+            "error": "too many failed authentication attempts"
+        }
+        """);
+
+        Assert.Equal([GatewayErrorKind.RateLimited], failures);
+        Assert.True(helper.GetAuthFailedFlag());
+    }
+
+    [Fact]
     public void HandleRequestError_SharedTokenMismatchNestedCode_RaisesTypedAuthFailure()
     {
         var helper = new GatewayClientTestHelper();
