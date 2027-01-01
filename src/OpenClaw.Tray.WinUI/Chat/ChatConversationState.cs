@@ -2844,20 +2844,24 @@ internal sealed class ChatConversationState
                 isTerminal &&
                 string.IsNullOrWhiteSpace(message.RunId) &&
                 activeRunId is null &&
-                GetOrCreateTimelineLocked(threadId).TurnActive &&
+                GetOrCreateTimelineLocked(threadId) is { TurnActive: true } openTurn &&
                 message.Ts is long finalTimestamp &&
-                _reset.IsPreResetTimestamp(threadId, finalTimestamp))
+                _reset.SettledFloorRunId(threadId) is { Length: > 0 } settledBeforeStart &&
+                _lifecycle.IsTerminalRun(threadId, settledBeforeStart) &&
+                (_reset.IsPreResetTimestamp(threadId, finalTimestamp) ||
+                 openTurn.TurnStartedAt is { } followUpStarted &&
+                 finalTimestamp < followUpStarted.ToUnixTimeMilliseconds()))
             {
                 backgroundFinal = true;
+                attributedRunId = settledBeforeStart;
             }
             if (!backgroundFinal &&
                 message.IsTranscriptSnapshot &&
                 !message.IsFinal &&
                 attributedRunId is { Length: > 0 } savedRun &&
-                activeRunId is not null &&
-                !string.Equals(activeRunId, savedRun, StringComparison.Ordinal) &&
-                _lifecycle.IsTerminalRun(threadId, savedRun) &&
-                (assistantText.Length > 0 || assistantContent is not null))
+                IsTerminalRunDuringNewerTurnLocked(threadId, savedRun) &&
+                (assistantText.Length > 0 || assistantContent is not null ||
+                 message.ContentParts.Any(part => part.Kind is ChatMessageContentPartKind.Tool or ChatMessageContentPartKind.Reasoning)))
             {
                 backgroundFinal = true;
             }
@@ -2937,7 +2941,20 @@ internal sealed class ChatConversationState
                         threadId, attributedRunId, assistantText, assistantContent, message))
                     return new(false, true, BuildSnapshotLocked(context), activeRunId, null, false);
                 metadata = metadata with { BackgroundFinalRunId = attributedRunId };
-                ApplyEventLocked(threadId, new ChatBackgroundFinalEvent(assistantText), metadata);
+                if (message.ContentParts.Any(part =>
+                        part.Kind is ChatMessageContentPartKind.Tool or ChatMessageContentPartKind.Reasoning))
+                {
+                    ApplySettledRowsBeforeFrontierLocked(threadId, () =>
+                    {
+                        if (assistantText.Length > 0)
+                            ApplyEventLocked(threadId, new ChatBackgroundFinalEvent(assistantText), metadata);
+                        ApplySettledTranscriptRowsLocked(message, metadata);
+                    });
+                }
+                else
+                {
+                    ApplyEventLocked(threadId, new ChatBackgroundFinalEvent(assistantText), metadata);
+                }
                 return new(false, true, BuildSnapshotLocked(context), activeRunId, null, false);
             }
 
@@ -3002,6 +3019,76 @@ internal sealed class ChatConversationState
             entry.Tone == ChatTone.Error &&
             string.Equals(entry.Text, shown, StringComparison.Ordinal) &&
             metadata.GetValueOrDefault(entry.Id)?.LiveRunId == runId);
+    }
+
+    private void ApplySettledRowsBeforeFrontierLocked(string threadId, Action apply)
+    {
+        var before = GetOrCreateTimelineLocked(threadId);
+        var knownIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in before.Entries)
+            knownIds.Add(entry.Id);
+        _timelines[threadId] = before with { ActiveAssistantId = null };
+        apply();
+        var after = GetOrCreateTimelineLocked(threadId);
+        var kept = after.Entries.RemoveAll(entry => !knownIds.Contains(entry.Id));
+        var added = after.Entries.RemoveAll(entry => knownIds.Contains(entry.Id));
+        var insertAt = before.ActiveAssistantId is { } parkedId
+            ? kept.FindIndex(entry => entry.Id == parkedId)
+            : -1;
+        _timelines[threadId] = after with
+        {
+            Entries = insertAt >= 0 ? kept.InsertRange(insertAt, added) : after.Entries,
+            ActiveAssistantId = before.ActiveAssistantId,
+            ActiveReasoningId = before.ActiveReasoningId,
+            ReasoningStream = before.ReasoningStream,
+            ActiveToolCallId = before.ActiveToolCallId,
+            ActiveToolCalls = before.ActiveToolCalls,
+            PendingToolPresentations = before.PendingToolPresentations,
+            PendingToolOutcomes = before.PendingToolOutcomes,
+            TerminalToolCorrelations = before.TerminalToolCorrelations,
+            ToolLegacyTurn = before.ToolLegacyTurn,
+            TurnActive = before.TurnActive,
+            TurnStartedAt = before.TurnStartedAt,
+            TurnEndedAt = before.TurnEndedAt,
+            TurnGeneration = before.TurnGeneration,
+            ReconcilableAssistantId = before.ReconcilableAssistantId,
+            ProgressText = before.ProgressText,
+            ProgressRetryAtMs = before.ProgressRetryAtMs,
+            RunUsage = before.RunUsage,
+        };
+    }
+
+    private void ApplySettledTranscriptRowsLocked(ChatMessageInfo message, ChatEntryMetadata metadata)
+    {
+        var threadId = message.SessionKey;
+        foreach (var part in ChatHistoryReplayProjection.Project([message]).OrderBy(part => part.IsReasoning))
+        {
+            if (part.IsReasoning && part.Text.Length > 0)
+            {
+                ApplyEventLocked(threadId,
+                    new ChatReasoningEvent(
+                        ChatContentFormatting.TruncateForChatEntry(part.Text),
+                        part.Presentation,
+                        AttachToAssistant: true,
+                        ActivatesTurn: false),
+                    metadata with { Presentation = part.Presentation });
+                ApplyEventLocked(threadId, new ChatReasoningEndEvent(), null);
+                continue;
+            }
+            foreach (var tool in part.ToolContent)
+            {
+                foreach (var toolEvent in ChatEventMapper.MapContentTool(
+                    tool,
+                    message.Presentation.RunId ?? message.RunId ?? metadata.TranscriptRunId,
+                    _history.ResolveSessionId(threadId)))
+                {
+                    ApplyEventLocked(
+                        threadId,
+                        ChatContentFormatting.TruncateChatEvent(toolEvent),
+                        metadata with { Presentation = part.Presentation });
+                }
+            }
+        }
     }
 
     private void ApplyAssistantContentLocked(
