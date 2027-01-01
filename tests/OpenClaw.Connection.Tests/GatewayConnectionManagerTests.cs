@@ -3740,6 +3740,135 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_RejectionKeepsUnrelatedGatewayRemoval()
+    {
+        SetupGateway("gw-1", "wss://test1");
+        _registry.AddOrUpdate(new GatewayRecord { Id = "gw-2", Url = "wss://other.example" });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
+        await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
+        _registry.RemoveAndSave("gw-2");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-1", _registry.ActiveGatewayId);
+        Assert.Null(_registry.GetById("gw-2"));
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
+        var saved = new GatewayRegistry(_tempDir);
+        saved.Load();
+        Assert.Null(saved.GetById("gw-2"));
+        Assert.Equal("gw-1", saved.ActiveGatewayId);
+        Assert.Null(saved.FindByUrl("wss://new.example"));
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_ExternalRemovalKeepsUnrelatedGatewayRemoval()
+    {
+        SetupGateway("gw-1", "wss://test1");
+        _registry.AddOrUpdate(new GatewayRecord { Id = "gw-2", Url = "wss://other.example" });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
+        await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
+        var writer = new GatewayRegistry(_tempDir);
+        writer.Load();
+        writer.RemoveAndSave("gw-2");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-1", _registry.ActiveGatewayId);
+        Assert.Null(_registry.GetById("gw-2"));
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_ProtocolMismatchReturnsIncompatibility()
+    {
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://old-gateway.example", "pending");
+        var client = Assert.Single(_factory.CreatedClients);
+        client.SimulateProtocolCompatibility(GatewayProtocolCompatibility.FromGatewayExpectation(2, 2));
+        client.SimulateConnectionFailure(GatewayErrorKind.ProtocolMismatch);
+        client.SimulateStatusChanged(ConnectionStatus.Error);
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.ProtocolMismatch, result.ErrorKind);
+        Assert.True(result.GatewayCommitted);
+        Assert.Contains("older", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("shared token", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("pending", _registry.GetActive()?.SharedGatewayToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_QueuedCallDoesNotSaveAfterResponseBudget()
+    {
+        var clock = new CountingTimeProvider();
+        var scheduled = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        clock.TimerScheduled += delay => scheduled.TrySetResult(delay);
+        using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, credentialHandoffTimeProvider: clock);
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var first = manager.ConnectWithSharedTokenAsync("wss://slow-1.example", "token-1");
+        var budget = await scheduled.Task.WaitAsync(StepTimeout);
+        var readsAfterFirst = clock.Reads;
+        var second = manager.ConnectWithSharedTokenAsync("wss://slow-2.example", "token-2");
+        await WaitUntilAsync(() => clock.Reads > readsAfterFirst);
+        clock.Advance(budget);
+
+        var firstResult = await first.WaitAsync(StepTimeout);
+        var secondResult = await second.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.Success, firstResult.Outcome);
+        Assert.True(firstResult.GatewayCommitted);
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, secondResult.Outcome);
+        Assert.False(secondResult.GatewayCommitted);
+        Assert.Contains("response deadline", secondResult.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("wss://slow-1.example", _registry.GetActive()?.Url);
+        Assert.Null(_registry.FindByUrl("wss://slow-2.example"));
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_StopPreviousLiveOperatorSkipsReconnect()
+    {
+        SetupGateway("gw-1", "wss://test1");
+        _resolver.OperatorCredential = new GatewayCredential(
+            "prior", false, CredentialResolver.SourceSharedGatewayToken);
+        await _manager.ConnectAsync("gw-1");
+        Assert.Single(_factory.CreatedClients).SimulateHandshake();
+        await WaitUntilAsync(() => _manager.CurrentSnapshot.OperatorState == RoleConnectionState.Connected);
+
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://test2.example", "rejected");
+        await WaitUntilAsync(() => _factory.CreatedClients.Count == 2);
+        _manager.SetGatewayConnectionIntent("gw-1", shouldBeConnected: false);
+        _factory.CreatedClients[1].SimulateAuthFailed("shared token rejected");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-1", _registry.ActiveGatewayId);
+        Assert.False(_manager.IsAutomaticReconnectAllowed("gw-1"));
+        Assert.Null(_manager.OperatorClient);
+        Assert.NotEqual(RoleConnectionState.Connected, _manager.CurrentSnapshot.OperatorState);
+        Assert.NotEqual(RoleConnectionState.Connecting, _manager.CurrentSnapshot.OperatorState);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_RateLimitDoesNotRevertCredentials()
     {
         _resolver.OperatorCredential = new GatewayCredential("pending", false, CredentialResolver.SourceSharedGatewayToken);
@@ -6443,6 +6572,28 @@ public class GatewayConnectionManagerTests : IDisposable
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         Assert.NotNull(field);
         return (long)field!.GetValue(manager)!;
+    }
+
+    private sealed class CountingTimeProvider : TimeProvider
+    {
+        private readonly ManualTimeProvider _inner = new();
+        private int _reads;
+        public int Reads => Volatile.Read(ref _reads);
+        public event Action<TimeSpan>? TimerScheduled
+        {
+            add => _inner.TimerScheduled += value;
+            remove => _inner.TimerScheduled -= value;
+        }
+        public void Advance(TimeSpan elapsed) => _inner.Advance(elapsed);
+        public override long TimestampFrequency => _inner.TimestampFrequency;
+        public override DateTimeOffset GetUtcNow() => _inner.GetUtcNow();
+        public override long GetTimestamp()
+        {
+            Interlocked.Increment(ref _reads);
+            return _inner.GetTimestamp();
+        }
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            _inner.CreateTimer(callback, state, dueTime, period);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

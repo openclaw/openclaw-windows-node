@@ -88,6 +88,19 @@ public sealed class GatewayRegistry
         left.Records.Select(record => record with { LastConnected = null }).SequenceEqual(
             right.Records.Select(record => record with { LastConnected = null }));
 
+    internal GatewayRegistrySnapshot ReadPersistedSnapshot()
+    {
+        lock (_lock)
+        {
+            using var lease = PersistenceFileLease.Acquire(_filePath);
+            var data = _fs.FileExists(_filePath)
+                ? JsonSerializer.Deserialize<RegistryData>(_fs.ReadAllText(_filePath), s_jsonOptions)
+                    ?? throw new InvalidDataException("The saved Gateway registry is invalid.")
+                : new RegistryData();
+            return new(data.Gateways ?? [], data.ActiveId);
+        }
+    }
+
     public GatewayRegistrySnapshot CapturePersistedSnapshot()
     {
         lock (_lock)

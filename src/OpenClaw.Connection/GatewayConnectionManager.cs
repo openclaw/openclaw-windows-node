@@ -828,7 +828,7 @@ public sealed class GatewayConnectionManager :
             lifecycle.StatusChanged += (s, status) =>
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
-                _ = HandleOperatorStatusChangedAsync(status, gen);
+                _ = HandleOperatorStatusChangedAsync(status, gen, admission);
             };
             lifecycle.AuthenticationFailed += (s, msg) =>
             {
@@ -2014,11 +2014,23 @@ public sealed class GatewayConnectionManager :
 
         try
         {
+            // Queue time and recovery share this call's response budget. A later
+            // caller must not save a gateway after its own deadline has elapsed.
+            var timeout = ResolveSharedTokenHandshakeTimeout(
+                Environment.GetEnvironmentVariable(SharedTokenHandshakeTimeoutEnvironmentVariable));
+            var responseStarted = _credentialHandoffTimeProvider.GetTimestamp();
             using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
             await _transitionSemaphore.WaitAsync();
             var transitionLockHeld = true;
             try
             {
+                if (SharedTokenResponseBudgetExhausted(responseStarted, timeout))
+                {
+                    return new SetupCodeResult(
+                        SetupCodeOutcome.ConnectionFailed,
+                        "The shared-token connection did not start before its response deadline.");
+                }
+
                 if (onAttemptStarted is not null)
                     await onAttemptStarted(CancellationToken.None).ConfigureAwait(false);
 
@@ -2112,6 +2124,13 @@ public sealed class GatewayConnectionManager :
                         SshTunnel = sshTunnel,
                     })
                     .PreserveAdvancedFields(existing);
+                if (SharedTokenResponseBudgetExhausted(responseStarted, timeout))
+                {
+                    return new SetupCodeResult(
+                        SetupCodeOutcome.ConnectionFailed,
+                        "The shared-token connection did not start before its response deadline.");
+                }
+
                 var previousActiveId = previous.ActiveId;
                 var previousState = CurrentSnapshot.OperatorState;
                 var restoreLiveGatewayId = _activeGatewayRecordId == previousActiveId && OperatorClient is not null &&
@@ -2144,9 +2163,7 @@ public sealed class GatewayConnectionManager :
                 }
                 if (wasDisconnected)
                     SetGatewayConnectionIntent(recordId, shouldBeConnected: true);
-                var timeout = ResolveSharedTokenHandshakeTimeout(
-                    Environment.GetEnvironmentVariable(SharedTokenHandshakeTimeoutEnvironmentVariable));
-                long? observationStart = null;
+                long? observationStart = responseStarted;
 
                 // Observe the first definitive outcome, not connection health at some later poll.
                 // Event handlers need the transition lock; keep the manual lease across the wait.
@@ -2157,8 +2174,19 @@ public sealed class GatewayConnectionManager :
                     if (_disposed)
                         throw new ObjectDisposedException(nameof(GatewayConnectionManager));
                     if (_operationCts is null || CurrentSnapshot.OperatorState == RoleConnectionState.Error)
+                    {
+                        if (CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.ProtocolMismatch)
+                        {
+                            return new(
+                                SetupCodeOutcome.ConnectionFailed,
+                                DescribeSharedTokenProtocolMismatch(CurrentSnapshot.OperatorProtocolCompatibility),
+                                GatewayCommitted: true,
+                                ErrorKind: GatewayErrorKind.ProtocolMismatch);
+                        }
+
                         return new(SetupCodeOutcome.ConnectionFailed, CurrentSnapshot.OperatorError ?? "The gateway connection did not start.",
                             GatewayCommitted: alreadyAccepted);
+                    }
 
                     // The live connection may need to recover an old device token. A separate
                     // validation handshake has already established acceptance of the shared token.
@@ -2305,6 +2333,137 @@ public sealed class GatewayConnectionManager :
         return TimeSpan.FromMilliseconds(DefaultSharedTokenHandshakeTimeoutMilliseconds);
     }
 
+    private bool SharedTokenResponseBudgetExhausted(long started, TimeSpan timeout) =>
+        timeout > TimeSpan.Zero &&
+        _credentialHandoffTimeProvider.GetElapsedTime(started) >= timeout;
+
+    private static string DescribeSharedTokenProtocolMismatch(GatewayProtocolCompatibility compatibility) =>
+        compatibility.State switch
+        {
+            GatewayProtocolCompatibilityState.GatewayTooOld =>
+                "The gateway protocol is older than this Companion supports.",
+            GatewayProtocolCompatibilityState.GatewayTooNew =>
+                "The gateway protocol is newer than this Companion supports.",
+            _ => "The gateway protocol is not compatible with this Companion."
+        };
+
+    private async Task<(SetupCodeResult Result, bool Restored)?> TryRestoreSharedTokenCandidatePreservingOtherEditsAsync(
+        GatewayRecord candidate,
+        GatewayRegistrySnapshot previous,
+        GatewayRegistrySnapshot committed,
+        Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted,
+        Func<CancellationToken, Task>? onNoActiveGateway,
+        string failure)
+    {
+        SetupCodeResult Failed(string detail, bool active = false) =>
+            new(SetupCodeOutcome.ConnectionFailed, failure + detail, candidate.Url, active);
+
+        async Task<(SetupCodeResult Result, bool Restored)?> ApplyAsync(GatewayRegistrySnapshot source)
+        {
+            if (GatewayRegistry.HasSameSetupAuthority(source, committed) ||
+                !TryBuildSharedTokenPartialRollback(source, committed, previous, candidate, out var rolledBack))
+                return null;
+
+            try
+            {
+                var saved = _registry.ReplaceSnapshotAndSave(source, rolledBack);
+                try
+                {
+                    var active = saved.Records.FirstOrDefault(record => record.Id == saved.ActiveId);
+                    if (active is not null && onGatewayCommitted is not null)
+                        await onGatewayCommitted(active, CancellationToken.None).ConfigureAwait(false);
+                    else if (active is null && onNoActiveGateway is not null)
+                        await onNoActiveGateway(CancellationToken.None).ConfigureAwait(false);
+                    return (Failed(""), true);
+                }
+                catch (Exception settingsError)
+                {
+                    _logger.Warn($"[ConnMgr] Failed to restore shared-token settings: {settingsError.Message}");
+                    _registry.ReplaceSnapshotAndSave(saved, source);
+                    return (Failed(" The new gateway is still active. Open Connection settings and reconnect a valid gateway.", true), false);
+                }
+            }
+            catch (Exception partialError)
+            {
+                _logger.Warn($"[ConnMgr] Shared-token partial rollback failed: {partialError.Message}");
+                return null;
+            }
+        }
+
+        var applied = await ApplyAsync(_registry.GetSnapshot()).ConfigureAwait(false);
+        if (applied is not null)
+            return applied;
+        if (!GatewayRegistry.HasSameSetupAuthority(_registry.GetSnapshot(), committed))
+            return null;
+
+        GatewayRegistrySnapshot disk;
+        try
+        {
+            disk = _registry.ReadPersistedSnapshot();
+        }
+        catch (Exception diskError)
+        {
+            _logger.Warn($"[ConnMgr] Shared-token partial rollback could not read the saved registry: {diskError.Message}");
+            return null;
+        }
+
+        if (!TryBuildSharedTokenPartialRollback(disk, committed, previous, candidate, out _))
+            return null;
+
+        try
+        {
+            var adopted = _registry.AdoptPersistedSnapshot(committed);
+            return await ApplyAsync(adopted).ConfigureAwait(false);
+        }
+        catch (Exception adoptError)
+        {
+            _logger.Warn($"[ConnMgr] Shared-token partial rollback could not adopt the saved registry: {adoptError.Message}");
+            return null;
+        }
+    }
+
+    private static bool TryBuildSharedTokenPartialRollback(
+        GatewayRegistrySnapshot source,
+        GatewayRegistrySnapshot committed,
+        GatewayRegistrySnapshot previous,
+        GatewayRecord candidate,
+        out GatewayRegistrySnapshot rolledBack)
+    {
+        rolledBack = source;
+        var committedCandidate = committed.Records.FirstOrDefault(record => record.Id == candidate.Id);
+        var sourceCandidate = source.Records.FirstOrDefault(record => record.Id == candidate.Id);
+        if (committedCandidate is null || sourceCandidate is null || !SameGatewayRecord(committedCandidate, sourceCandidate))
+            return false;
+
+        if (previous.ActiveId is { } previousActiveId && previousActiveId != candidate.Id)
+        {
+            var committedPrevious = committed.Records.FirstOrDefault(record => record.Id == previousActiveId);
+            var sourcePrevious = source.Records.FirstOrDefault(record => record.Id == previousActiveId);
+            if (committedPrevious is null || sourcePrevious is null || !SameGatewayRecord(committedPrevious, sourcePrevious))
+                return false;
+        }
+
+        var records = source.Records.ToList();
+        var previousCandidate = previous.Records.FirstOrDefault(record => record.Id == candidate.Id);
+        if (previousCandidate is null)
+            records.RemoveAll(record => record.Id == candidate.Id);
+        else
+        {
+            var index = records.FindIndex(record => record.Id == candidate.Id);
+            records[index] = previousCandidate;
+        }
+
+        var activeId = previous.ActiveId;
+        if (activeId is not null && records.All(record => record.Id != activeId))
+            return false;
+
+        rolledBack = new GatewayRegistrySnapshot(records, activeId);
+        return !GatewayRegistry.HasSameSetupAuthority(source, rolledBack);
+    }
+
+    private static bool SameGatewayRecord(GatewayRecord left, GatewayRecord right) =>
+        (left with { LastConnected = null }) == (right with { LastConnected = null });
+
     private static bool IsActiveCandidate(GatewayRecord candidate, GatewayRegistrySnapshot snapshot) =>
         snapshot.ActiveId == candidate.Id &&
         snapshot.Records.Any(r => (r with { LastConnected = null }) == (candidate with { LastConnected = null }));
@@ -2359,6 +2518,10 @@ public sealed class GatewayConnectionManager :
         catch (Exception rollbackError)
         {
             _logger.Warn($"[ConnMgr] Shared-token rollback failed: {rollbackError.Message}");
+            var partial = await TryRestoreSharedTokenCandidatePreservingOtherEditsAsync(
+                candidate, previous, committed, onGatewayCommitted, onNoActiveGateway, failure).ConfigureAwait(false);
+            if (partial is not null)
+                return partial.Value;
             try
             {
                 GatewayRegistrySnapshot observed;
@@ -2573,7 +2736,8 @@ public sealed class GatewayConnectionManager :
 
     // ─── Event Handlers ───
 
-    private async Task HandleOperatorStatusChangedAsync(ConnectionStatus status, long gen)
+    private async Task HandleOperatorStatusChangedAsync(
+        ConnectionStatus status, long gen, TaskCompletionSource<SetupCodeResult>? admission = null)
     {
         await _transitionSemaphore.WaitAsync();
         try
@@ -2628,6 +2792,14 @@ public sealed class GatewayConnectionManager :
                         gen,
                         "failure",
                         MapConnectionErrorCategory(ReadOperatorFailureKind(gen)));
+                    if (ReadOperatorFailureKind(gen) == GatewayErrorKind.ProtocolMismatch)
+                    {
+                        admission?.TrySetResult(new SetupCodeResult(
+                            SetupCodeOutcome.ConnectionFailed,
+                            DescribeSharedTokenProtocolMismatch(ReadOperatorProtocolCompatibility(gen)),
+                            GatewayCommitted: true,
+                            ErrorKind: GatewayErrorKind.ProtocolMismatch));
+                    }
                     break;
                 case ConnectionStatus.Connecting:
                     _diagnostics.RecordWebSocketEvent("WebSocket connecting");
