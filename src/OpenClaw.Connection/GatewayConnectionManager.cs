@@ -80,6 +80,7 @@ public sealed class GatewayConnectionManager :
     private readonly Func<ISshTunnelManager> _validationTunnelFactory;
     private readonly TimeSpan _credentialHandoffTimeout;
     private readonly TimeProvider _credentialHandoffTimeProvider;
+    internal Func<string, string, string, CancellationToken, Task<SetupCodeResult>>? SharedTokenValidator { get; set; }
     private readonly TimeSpan _manualSshRestartTimeout;
     private readonly TimeSpan _manualSshRestartCleanupTimeout;
     private readonly SemaphoreSlim _transitionSemaphore = new(1, 1);
@@ -2123,7 +2124,10 @@ public sealed class GatewayConnectionManager :
                             ErrorKind: validationAuthorization.FailureKind);
                     }
 
-                    var validation = await ValidateSharedTokenBeforeReplacementAsync(
+                    var validation = SharedTokenValidator is not null
+                        ? await SharedTokenValidator(
+                            validationUrl, token, identityDir, CancellationToken.None).ConfigureAwait(false)
+                        : await ValidateSharedTokenBeforeReplacementAsync(
                         validationUrl,
                         token,
                         identityDir,
@@ -2213,16 +2217,25 @@ public sealed class GatewayConnectionManager :
                                 ErrorKind: GatewayErrorKind.LocalPortConflict);
                         }
 
+                        if (CurrentSnapshot.GatewayMaintenance is not null)
+                        {
+                            return new(
+                                SetupCodeOutcome.ConnectionFailed,
+                                CurrentSnapshot.OperatorError ??
+                                    "The Gateway data needs maintenance before this Gateway package can start.",
+                                GatewayCommitted: true,
+                                ErrorKind: CurrentSnapshot.OperatorErrorKind ?? GatewayErrorKind.Network);
+                        }
+
                         return new(SetupCodeOutcome.ConnectionFailed, CurrentSnapshot.OperatorError ?? "The gateway connection did not start.",
                             GatewayCommitted: alreadyAccepted);
                     }
 
-                    // The live connection may need to recover an old device token. A separate
-                    // validation handshake has already established acceptance of the shared token.
-                    // Share one observation budget with a possible reconnect of the previous gateway.
+                    // A successful shared-token prevalidation does not replace the live handshake.
+                    // Keep watching this client for protocol and listener failures inside the same budget.
                     observationStart ??= _credentialHandoffTimeProvider.GetTimestamp();
                     var remaining = timeout - _credentialHandoffTimeProvider.GetElapsedTime(observationStart.Value);
-                    if (alreadyAccepted || remaining <= TimeSpan.Zero)
+                    if (remaining <= TimeSpan.Zero)
                         return new(SetupCodeOutcome.Success, GatewayCommitted: true);
 
                     var generation = Interlocked.Read(ref _generation);
@@ -2243,6 +2256,10 @@ public sealed class GatewayConnectionManager :
                         timedOut = true;
                         outcome = new(SetupCodeOutcome.Success, GatewayCommitted: true);
                     }
+                    catch (OperationCanceledException) when (alreadyAccepted)
+                    {
+                        outcome = new(SetupCodeOutcome.Success, GatewayCommitted: true);
+                    }
                     catch (OperationCanceledException) when (admission.Task.IsCompletedSuccessfully)
                     {
                         outcome = await admission.Task.ConfigureAwait(false);
@@ -2257,6 +2274,12 @@ public sealed class GatewayConnectionManager :
                         var recorded = await admission.Task.ConfigureAwait(false);
                         if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed &&
                             AdmissionFailureIsAfterObservation(generation, observationStartedAt, timeout))
+                        {
+                            outcome = new(SetupCodeOutcome.Success, GatewayCommitted: true);
+                        }
+                        else if (alreadyAccepted &&
+                            recorded.Outcome == SetupCodeOutcome.ConnectionFailed &&
+                            recorded.ErrorKind is not (GatewayErrorKind.ProtocolMismatch or GatewayErrorKind.LocalPortConflict))
                         {
                             outcome = new(SetupCodeOutcome.Success, GatewayCommitted: true);
                         }
@@ -2968,6 +2991,7 @@ public sealed class GatewayConnectionManager :
         var gen = attempt.LifecycleGeneration;
         var failureKind = ReadOperatorFailureKind(gen) ?? GatewayErrorClassifier.ClassifyWithCode(message);
         NativeGatewayMaintenanceException? maintenanceError = null;
+        string? unverifiedListenerDetail = null;
         try
         {
             var activeRecord = _registry.GetById(gatewayId);
@@ -2984,7 +3008,11 @@ public sealed class GatewayConnectionManager :
                 activeRecord?.NativePackageFamilyName is not null &&
                 provenance is not null && NativeGatewayEndpointSecurity.IsInspectionUnavailable(provenance);
             if (nativeInspectionUnavailable)
+            {
                 failureKind = GatewayErrorKind.Network;
+                unverifiedListenerDetail = provenance?.Detail
+                    ?? "Native Gateway endpoint ownership could not be verified. Credentials were not sent.";
+            }
             var unexpectedManagedLocalOwner = !nativeInspectionUnavailable &&
                 provenance?.Kind is GatewayEndpointProvenanceKind.ConflictingOpenClawGateway
                     or GatewayEndpointProvenanceKind.UnknownListener;
@@ -3026,10 +3054,11 @@ public sealed class GatewayConnectionManager :
                 ? maintenanceError!.Message
                 : ownershipFailure
                     ? "Managed local gateway port is owned by a different or unverified process"
-                    : message;
+                    : unverifiedListenerDetail ?? message;
             PublishOperatorAuthenticationFailure(gen, reported, failureKind, maintenanceError);
             var rejected = !maintenanceFailure &&
                 !ownershipFailure &&
+                unverifiedListenerDetail is null &&
                 GatewayErrorClassifier.IsSharedGatewayTokenMismatch(message);
             SettleSharedTokenAdmission(admission, gen, new(SetupCodeOutcome.ConnectionFailed, reported,
                 GatewayCommitted: !rejected,
