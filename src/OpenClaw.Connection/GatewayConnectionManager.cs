@@ -839,6 +839,14 @@ public sealed class GatewayConnectionManager :
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
                 RecordOperatorFailureKind(gen, kind);
+                if (kind == GatewayErrorKind.ProtocolMismatch)
+                {
+                    admission?.TrySetResult(new SetupCodeResult(
+                        SetupCodeOutcome.ConnectionFailed,
+                        DescribeSharedTokenProtocolMismatch(ReadOperatorProtocolCompatibility(gen)),
+                        GatewayCommitted: true,
+                        ErrorKind: GatewayErrorKind.ProtocolMismatch));
+                }
             };
             lifecycle.DataClient.ProtocolCompatibilityChanged += (s, compatibility) =>
             {
@@ -2222,6 +2230,14 @@ public sealed class GatewayConnectionManager :
                         if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed)
                             outcome = recorded;
                     }
+                    else if (ReadOperatorFailureKind(generation) == GatewayErrorKind.ProtocolMismatch)
+                    {
+                        outcome = new SetupCodeResult(
+                            SetupCodeOutcome.ConnectionFailed,
+                            DescribeSharedTokenProtocolMismatch(ReadOperatorProtocolCompatibility(generation)),
+                            GatewayCommitted: true,
+                            ErrorKind: GatewayErrorKind.ProtocolMismatch);
+                    }
                     if (_disposed || Interlocked.Read(ref _generation) != generation)
                     {
                         if (admission.Task.IsCompletedSuccessfully)
@@ -2410,8 +2426,12 @@ public sealed class GatewayConnectionManager :
                 catch (Exception settingsError)
                 {
                     _logger.Warn($"[ConnMgr] Failed to restore shared-token settings: {settingsError.Message}");
-                    if (saved.Records.All(record => record.Id != candidate.Id))
-                        return (Failed(""), saved.ActiveId == previous.ActiveId);
+                    if (saved.ActiveId is not null && saved.ActiveId != candidate.Id)
+                    {
+                        return (Failed(" Saved settings belong to a newer gateway. The rejected credentials were not restored."),
+                            false);
+                    }
+
                     _registry.ReplaceSnapshotAndSave(saved, source);
                     return (Failed(" The new gateway is still active. Open Connection settings and reconnect a valid gateway.", true), false);
                 }
@@ -2549,6 +2569,11 @@ public sealed class GatewayConnectionManager :
             catch (Exception settingsError)
             {
                 _logger.Warn($"[ConnMgr] Failed to restore shared-token settings: {settingsError.Message}");
+                if (expected.ActiveId is not null && expected.ActiveId != candidate.Id)
+                {
+                    return (Failed(" Saved settings belong to a newer gateway. The rejected credentials were not restored."), true);
+                }
+
                 _registry.ReplaceSnapshotAndSave(expected, committed);
                 return (Failed(" The new gateway is still active. Open Connection settings and reconnect a valid gateway.", true), false);
             }
@@ -2921,11 +2946,13 @@ public sealed class GatewayConnectionManager :
 
         if (IsCurrentGatewayAttempt(gen, gatewayId))
         {
-            PublishOperatorAuthenticationFailure(gen, message, failureKind, maintenanceError);
-            // The client reports both an expired signature and a failed v2 fallback
-            // as generic authentication failures, without judging the shared token.
-            var rejected = GatewayErrorClassifier.IsSharedGatewayTokenMismatch(message);
-            admission?.TrySetResult(new(SetupCodeOutcome.ConnectionFailed, message,
+            var ownershipFailure = failureKind == GatewayErrorKind.LocalPortConflict;
+            var reported = ownershipFailure
+                ? "Managed local gateway port is owned by a different or unverified process"
+                : message;
+            PublishOperatorAuthenticationFailure(gen, reported, failureKind, maintenanceError);
+            var rejected = !ownershipFailure && GatewayErrorClassifier.IsSharedGatewayTokenMismatch(message);
+            admission?.TrySetResult(new(SetupCodeOutcome.ConnectionFailed, reported,
                 GatewayCommitted: !rejected,
                 ErrorKind: failureKind));
         }

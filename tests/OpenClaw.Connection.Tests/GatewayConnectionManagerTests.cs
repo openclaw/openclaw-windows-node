@@ -4153,6 +4153,62 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_SettingsConflictKeepsRestoredCredentials()
+    {
+        SetupGateway("gw-1", "wss://test1");
+        _registry.AddOrUpdate(new GatewayRecord { Id = "gw-1", Url = "wss://test1", SharedGatewayToken = "old-shared" });
+        _registry.AddOrUpdate(new GatewayRecord { Id = "gw-3", Url = "wss://kept.example" });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var commits = 0;
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://test1",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: (_, _) =>
+            {
+                commits++;
+                if (commits > 1)
+                    throw new InvalidOperationException("settings belong to a newer gateway");
+                return Task.CompletedTask;
+            });
+        await WaitUntilAsync(() => _factory.CreatedClients.Count == 1);
+        var writer = new GatewayRegistry(_tempDir);
+        writer.Load();
+        writer.SetActive("gw-3");
+        writer.Save();
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-3", _registry.ActiveGatewayId);
+        Assert.Equal("old-shared", _registry.GetById("gw-1")?.SharedGatewayToken);
+        Assert.DoesNotContain("still active", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_ProtocolFailureWithoutStatusIsNotPending()
+    {
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://old-gateway.example", "pending");
+        var client = Assert.Single(_factory.CreatedClients);
+        client.SimulateProtocolCompatibility(GatewayProtocolCompatibility.FromGatewayExpectation(2, 2));
+        client.SimulateConnectionFailure(GatewayErrorKind.ProtocolMismatch);
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.ProtocolMismatch, result.ErrorKind);
+        Assert.True(result.GatewayCommitted);
+        Assert.Contains("older", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_OriginPolicyKeepsCandidate()
     {
         _resolver.OperatorCredential = new GatewayCredential(
