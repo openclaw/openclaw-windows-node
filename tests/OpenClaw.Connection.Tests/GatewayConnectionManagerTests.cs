@@ -3918,6 +3918,89 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_NativeMaintenanceIsNotATokenRollback()
+    {
+        SetupNativeGateway();
+        _registry.AddOrUpdate(_registry.GetById("native")! with { BootstrapToken = "boot-token" });
+        _registry.Save();
+        var maintenance = new NativeGatewayMaintenanceNotice(
+            "older", [new NativeGatewayMaintenanceStore("state", 1, 2)], "repair");
+        var maintenanceError = new NativeGatewayMaintenanceException(
+            maintenance, new NativeGatewayRecoveryCapabilities(1, true, "1.0"));
+        var throwMaintenance = 0;
+        var runtime = new FakeNativeGatewayRuntime
+        {
+            BeforeInspect = () =>
+            {
+                if (Volatile.Read(ref throwMaintenance) == 1)
+                    throw maintenanceError;
+            },
+        };
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance, nativeGatewayRuntime: runtime);
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = manager.ConnectWithSharedTokenAsync("ws://127.0.0.1:18789", "rejected-token");
+        await WaitUntilAsync(() => _factory.CreatedClients.Count == 1);
+        Volatile.Write(ref throwMaintenance, 1);
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.Network, result.ErrorKind);
+        Assert.True(result.GatewayCommitted);
+        Assert.Equal(maintenanceError.Message, result.ErrorMessage);
+        Assert.Equal("rejected-token", _registry.GetById("native")?.SharedGatewayToken);
+        Assert.Null(_registry.GetById("native")?.BootstrapToken);
+        Assert.Same(maintenance, manager.CurrentSnapshot.GatewayMaintenance);
+        Assert.Equal(maintenanceError.Message, manager.CurrentSnapshot.OperatorError);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_UnconfirmedRecoveryKeepsTheSettingsError()
+    {
+        SetupGateway("gw-1", "wss://test1");
+        _registry.AddOrUpdate(_registry.GetById("gw-1")! with { BootstrapToken = "boot-token" });
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "prior", false, CredentialResolver.SourceSharedGatewayToken);
+        await _manager.ConnectAsync("gw-1");
+        Assert.Single(_factory.CreatedClients).SimulateHandshake();
+        await WaitUntilAsync(() => _manager.CurrentSnapshot.OperatorState == RoleConnectionState.Connected);
+        Environment.SetEnvironmentVariable("OPENCLAW_SHARED_TOKEN_HANDSHAKE_TIMEOUT_MS", "300");
+        try
+        {
+        var commits = 0;
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://new.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: (_, _) =>
+            {
+                commits++;
+                if (commits > 1)
+                    throw new InvalidOperationException("settings file changed");
+                return Task.CompletedTask;
+            });
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 2 &&
+            _factory.CreatedClients[1].DialFirstCalls >= 1);
+        _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Contains("not restored", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("could not be confirmed", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OPENCLAW_SHARED_TOKEN_HANDSHAKE_TIMEOUT_MS", null);
+        }
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_RenamedPreviousGatewayStillDropsRejectedRow()
     {
         SetupGateway("gw-1", "wss://test1");

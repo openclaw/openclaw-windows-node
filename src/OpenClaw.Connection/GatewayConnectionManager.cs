@@ -2353,7 +2353,7 @@ public sealed class GatewayConnectionManager :
                             var recovery = await ConnectAndObserveAsync(restoreLiveGatewayId).ConfigureAwait(false);
                             if (recovery.Outcome != SetupCodeOutcome.Success ||
                                 CurrentSnapshot.OperatorState != RoleConnectionState.Connected)
-                                return rollback with { ErrorMessage = $"{failure} The previous connection could not be confirmed. Open Connection settings and reconnect." };
+                                return rollback with { ErrorMessage = $"{rollback.ErrorMessage} The previous connection could not be confirmed. Open Connection settings and reconnect." };
                         }
                     }
                 }
@@ -3020,12 +3020,17 @@ public sealed class GatewayConnectionManager :
 
         if (IsCurrentGatewayAttempt(gen, gatewayId))
         {
+            var maintenanceFailure = maintenanceError is not null;
             var ownershipFailure = failureKind == GatewayErrorKind.LocalPortConflict;
-            var reported = ownershipFailure
-                ? "Managed local gateway port is owned by a different or unverified process"
-                : message;
+            var reported = maintenanceFailure
+                ? maintenanceError!.Message
+                : ownershipFailure
+                    ? "Managed local gateway port is owned by a different or unverified process"
+                    : message;
             PublishOperatorAuthenticationFailure(gen, reported, failureKind, maintenanceError);
-            var rejected = !ownershipFailure && GatewayErrorClassifier.IsSharedGatewayTokenMismatch(message);
+            var rejected = !maintenanceFailure &&
+                !ownershipFailure &&
+                GatewayErrorClassifier.IsSharedGatewayTokenMismatch(message);
             SettleSharedTokenAdmission(admission, gen, new(SetupCodeOutcome.ConnectionFailed, reported,
                 GatewayCommitted: !rejected,
                 ErrorKind: failureKind));
