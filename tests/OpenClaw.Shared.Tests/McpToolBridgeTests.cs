@@ -361,6 +361,7 @@ public class McpToolBridgeTests
         {
             """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"app.connection.connectSharedToken","arguments":{},"deadlineAtUnixMs":null}}""",
             """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"app.connection.connectSharedToken","arguments":{},"deadlineAtUnixMs":"soon"}}""",
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"app.connection.connectSharedToken","arguments":{},"deadlineAtUnixMs":9007199254740991}}""",
         })
         {
             var response = await bridge.HandleRequestAsync(body);
@@ -377,7 +378,7 @@ public class McpToolBridgeTests
         var fake = new FakeCapability("alpha", "alpha.echo");
         var bridge = CreateBridge([fake]);
         var response = await bridge.HandleRequestAsync(
-            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"alpha.echo","arguments":{},"deadlineMs":null}}""");
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"alpha.echo","arguments":{},"deadlineAtUnixMs":null}}""");
         using var doc = JsonDocument.Parse(response!);
         Assert.False(doc.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
     }

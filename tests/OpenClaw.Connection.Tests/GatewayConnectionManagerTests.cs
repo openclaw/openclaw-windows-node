@@ -3561,7 +3561,7 @@ public class GatewayConnectionManagerTests : IDisposable
             writer.Load();
         writer.Update("gw-1", current => current with { SharedGatewayToken = "newer" });
         writer.Save();
-        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -3582,7 +3582,7 @@ public class GatewayConnectionManagerTests : IDisposable
         var attempt = _manager.ConnectWithSharedTokenAsync("wss://test1", "pending");
         var client = Assert.Single(_factory.CreatedClients);
         _manager.SetGatewayConnectionIntent("gw-1", shouldBeConnected: false);
-        client.SimulateAuthFailed("shared token rejected");
+        client.SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -3600,7 +3600,7 @@ public class GatewayConnectionManagerTests : IDisposable
 
         var attempt = _manager.ConnectWithSharedTokenAsync("wss://test2", "rejected");
         await WaitUntilAsync(() => _factory.CreatedClients.Count == 2);
-        _factory.CreatedClients[1].SimulateAuthFailed("shared token rejected");
+        _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
         var result = await attempt.WaitAsync(StepTimeout);
 
         Assert.False(result.GatewayCommitted);
@@ -3621,7 +3621,7 @@ public class GatewayConnectionManagerTests : IDisposable
         var writer = new GatewayRegistry(_tempDir);
         writer.Load();
         writer.RemoveAndSave(writer.ActiveGatewayId!);
-        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -3668,7 +3668,7 @@ public class GatewayConnectionManagerTests : IDisposable
         var budget = await first.Task.WaitAsync(StepTimeout);
         var remaining = TimeSpan.FromMilliseconds(1);
         clock.Advance(budget - remaining);
-        _factory.CreatedClients[1].SimulateAuthFailed("shared token rejected");
+        _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
         var recoveryBudget = await second.Task.WaitAsync(StepTimeout);
         clock.Advance(recoveryBudget);
         var result = await attempt.WaitAsync(StepTimeout);
@@ -3751,7 +3751,7 @@ public class GatewayConnectionManagerTests : IDisposable
         var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
         await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
         _registry.RemoveAndSave("gw-2");
-        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -3781,7 +3781,7 @@ public class GatewayConnectionManagerTests : IDisposable
         var writer = new GatewayRegistry(_tempDir);
         writer.Load();
         writer.RemoveAndSave("gw-2");
-        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -3832,7 +3832,7 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Contains("cancelled", second.ErrorMessage, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("wss://slow-1.example", _registry.GetActive()?.Url);
         Assert.Null(_registry.FindByUrl("wss://slow-2.example"));
-        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
         await first.WaitAsync(StepTimeout);
     }
 
@@ -3855,7 +3855,7 @@ public class GatewayConnectionManagerTests : IDisposable
         await WaitUntilAsync(() => _registry.FindByUrl("wss://slow-2.example") is not null);
         Assert.Equal("wss://slow-2.example", _registry.GetActive()?.Url);
         await WaitUntilAsync(() => _factory.CreatedClients.Count >= 2);
-        _factory.CreatedClients[1].SimulateAuthFailed("shared token rejected");
+        _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
         var secondResult = await second.WaitAsync(StepTimeout);
         Assert.False(secondResult.GatewayCommitted);
     }
@@ -3879,7 +3879,7 @@ public class GatewayConnectionManagerTests : IDisposable
         writer.Load();
         writer.SetActive("gw-3");
         writer.Save();
-        _factory.CreatedClients[^1].SimulateAuthFailed("shared token rejected");
+        _factory.CreatedClients[^1].SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -3905,7 +3905,7 @@ public class GatewayConnectionManagerTests : IDisposable
         await WaitUntilAsync(() => _manager.CurrentSnapshot.OperatorState == RoleConnectionState.Connected);
         var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
         await WaitUntilAsync(() => _factory.CreatedClients.Count == 2);
-        _factory.CreatedClients[1].SimulateAuthFailed("shared token rejected");
+        _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
         await _manager.DisconnectByUserAsync();
 
         var result = await attempt.WaitAsync(StepTimeout);
@@ -3937,7 +3937,7 @@ public class GatewayConnectionManagerTests : IDisposable
         writer.AddOrUpdate(previous with { FriendlyName = "Renamed" });
         writer.SetActive("gw-3");
         writer.Save();
-        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -3964,7 +3964,7 @@ public class GatewayConnectionManagerTests : IDisposable
         writer.AddOrUpdate(previous with { FriendlyName = "Renamed" });
         writer.SetActive(writer.FindByUrl("wss://new.example")!.Id);
         writer.Save();
-        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -4052,7 +4052,7 @@ public class GatewayConnectionManagerTests : IDisposable
             await WaitUntilAsync(() => _factory.CreatedClients.Count >= 3);
             _factory.CreatedClients[2].SimulateHandshake();
         });
-        _factory.CreatedClients[1].SimulateAuthFailed("shared token rejected");
+        _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
         await recovery.WaitAsync(StepTimeout);
@@ -4081,7 +4081,7 @@ public class GatewayConnectionManagerTests : IDisposable
         writer.AddOrUpdate(writer.GetById("gw-1")! with { SshTunnel = tunnel with { LocalPort = 18792 } });
         writer.SetActive(writer.FindByUrl("wss://new.example")!.Id);
         writer.Save();
-        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -4123,7 +4123,7 @@ public class GatewayConnectionManagerTests : IDisposable
         var writer = new GatewayRegistry(_tempDir);
         writer.Load();
         writer.RemoveAndSave("gw-1");
-        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -4150,6 +4150,61 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal(GatewayErrorKind.RateLimited, result.ErrorKind);
         Assert.True(result.GatewayCommitted);
         Assert.Equal("pending", _registry.GetActive()?.SharedGatewayToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_OriginPolicyKeepsCandidate()
+    {
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://test1", "pending");
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("unauthorized: origin not allowed");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.True(result.GatewayCommitted);
+        Assert.Equal("pending", _registry.GetActive()?.SharedGatewayToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_BothRowsRemovedClearsSettings()
+    {
+        SetupGateway("gw-1", "wss://test1");
+        _registry.Save();
+        var restoredSettings = false;
+        var clearedSettings = false;
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://new.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: null,
+            onNoActiveGateway: _ =>
+            {
+                restoredSettings = true;
+                return Task.CompletedTask;
+            },
+            onRejectedSettingsCleared: _ =>
+            {
+                clearedSettings = true;
+                return Task.CompletedTask;
+            });
+        await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
+        var writer = new GatewayRegistry(_tempDir);
+        writer.Load();
+        writer.RemoveAndSave("gw-1");
+        writer.RemoveAndSave(writer.FindByUrl("wss://new.example")!.Id);
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("gateway token mismatch");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(restoredSettings);
+        Assert.True(clearedSettings);
+        Assert.Null(_registry.ActiveGatewayId);
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
     }
 
     [Fact]
@@ -4180,7 +4235,7 @@ public class GatewayConnectionManagerTests : IDisposable
         var attempt = _manager.ConnectWithSharedTokenAsync("wss://test2.example", "rejected");
         await WaitUntilAsync(() => _factory.CreatedClients.Count == 2);
         _manager.SetGatewayConnectionIntent("gw-1", shouldBeConnected: false);
-        _factory.CreatedClients[1].SimulateAuthFailed("shared token rejected");
+        _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
 
         var result = await attempt.WaitAsync(StepTimeout);
 
@@ -4302,13 +4357,13 @@ public class GatewayConnectionManagerTests : IDisposable
         var client = Assert.Single(_factory.CreatedClients);
         client.SimulateV2SignatureFallback();
         client.SimulateConnectionFailure(GatewayErrorKind.Auth);
-        client.SimulateAuthFailed("shared token rejected");
+        client.SimulateAuthFailed("gateway token mismatch");
         client.SimulateStatusChanged(ConnectionStatus.Error);
         var result = await attempt.WaitAsync(StepTimeout);
 
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
         Assert.False(result.GatewayCommitted);
-        Assert.Contains("shared token rejected", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("gateway token mismatch", result.ErrorMessage, StringComparison.Ordinal);
         var restored = _registry.GetById("gw-1");
         Assert.Equal("old-shared", restored?.SharedGatewayToken);
         Assert.Equal("bootstrap-token", restored?.BootstrapToken);

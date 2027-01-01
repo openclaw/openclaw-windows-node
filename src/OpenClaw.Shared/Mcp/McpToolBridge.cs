@@ -505,7 +505,16 @@ public class McpToolBridge
                 "deadlineAtUnixMs must be an integer.",
                 NodeToolErrorCategory.InvalidRequest);
 
-        callerDeadlineUtc = DateTimeOffset.FromUnixTimeMilliseconds(deadlineAt);
+        try
+        {
+            callerDeadlineUtc = DateTimeOffset.FromUnixTimeMilliseconds(deadlineAt);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            throw new McpToolException(
+                "deadlineAtUnixMs must be an integer.",
+                NodeToolErrorCategory.InvalidRequest);
+        }
         var remainingMs = deadlineAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (remainingMs <= 0)

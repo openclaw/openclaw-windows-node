@@ -2219,7 +2219,7 @@ public sealed class GatewayConnectionManager :
                     if (admission.Task.IsCompletedSuccessfully)
                     {
                         var recorded = await admission.Task.ConfigureAwait(false);
-                        if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed && !recorded.GatewayCommitted)
+                        if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed)
                             outcome = recorded;
                     }
                     if (_disposed || Interlocked.Read(ref _generation) != generation)
@@ -2410,6 +2410,8 @@ public sealed class GatewayConnectionManager :
                 catch (Exception settingsError)
                 {
                     _logger.Warn($"[ConnMgr] Failed to restore shared-token settings: {settingsError.Message}");
+                    if (saved.Records.All(record => record.Id != candidate.Id))
+                        return (Failed(""), saved.ActiveId == previous.ActiveId);
                     _registry.ReplaceSnapshotAndSave(saved, source);
                     return (Failed(" The new gateway is still active. Open Connection settings and reconnect a valid gateway.", true), false);
                 }
@@ -2567,6 +2569,11 @@ public sealed class GatewayConnectionManager :
                 var active = observed.Records.FirstOrDefault(r => r.Id == observed.ActiveId);
                 if (!candidateActive && active is not null && onGatewayCommitted is not null)
                     await onGatewayCommitted(active, CancellationToken.None).ConfigureAwait(false);
+                else if (active is null && PreviousGatewayWasRemoved(previous, observed))
+                {
+                    if (onRejectedSettingsCleared is not null)
+                        await onRejectedSettingsCleared(CancellationToken.None).ConfigureAwait(false);
+                }
                 else if (active is null && onNoActiveGateway is not null)
                     await onNoActiveGateway(CancellationToken.None).ConfigureAwait(false);
                 return (Failed(candidateActive
@@ -2917,11 +2924,7 @@ public sealed class GatewayConnectionManager :
             PublishOperatorAuthenticationFailure(gen, message, failureKind, maintenanceError);
             // The client reports both an expired signature and a failed v2 fallback
             // as generic authentication failures, without judging the shared token.
-            var notConfigured = message.StartsWith("AUTH_TOKEN_NOT_CONFIGURED:", StringComparison.OrdinalIgnoreCase);
-            var rejected = failureKind == GatewayErrorKind.Auth &&
-                !notConfigured &&
-                !message.StartsWith("DEVICE_AUTH_SIGNATURE_EXPIRED:", StringComparison.OrdinalIgnoreCase) &&
-                !message.StartsWith("device signature rejected", StringComparison.OrdinalIgnoreCase);
+            var rejected = GatewayErrorClassifier.IsSharedGatewayTokenMismatch(message);
             admission?.TrySetResult(new(SetupCodeOutcome.ConnectionFailed, message,
                 GatewayCommitted: !rejected,
                 ErrorKind: failureKind));
