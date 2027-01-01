@@ -2129,7 +2129,7 @@ public sealed class GatewayConnectionManager :
                 var restoreLiveGatewayId = _activeGatewayRecordId == previousActiveId && OperatorClient is not null &&
                     previousState is RoleConnectionState.Connected or RoleConnectionState.Connecting or RoleConnectionState.PairingRequired
                     ? previousActiveId : null;
-                var committed = _registry.SaveActiveCandidate(previous, record);
+                var committed = _registry.SaveActiveCandidate(previous, record, cancellationToken);
                 gatewayCommitted = true;
                 try
                 {
@@ -2157,6 +2157,7 @@ public sealed class GatewayConnectionManager :
                 if (wasDisconnected)
                     SetGatewayConnectionIntent(recordId, shouldBeConnected: true);
                 long? observationStart = null;
+                var newerOwner = false;
 
                 // Observe the first definitive outcome, not connection health at some later poll.
                 // Event handlers need the transition lock; keep the manual lease across the wait.
@@ -2215,7 +2216,10 @@ public sealed class GatewayConnectionManager :
                         {
                             var recorded = await admission.Task.ConfigureAwait(false);
                             if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed && !recorded.GatewayCommitted)
+                            {
+                                newerOwner = true;
                                 return recorded;
+                            }
                         }
 
                         throw new OperationCanceledException("The shared-token connection was stopped or replaced.");
@@ -2261,13 +2265,17 @@ public sealed class GatewayConnectionManager :
                         GatewayUrl = selected?.Url,
                         GatewayName = selected?.FriendlyName
                     };
-                    await DisconnectCoreAsync().ConfigureAwait(false);
-                    if (restored)
+                    if (!newerOwner)
+                        await DisconnectCoreAsync().ConfigureAwait(false);
+                    if (restored && !newerOwner)
                     {
                         // Stop can record intent while waiting for this lease. Never undo it.
                         if (wasDisconnected)
                             SetGatewayConnectionIntent(recordId, shouldBeConnected: false);
-                        if (restoreLiveGatewayId is not null && IsAutomaticReconnectAllowed(restoreLiveGatewayId))
+                        var replacementStopped = !IsAutomaticReconnectAllowed(recordId);
+                        if (!replacementStopped &&
+                            restoreLiveGatewayId is not null &&
+                            IsAutomaticReconnectAllowed(restoreLiveGatewayId))
                         {
                             if (previousState != RoleConnectionState.Connected)
                             {
@@ -2450,15 +2458,20 @@ public sealed class GatewayConnectionManager :
         }
 
         var candidateStillActive = string.Equals(source.ActiveId, candidate.Id, StringComparison.Ordinal);
+        var previousRemoved = false;
         if (candidateStillActive && previous.ActiveId is { } previousActiveId && previousActiveId != candidate.Id)
         {
             var committedPrevious = committed.Records.FirstOrDefault(record => record.Id == previousActiveId);
             var sourcePrevious = source.Records.FirstOrDefault(record => record.Id == previousActiveId);
-            if (committedPrevious is null || sourcePrevious is null || !SameGatewayRecord(committedPrevious, sourcePrevious))
+            if (sourcePrevious is null)
+                previousRemoved = true;
+            else if (committedPrevious is null || !SameGatewayRecordIgnoringName(committedPrevious, sourcePrevious))
                 return false;
         }
 
-        var activeId = candidateStillActive ? previous.ActiveId : source.ActiveId;
+        var activeId = previousRemoved
+            ? null
+            : candidateStillActive ? previous.ActiveId : source.ActiveId;
         if (activeId is not null && records.All(record => record.Id != activeId))
             return false;
 
@@ -2468,6 +2481,9 @@ public sealed class GatewayConnectionManager :
 
     private static bool SameGatewayRecord(GatewayRecord left, GatewayRecord right) =>
         (left with { LastConnected = null }) == (right with { LastConnected = null });
+
+    private static bool SameGatewayRecordIgnoringName(GatewayRecord left, GatewayRecord right) =>
+        SameGatewayRecord(left with { FriendlyName = null }, right with { FriendlyName = null });
 
     private static bool IsActiveCandidate(GatewayRecord candidate, GatewayRegistrySnapshot snapshot) =>
         snapshot.ActiveId == candidate.Id &&

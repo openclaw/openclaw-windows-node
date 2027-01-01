@@ -9005,6 +9005,25 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public void HandleRequestError_StructuredAuthRateLimit_PreservesRateLimitedKind()
+    {
+        var helper = new GatewayClientTestHelper();
+        var failures = helper.CaptureConnectionFailures();
+        helper.TrackPendingRequest("req-auth-rate-code", "connect");
+
+        helper.ProcessRawMessage("""
+        {
+            "type": "res",
+            "id": "req-auth-rate-code",
+            "ok": false,
+            "error": { "message": "unauthorized", "code": "AUTH_RATE_LIMITED" }
+        }
+        """);
+
+        Assert.Equal([GatewayErrorKind.RateLimited], failures);
+    }
+
+    [Fact]
     public void HandleRequestError_TextRateLimit_IsRateLimitedNotSharedTokenRejection()
     {
         var helper = new GatewayClientTestHelper();

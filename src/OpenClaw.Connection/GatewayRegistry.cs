@@ -237,7 +237,8 @@ public sealed class GatewayRegistry
     public GatewayRegistrySnapshot ReplaceSnapshotAndSave(GatewayRegistrySnapshot expectedMemory, GatewayRegistrySnapshot replacement) =>
         ReplaceSnapshotAndSave(expectedMemory, replacement, expectedDisk: expectedMemory);
 
-    internal GatewayRegistrySnapshot SaveActiveCandidate(GatewayRegistrySnapshot previous, GatewayRecord candidate)
+    internal GatewayRegistrySnapshot SaveActiveCandidate(
+        GatewayRegistrySnapshot previous, GatewayRecord candidate, CancellationToken cancellationToken = default)
     {
         var records = previous.Records.ToList();
         var index = records.FindIndex(r => r.Id == candidate.Id);
@@ -245,11 +246,14 @@ public sealed class GatewayRegistry
         else records[index] = candidate;
 
         // Like Save(), publish pending edits only if the last loaded disk state is unchanged.
-        return ReplaceSnapshotAndSave(previous, new(records, candidate.Id), expectedDisk: null);
+        return ReplaceSnapshotAndSave(previous, new(records, candidate.Id), expectedDisk: null, cancellationToken);
     }
 
     private GatewayRegistrySnapshot ReplaceSnapshotAndSave(
-        GatewayRegistrySnapshot expectedMemory, GatewayRegistrySnapshot replacement, GatewayRegistrySnapshot? expectedDisk)
+        GatewayRegistrySnapshot expectedMemory,
+        GatewayRegistrySnapshot replacement,
+        GatewayRegistrySnapshot? expectedDisk,
+        CancellationToken cancellationToken = default)
     {
         GatewayRegistrySnapshot snapshot;
         lock (_lock)
@@ -260,7 +264,7 @@ public sealed class GatewayRegistry
             var previousActive = _activeId;
             _records = replacement.Records.ToList();
             _activeId = replacement.ActiveId;
-            try { SaveLocked(expectedDisk); }
+            try { SaveLocked(expectedDisk, cancellationToken); }
             catch { _records = previousRecords; _activeId = previousActive; throw; }
             snapshot = new(_records.ToArray(), _activeId);
         }
@@ -417,9 +421,10 @@ public sealed class GatewayRegistry
             SaveLocked(expected);
     }
 
-    private void SaveLocked(GatewayRegistrySnapshot? expected = null)
+    private void SaveLocked(GatewayRegistrySnapshot? expected = null, CancellationToken cancellationToken = default)
     {
         using var lease = PersistenceFileLease.Acquire(_filePath);
+        cancellationToken.ThrowIfCancellationRequested();
         var diskJson = _fs.FileExists(_filePath) ? _fs.ReadAllText(_filePath) : null;
         RegistryData disk;
         try

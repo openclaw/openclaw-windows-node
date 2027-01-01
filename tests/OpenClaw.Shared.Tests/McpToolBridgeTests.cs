@@ -353,6 +353,39 @@ public class McpToolBridgeTests
     }
 
     [Fact]
+    public async Task CallerDeadline_MalformedValue_IsAParameterError()
+    {
+        var bridge = CreateBridge([new CancellableCapability()]);
+        foreach (var body in new[]
+        {
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow.wait","arguments":{},"deadlineMs":null}}""",
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow.wait","arguments":{},"deadlineMs":"soon"}}""",
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow.wait","arguments":{},"deadlineMs":-1}}""",
+        })
+        {
+            var response = await bridge.HandleRequestAsync(body);
+            using var doc = JsonDocument.Parse(response!);
+            var result = doc.RootElement.GetProperty("result");
+            Assert.True(result.GetProperty("isError").GetBoolean());
+            Assert.Contains("deadlineMs", result.GetProperty("content")[0].GetProperty("text").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task CallerDeadline_PastAbsoluteTime_CancelsBeforeTheCallFinishes()
+    {
+        var capability = new CancellableCapability();
+        var bridge = CreateBridge([capability]);
+        var response = await bridge.HandleRequestAsync(
+            """{"jsonrpc":"2.0","id":"past","method":"tools/call","params":{"name":"slow.wait","arguments":{},"deadlineAtUnixMs":1}}""");
+
+        using var doc = JsonDocument.Parse(response!);
+        var result = doc.RootElement.GetProperty("result");
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        Assert.Equal("request timed out", result.GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
     public async Task CallerDeadline_CancelsToolsCallBeforeItFinishes()
     {
         var capability = new CancellableCapability();

@@ -3900,9 +3900,12 @@ public class GatewayConnectionManagerTests : IDisposable
         _registry.Save();
         _resolver.OperatorCredential = new GatewayCredential(
             "prior", false, CredentialResolver.SourceSharedGatewayToken);
+        await _manager.ConnectAsync("gw-1");
+        Assert.Single(_factory.CreatedClients).SimulateHandshake();
+        await WaitUntilAsync(() => _manager.CurrentSnapshot.OperatorState == RoleConnectionState.Connected);
         var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
-        await WaitUntilAsync(() => _factory.CreatedClients.Count == 1);
-        _factory.CreatedClients[0].SimulateAuthFailed("shared token rejected");
+        await WaitUntilAsync(() => _factory.CreatedClients.Count == 2);
+        _factory.CreatedClients[1].SimulateAuthFailed("shared token rejected");
         await _manager.DisconnectByUserAsync();
 
         var result = await attempt.WaitAsync(StepTimeout);
@@ -3943,6 +3946,46 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal("gw-3", _registry.ActiveGatewayId);
         Assert.Null(_registry.FindByUrl("wss://new.example"));
         Assert.Equal("Renamed", _registry.GetById("gw-1")?.FriendlyName);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_RenamedPreviousRowStillClearsRejectedSelection()
+    {
+        SetupGateway("gw-1", "wss://test1");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
+        await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
+        var writer = new GatewayRegistry(_tempDir);
+        writer.Load();
+        var previous = writer.GetById("gw-1");
+        Assert.NotNull(previous);
+        writer.AddOrUpdate(previous with { FriendlyName = "Renamed" });
+        writer.SetActive(writer.FindByUrl("wss://new.example")!.Id);
+        writer.Save();
+        Assert.Single(_factory.CreatedClients).SimulateAuthFailed("shared token rejected");
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-1", _registry.ActiveGatewayId);
+        Assert.Equal("Renamed", _registry.GetById("gw-1")?.FriendlyName);
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
+    }
+
+    [Fact]
+    public void SaveActiveCandidate_CancelledTokenDoesNotPublish()
+    {
+        var previous = _registry.GetSnapshot();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() => _registry.SaveActiveCandidate(
+            previous, new GatewayRecord { Id = "new", Url = "wss://new.example" }, cancelled.Token));
+
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
     }
 
     [Fact]

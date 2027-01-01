@@ -69,11 +69,14 @@ public class BuildToolsCallBodyTests
     {
         Assert.Equal(6000, CliRunner.CallerDeadlineMs(1000));
         Assert.Equal(20000, CliRunner.CallerDeadlineMs(15000));
+        var now = DateTimeOffset.UnixEpoch.AddSeconds(100);
+        Assert.Equal(now.ToUnixTimeMilliseconds() + 6000, CliRunner.CallerDeadlineAtUnixMs(1000, now));
 
-        var body = ToString(CliRunner.BuildToolsCallBody("app.connection.connectSharedToken", Args("{}"), 6000));
+        var body = ToString(CliRunner.BuildToolsCallBody("app.connection.connectSharedToken", Args("{}"), 106000));
         using var doc = JsonDocument.Parse(body);
         var parameters = doc.RootElement.GetProperty("params");
-        Assert.Equal(6000, parameters.GetProperty("deadlineMs").GetInt32());
+        Assert.Equal(106000, parameters.GetProperty("deadlineAtUnixMs").GetInt64());
+        Assert.False(parameters.TryGetProperty("deadlineMs", out _));
         Assert.Empty(parameters.GetProperty("arguments").EnumerateObject());
     }
 

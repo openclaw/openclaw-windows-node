@@ -491,14 +491,34 @@ public class McpToolBridge
         JsonElement parameters, CancellationToken cancellationToken, out CancellationToken callerToken)
     {
         callerToken = cancellationToken;
-        if (!parameters.TryGetProperty("deadlineMs", out var raw) || !raw.TryGetInt32(out var deadlineMs) || deadlineMs < 0)
+        var hasAbsolute = parameters.TryGetProperty("deadlineAtUnixMs", out var absolute);
+        var hasDuration = parameters.TryGetProperty("deadlineMs", out var duration);
+        if (!hasAbsolute && !hasDuration)
             return null;
 
+        long remainingMs;
+        if (hasAbsolute)
+        {
+            if (absolute.ValueKind != JsonValueKind.Number || !absolute.TryGetInt64(out var deadlineAt))
+                throw new McpToolException(
+                    "deadlineAtUnixMs must be an integer.",
+                    NodeToolErrorCategory.InvalidRequest);
+            remainingMs = deadlineAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        }
+        else
+        {
+            if (duration.ValueKind != JsonValueKind.Number || !duration.TryGetInt32(out var deadlineMs) || deadlineMs < 0)
+                throw new McpToolException(
+                    "deadlineMs must be a non-negative integer.",
+                    NodeToolErrorCategory.InvalidRequest);
+            remainingMs = deadlineMs;
+        }
+
         var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (deadlineMs == 0)
+        if (remainingMs <= 0)
             linked.Cancel();
         else
-            linked.CancelAfter(deadlineMs);
+            linked.CancelAfter(TimeSpan.FromMilliseconds(Math.Min(remainingMs, int.MaxValue)));
         callerToken = linked.Token;
         return linked;
     }
