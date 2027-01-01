@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO.Pipes;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenClawTray.Services;
@@ -127,6 +129,89 @@ public class ActivationRouterTests
         while (sink.Dispatched.Count == 0)
             await Task.Delay(10, timeout.Token);
         Assert.IsType<ActivationRoute.OpenHub>(Assert.Single(sink.Dispatched));
+    }
+
+    [Fact]
+    public async Task StartForwardedActivationListenerAsync_CreatesPipeBeforeReturning()
+    {
+        var name = UniquePipeName();
+        var releaseAccept = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var listener = new ActivationRouter(Scheme, name)
+        {
+            BeforeAcceptForTest = token => releaseAccept.Task.WaitAsync(token),
+        };
+        var sink = new SignalingSink();
+        using var timeout = new CancellationTokenSource(ActivationWaitTimeout);
+
+        await listener.StartForwardedActivationListenerAsync(sink, timeout.Token);
+
+        using (var client = new NamedPipeClientStream(
+            ".",
+            name,
+            PipeDirection.Out,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+        {
+            await client.ConnectAsync(0, timeout.Token);
+            await client.WriteAsync(Encoding.UTF8.GetBytes($"{Scheme}://settings"), timeout.Token);
+            await client.FlushAsync(timeout.Token);
+            releaseAccept.TrySetResult();
+            client.WaitForPipeDrain();
+        }
+
+        var hub = Assert.IsType<ActivationRoute.OpenHub>(await sink.Dispatched.Task.WaitAsync(timeout.Token));
+        Assert.Equal("settings", hub.Page);
+    }
+
+    [Fact]
+    public async Task StartForwardedActivationListenerAsync_ReturnsWithoutBlockingWhenPipeCreationFails()
+    {
+        var name = UniquePipeName();
+        using var occupied = new NamedPipeServerStream(
+            name,
+            PipeDirection.In,
+            maxNumberOfServerInstances: 1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
+            inBufferSize: DeepLinkSecurityPolicy.MaxIpcMessageBytes,
+            outBufferSize: 0);
+        await using var listener = new ActivationRouter(Scheme, name);
+        using var timeout = new CancellationTokenSource(ActivationWaitTimeout);
+
+        await listener.StartForwardedActivationListenerAsync(new FakeSink(), CancellationToken.None)
+            .WaitAsync(timeout.Token);
+        await listener.StopAsync().WaitAsync(timeout.Token);
+    }
+
+    [Fact]
+    public async Task StartForwardedActivationListenerAsync_PreCanceledTokenDoesNotStartListener()
+    {
+        var name = UniquePipeName();
+        await using var listener = new ActivationRouter(Scheme, name);
+        var sink = new SignalingSink();
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        using var timeout = new CancellationTokenSource(ActivationWaitTimeout);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => listener.StartForwardedActivationListenerAsync(sink, canceled.Token));
+
+        await listener.StartForwardedActivationListenerAsync(sink, timeout.Token);
+        await listener.StartForwardedActivationListenerAsync(sink, timeout.Token);
+
+        using (var client = new NamedPipeClientStream(
+            ".",
+            name,
+            PipeDirection.Out,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+        {
+            await client.ConnectAsync(0, timeout.Token);
+            await client.WriteAsync(Encoding.UTF8.GetBytes($"{Scheme}://settings"), timeout.Token);
+            await client.FlushAsync(timeout.Token);
+            client.WaitForPipeDrain();
+        }
+
+        var hub = Assert.IsType<ActivationRoute.OpenHub>(await sink.Dispatched.Task.WaitAsync(timeout.Token));
+        Assert.Equal("settings", hub.Page);
     }
 
     private sealed class FakeSink : IActivationPlanSink

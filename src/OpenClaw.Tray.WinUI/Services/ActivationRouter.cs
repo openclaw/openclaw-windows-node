@@ -26,6 +26,7 @@ internal sealed class ActivationRouter : IAsyncDisposable
     private readonly CancellationTokenSource _dispatchLifetimeCts = new();
     private CancellationTokenSource? _listenerCts;
     private Task? _listenerTask;
+    private Task? _listenerReadyTask;
     private Task? _stopTask;
     private bool _acceptingDispatches = true;
 
@@ -207,21 +208,53 @@ internal sealed class ActivationRouter : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(sink);
 
+        Task readyTask;
         lock (_lifecycleGate)
         {
             ObjectDisposedException.ThrowIf(!_acceptingDispatches, this);
             if (_listenerTask != null)
-                return Task.CompletedTask;
+            {
+                readyTask = _listenerReadyTask ?? Task.CompletedTask;
+            }
+            else
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return Task.FromCanceled(cancellationToken);
 
-            _listenerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var token = _listenerCts.Token;
-            _listenerTask = Task.Run(() => RunListenerLoopAsync(sink, token), token);
+                _listenerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                var token = _listenerCts.Token;
+                var listenerReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _listenerReadyTask = listenerReady.Task;
+                readyTask = listenerReady.Task;
+                _listenerTask = Task.Run(() => RunListenerLoopAsync(sink, listenerReady, token), CancellationToken.None);
+            }
         }
 
-        return Task.CompletedTask;
+        return readyTask.WaitAsync(cancellationToken);
     }
 
-    private async Task RunListenerLoopAsync(IActivationPlanSink sink, CancellationToken token)
+    private async Task RunListenerLoopAsync(
+        IActivationPlanSink sink,
+        TaskCompletionSource listenerReady,
+        CancellationToken token)
+    {
+        try
+        {
+            await RunListenerLoopCoreAsync(sink, listenerReady, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (token.IsCancellationRequested)
+                listenerReady.TrySetCanceled(token);
+            else
+                listenerReady.TrySetResult();
+        }
+    }
+
+    private async Task RunListenerLoopCoreAsync(
+        IActivationPlanSink sink,
+        TaskCompletionSource listenerReady,
+        CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {
@@ -235,6 +268,8 @@ internal sealed class ActivationRouter : IAsyncDisposable
                     PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
                     inBufferSize: DeepLinkSecurityPolicy.MaxIpcMessageBytes,
                     outBufferSize: 0);
+                token.ThrowIfCancellationRequested();
+                listenerReady.TrySetResult();
                 if (BeforeAcceptForTest is { } beforeAccept)
                     await beforeAccept(token);
                 await pipe.WaitForConnectionAsync(token);
@@ -278,6 +313,8 @@ internal sealed class ActivationRouter : IAsyncDisposable
                 if (!token.IsCancellationRequested)
                 {
                     Logger.Warn($"Deep link server error: {ex.Message}");
+                    // Unblock startup if the initial pipe bind fails; the loop keeps retrying in the background.
+                    listenerReady.TrySetResult();
                     try { await Task.Delay(1000, token); }
                     catch (OperationCanceledException) { break; } // Expected: server cancelled, exit loop.
                     catch (Exception delayEx)
@@ -509,6 +546,7 @@ internal sealed class ActivationRouter : IAsyncDisposable
             listenerCts?.Dispose();
             _listenerCts = null;
             _listenerTask = null;
+            _listenerReadyTask = null;
         }
         _dispatchLifetimeCts.Dispose();
     }
