@@ -817,6 +817,80 @@ public sealed class ChatComposerControllerTests
         Assert.False(accepted);
     }
 
+    [Theory]
+    [InlineData("/stop")]
+    [InlineData(" /STOP ")]
+    public async Task SendAsync_Stop_InvokesStopResponseInsteadOfSendMessage(string input)
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        using (controller)
+        {
+            vm.ApplyInputs(MakeInputs(revision: 2) with { TurnActive = true });
+            vm.SetDraft(input);
+
+            var accepted = await controller.SendAsync();
+
+            Assert.True(accepted);
+            Assert.Equal(1, port.StopCallCount);
+            Assert.Equal("session-1", port.LastStopThreadId);
+            Assert.NotNull(port.LastStopToken);
+            Assert.Equal(0, port.SendMessageCallCount);
+            Assert.Equal(0, port.EnqueueCompactCallCount);
+            Assert.Equal(0, port.ExecuteLifecycleCallCount);
+            Assert.Equal(string.Empty, vm.Draft);
+            Assert.False(vm.IsSending);
+        }
+    }
+
+    [Fact]
+    public async Task SendAsync_Stop_DisposedWhileStopInFlight_DoesNotReportAccepted()
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        {
+            vm.SetDraft("/stop");
+            port.StopGate = new TaskCompletionSource();
+
+            var sendTask = controller.SendAsync();
+            Assert.Equal(1, port.StopCallCount);
+            Assert.NotNull(port.LastStopToken);
+            Assert.False(port.LastStopToken!.Value.IsCancellationRequested);
+
+            controller.Dispose();
+            Assert.True(port.LastStopToken!.Value.IsCancellationRequested);
+            port.StopGate.SetResult();
+            var accepted = await sendTask;
+
+            Assert.False(accepted);
+            Assert.Equal(0, port.SendMessageCallCount);
+        }
+    }
+
+    [Theory]
+    [InlineData("/stop now", false)]
+    [InlineData("/stop", true)]
+    public async Task SendAsync_StopWithArgumentsOrAttachments_FallsThroughToSendMessage(
+        string input,
+        bool withAttachment)
+    {
+        var (vm, controller, port, _) = MakeController();
+        using (vm)
+        using (controller)
+        {
+            vm.SetDraft(input);
+            if (withAttachment)
+                vm.AddAttachments([new ChatAttachment { FileName = "a.png" }]);
+
+            var accepted = await controller.SendAsync();
+
+            Assert.True(accepted);
+            Assert.Equal(0, port.StopCallCount);
+            Assert.Equal(1, port.SendMessageCallCount);
+            Assert.Equal(input, port.LastSendMessageCall!.Value.Message);
+        }
+    }
+
     [Fact]
     public async Task AllPublicEntryPoints_NoOpAfterDispose_WithZeroProviderHostOrViewModelCalls()
     {

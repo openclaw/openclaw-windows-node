@@ -1135,6 +1135,7 @@ public sealed class ChatPlacementControllerTests
     [InlineData("/new")]
     [InlineData("/reset")]
     [InlineData("/compact")]
+    [InlineData("/stop")]
     public async Task LocalDraft_LifecycleCommandsExplainThatTheDraftMustBeCreatedFirst(string command)
     {
         using var context = new Context();
@@ -1150,6 +1151,7 @@ public sealed class ChatPlacementControllerTests
         Assert.False(await context.Composer.SendAsync());
         Assert.Equal(0, context.Port.ExecuteLifecycleCallCount);
         Assert.Equal(0, context.Port.EnqueueCompactCallCount);
+        Assert.Equal(0, context.Port.StopCallCount);
         Assert.Equal(0, context.Port.CreateDefaultDraftSessionCallCount);
         Assert.Empty(context.Port.LocalErrors);
         Assert.False(string.IsNullOrWhiteSpace(context.Placement.State.DraftStatusMessage));

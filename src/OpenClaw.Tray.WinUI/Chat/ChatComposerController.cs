@@ -450,6 +450,12 @@ internal sealed partial class ChatComposerController : IDisposable
                 return StillLive() && queued;
             }
 
+            if (command == ChatLifecycleCommandKind.Stop)
+            {
+                await _port.StopResponseAsync(threadId, _lifetimeToken).ConfigureAwait(true);
+                return StillLive();
+            }
+
             if (command == ChatLifecycleCommandKind.Reset && _hostActions.ConfirmResetAsync is not null)
             {
                 var confirmed = await _hostActions.ConfirmResetAsync(threadId, displayName).ConfigureAwait(true);

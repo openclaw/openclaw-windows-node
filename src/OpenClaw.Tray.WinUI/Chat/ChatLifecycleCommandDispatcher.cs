@@ -8,6 +8,7 @@ internal enum ChatLifecycleCommandKind
     New,
     Reset,
     Compact,
+    Stop,
 }
 
 internal sealed record ChatLifecycleCommandResult(
@@ -37,6 +38,9 @@ internal static class ChatLifecycleCommandParser
                 return true;
             case "/compact":
                 command = ChatLifecycleCommandKind.Compact;
+                return true;
+            case "/stop":
+                command = ChatLifecycleCommandKind.Stop;
                 return true;
             default:
                 return false;

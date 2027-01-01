@@ -3404,6 +3404,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     [InlineData("/new", "New")]
     [InlineData(" /RESET ", "Reset")]
     [InlineData("/Compact", "Compact")]
+    [InlineData(" /STOP ", "Stop")]
     public void LifecycleCommandParser_RecognizesOnlyExactCommands(
         string text,
         string expected)
@@ -3495,7 +3496,9 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
     [InlineData("/new worktree", false)]
     [InlineData("/reset model", false)]
     [InlineData("/compact now", false)]
+    [InlineData("/stop now", false)]
     [InlineData("/new", true)]
+    [InlineData("/stop", true)]
     public void LifecycleCommandParser_LeavesArgumentsAndAttachmentsForChatSend(
         string text,
         bool hasAttachments)
@@ -3939,6 +3942,7 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.False(ChatLifecycleCommandExecutionPolicy.ShouldQueue(ChatLifecycleCommandKind.New));
         Assert.False(ChatLifecycleCommandExecutionPolicy.ShouldQueue(ChatLifecycleCommandKind.Reset));
         Assert.True(ChatLifecycleCommandExecutionPolicy.ShouldQueue(ChatLifecycleCommandKind.Compact));
+        Assert.False(ChatLifecycleCommandExecutionPolicy.ShouldQueue(ChatLifecycleCommandKind.Stop));
     }
 
     [Fact]
