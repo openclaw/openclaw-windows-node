@@ -487,6 +487,22 @@ public class McpToolBridge
         return null;
     }
 
+    private static CancellationTokenSource? TryLinkCallerDeadline(
+        JsonElement parameters, CancellationToken cancellationToken, out CancellationToken callerToken)
+    {
+        callerToken = cancellationToken;
+        if (!parameters.TryGetProperty("deadlineMs", out var raw) || !raw.TryGetInt32(out var deadlineMs) || deadlineMs < 0)
+            return null;
+
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (deadlineMs == 0)
+            linked.Cancel();
+        else
+            linked.CancelAfter(deadlineMs);
+        callerToken = linked.Token;
+        return linked;
+    }
+
     private async Task<McpToolCallResult> HandleToolsCallAsync(
         JsonElement parameters,
         string? requestKey,
@@ -515,6 +531,9 @@ public class McpToolBridge
                 "'arguments' must be a JSON object if present",
                 NodeToolErrorCategory.InvalidRequest);
         }
+
+        using var callerDeadline = TryLinkCallerDeadline(parameters, cancellationToken, out var callerToken);
+        cancellationToken = callerToken;
 
         var caps = _capabilityProvider();
         INodeCapability? capability = null;

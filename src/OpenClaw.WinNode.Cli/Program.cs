@@ -248,13 +248,13 @@ internal static class CliRunner
 
         var (requestBytes, requestLength) = options.ListTools
             ? BuildToolsListBody()
-            : BuildToolsCallBody(options.Command!, arguments);
+            : BuildToolsCallBody(options.Command!, arguments, CallerDeadlineMs(options.InvokeTimeoutMs));
 
         // F-18: compute the timeout in long arithmetic so very large
         // (but in-range) --invoke-timeout values can't overflow into a
         // negative TimeSpan and crash. The InvokeTimeoutMs upper bound was
         // already validated by ParseInt.
-        var httpTimeoutMs = (long)options.InvokeTimeoutMs + 5000L;
+        var httpTimeoutMs = CallerDeadlineMs(options.InvokeTimeoutMs);
         var httpTimeout = TimeSpan.FromMilliseconds(httpTimeoutMs);
 
         // F-02: explicit handler with AllowAutoRedirect=false. UseProxy is
@@ -499,7 +499,10 @@ internal static class CliRunner
     /// the caller can hand the bytes straight to ByteArrayContent without
     /// re-encoding through a string (F-14).
     /// </summary>
-    internal static (byte[] Buffer, int Length) BuildToolsCallBody(string command, JsonElement arguments)
+    internal static int CallerDeadlineMs(int invokeTimeoutMs) =>
+        checked((int)Math.Min(int.MaxValue, (long)invokeTimeoutMs + 5000L));
+
+    internal static (byte[] Buffer, int Length) BuildToolsCallBody(string command, JsonElement arguments, int? deadlineMs = null)
     {
         using var ms = new MemoryStream();
         using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions { Encoder = FileTransportJson.Options.Encoder }))
@@ -510,6 +513,8 @@ internal static class CliRunner
             w.WriteString("method", "tools/call");
             w.WriteStartObject("params");
             w.WriteString("name", command);
+            if (deadlineMs is > 0)
+                w.WriteNumber("deadlineMs", deadlineMs.Value);
             w.WritePropertyName("arguments");
             arguments.WriteTo(w);
             w.WriteEndObject();

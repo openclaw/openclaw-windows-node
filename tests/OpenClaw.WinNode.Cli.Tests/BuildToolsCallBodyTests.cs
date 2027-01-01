@@ -65,6 +65,19 @@ public class BuildToolsCallBodyTests
     }
 
     [Fact]
+    public void Caller_deadline_matches_http_wait_and_stays_out_of_arguments()
+    {
+        Assert.Equal(6000, CliRunner.CallerDeadlineMs(1000));
+        Assert.Equal(20000, CliRunner.CallerDeadlineMs(15000));
+
+        var body = ToString(CliRunner.BuildToolsCallBody("app.connection.connectSharedToken", Args("{}"), 6000));
+        using var doc = JsonDocument.Parse(body);
+        var parameters = doc.RootElement.GetProperty("params");
+        Assert.Equal(6000, parameters.GetProperty("deadlineMs").GetInt32());
+        Assert.Empty(parameters.GetProperty("arguments").EnumerateObject());
+    }
+
+    [Fact]
     public void Length_matches_actual_payload_size()
     {
         // F-14: the buffer is the underlying MemoryStream array (oversized);

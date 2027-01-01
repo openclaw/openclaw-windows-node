@@ -353,6 +353,20 @@ public class McpToolBridgeTests
     }
 
     [Fact]
+    public async Task CallerDeadline_CancelsToolsCallBeforeItFinishes()
+    {
+        var capability = new CancellableCapability();
+        var bridge = CreateBridge([capability]);
+        var response = await bridge.HandleRequestAsync(
+            """{"jsonrpc":"2.0","id":"deadline","method":"tools/call","params":{"name":"slow.wait","arguments":{},"deadlineMs":0}}""");
+
+        using var doc = JsonDocument.Parse(response!);
+        var result = doc.RootElement.GetProperty("result");
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        Assert.Equal("request timed out", result.GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
     public async Task CancellationNotification_CancelsMatchingToolsCall()
     {
         var capability = new CancellableCapability();

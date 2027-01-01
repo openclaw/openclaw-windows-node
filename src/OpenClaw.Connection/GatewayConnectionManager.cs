@@ -2210,7 +2210,16 @@ public sealed class GatewayConnectionManager :
                         transitionLockHeld = true;
                     }
                     if (_disposed || Interlocked.Read(ref _generation) != generation)
+                    {
+                        if (admission.Task.IsCompletedSuccessfully)
+                        {
+                            var recorded = await admission.Task.ConfigureAwait(false);
+                            if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed && !recorded.GatewayCommitted)
+                                return recorded;
+                        }
+
                         throw new OperationCanceledException("The shared-token connection was stopped or replaced.");
+                    }
                     return outcome;
                 }
 
@@ -2430,14 +2439,6 @@ public sealed class GatewayConnectionManager :
         if (committedCandidate is null || sourceCandidate is null || !SameGatewayRecord(committedCandidate, sourceCandidate))
             return false;
 
-        if (previous.ActiveId is { } previousActiveId && previousActiveId != candidate.Id)
-        {
-            var committedPrevious = committed.Records.FirstOrDefault(record => record.Id == previousActiveId);
-            var sourcePrevious = source.Records.FirstOrDefault(record => record.Id == previousActiveId);
-            if (committedPrevious is null || sourcePrevious is null || !SameGatewayRecord(committedPrevious, sourcePrevious))
-                return false;
-        }
-
         var records = source.Records.ToList();
         var previousCandidate = previous.Records.FirstOrDefault(record => record.Id == candidate.Id);
         if (previousCandidate is null)
@@ -2449,6 +2450,14 @@ public sealed class GatewayConnectionManager :
         }
 
         var candidateStillActive = string.Equals(source.ActiveId, candidate.Id, StringComparison.Ordinal);
+        if (candidateStillActive && previous.ActiveId is { } previousActiveId && previousActiveId != candidate.Id)
+        {
+            var committedPrevious = committed.Records.FirstOrDefault(record => record.Id == previousActiveId);
+            var sourcePrevious = source.Records.FirstOrDefault(record => record.Id == previousActiveId);
+            if (committedPrevious is null || sourcePrevious is null || !SameGatewayRecord(committedPrevious, sourcePrevious))
+                return false;
+        }
+
         var activeId = candidateStillActive ? previous.ActiveId : source.ActiveId;
         if (activeId is not null && records.All(record => record.Id != activeId))
             return false;
