@@ -317,6 +317,7 @@ internal sealed class ChatResetState
         {
             var correlatedRunId = !string.IsNullOrWhiteSpace(runId) ? runId : activeRunId;
             if (useSettledFloor &&
+                string.IsNullOrWhiteSpace(runId) &&
                 SettledFloorRunId(threadId) is { Length: > 0 } settledRun &&
                 IsTimestampAcceptedForRun(threadId, settledRun, timestampMs) &&
                 (string.IsNullOrEmpty(correlatedRunId) ||

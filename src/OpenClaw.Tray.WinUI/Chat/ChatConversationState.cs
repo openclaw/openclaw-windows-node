@@ -2845,11 +2845,8 @@ internal sealed class ChatConversationState
                 string.IsNullOrWhiteSpace(message.RunId) &&
                 activeRunId is null &&
                 GetOrCreateTimelineLocked(threadId).TurnActive &&
-                (message.Ts is long finalTimestamp &&
-                 _reset.IsPreResetTimestamp(threadId, finalTimestamp) ||
-                 _reset.SettledFloorRunId(threadId) is { Length: > 0 } settledBeforeStart &&
-                 _lifecycle.IsTerminalRun(threadId, settledBeforeStart) &&
-                 (_queue.HasSendingMessages(threadId) || _queue.IsLocallyInitiated(threadId))))
+                message.Ts is long finalTimestamp &&
+                _reset.IsPreResetTimestamp(threadId, finalTimestamp))
             {
                 backgroundFinal = true;
             }
@@ -2860,7 +2857,7 @@ internal sealed class ChatConversationState
                 activeRunId is not null &&
                 !string.Equals(activeRunId, savedRun, StringComparison.Ordinal) &&
                 _lifecycle.IsTerminalRun(threadId, savedRun) &&
-                assistantText.Length > 0)
+                (assistantText.Length > 0 || assistantContent is not null))
             {
                 backgroundFinal = true;
             }
@@ -3105,13 +3102,33 @@ internal sealed class ChatConversationState
             !_timelines.TryGetValue(threadId, out var timeline) ||
             !_entryMeta.TryGetValue(threadId, out var metadata))
             return false;
-        return timeline.Entries.Any(entry =>
-            entry.Kind == ChatTimelineItemKind.Assistant &&
-            entry.Text == text &&
-            metadata.TryGetValue(entry.Id, out var existing) &&
-            (existing.TranscriptRunId == runId || existing.BackgroundFinalRunId == runId) &&
-            SameReplyIdentity(existing, message) &&
-            ChatAssistantContentProjector.HasSameMedia(existing.AssistantContent, content));
+        foreach (var entry in timeline.Entries)
+        {
+            if (entry.Kind != ChatTimelineItemKind.Assistant ||
+                entry.Text != text ||
+                !metadata.TryGetValue(entry.Id, out var existing) ||
+                (existing.TranscriptRunId != runId && existing.BackgroundFinalRunId != runId) ||
+                !SameReplyIdentity(existing, message) ||
+                !ChatAssistantContentProjector.HasSameMedia(existing.AssistantContent, content))
+            {
+                continue;
+            }
+            if (string.IsNullOrEmpty(existing.GatewayMessageId) &&
+                message.OpenClawId is { Length: > 0 } savedId)
+            {
+                metadata[entry.Id] = existing with
+                {
+                    GatewayMessageId = savedId,
+                    OpenClawSeq = message.OpenClawSeq ?? existing.OpenClawSeq,
+                };
+            }
+            else if (existing.OpenClawSeq is null && message.OpenClawSeq is { } savedSeq)
+            {
+                metadata[entry.Id] = existing with { OpenClawSeq = savedSeq };
+            }
+            return true;
+        }
+        return false;
     }
 
     private static bool SameReplyIdentity(ChatEntryMetadata existing, ChatMessageInfo incoming)
