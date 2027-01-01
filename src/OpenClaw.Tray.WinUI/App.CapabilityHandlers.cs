@@ -337,7 +337,9 @@ public partial class App
                 onGatewayCommitted: (record, _) =>
                 {
                     candidateSettings = _gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(
-                        record, candidateSettings ?? beforeSettings);
+                        record,
+                        candidateSettings ?? beforeSettings,
+                        startRuntime: _connectionManager?.StartRuntimeWithCommittedSettings != false);
                     return Task.CompletedTask;
                 },
                 onAttemptStarted: _ =>

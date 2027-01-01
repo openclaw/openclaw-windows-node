@@ -353,7 +353,7 @@ internal sealed class GatewayDirectConnectService
     }
 
     internal ConnectionSettingsSnapshot SynchronizeSettingsWithCommittedGateway(
-        GatewayRecord committedGateway, ConnectionSettingsSnapshot? expected = null)
+        GatewayRecord committedGateway, ConnectionSettingsSnapshot? expected = null, bool startRuntime = true)
     {
         var active = _registry.GetActive()
             ?? throw new InvalidOperationException("The committed gateway is no longer active.");
@@ -367,7 +367,8 @@ internal sealed class GatewayDirectConnectService
         var applied = ApplySettings(committedGateway, previous);
         try
         {
-            _reconcileRuntimeTunnel();
+            if (startRuntime)
+                _reconcileRuntimeTunnel();
             return applied;
         }
         catch (Exception ex)

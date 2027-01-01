@@ -954,6 +954,26 @@ public sealed class GatewayDirectConnectServiceTests : IDisposable
     }
 
     [Fact]
+    public void SynchronizeSettingsWithCommittedGateway_CanSaveWithoutStartingTheTunnel()
+    {
+        var active = AddPreviousGateway() with
+        {
+            Url = "wss://committed.example",
+            SshTunnel = new SshTunnelConfig("user", "host.example", 18789, 45678),
+        };
+        _registry.AddOrUpdate(active);
+        _registry.Save();
+        var service = CreateService();
+
+        service.SynchronizeSettingsWithCommittedGateway(active, startRuntime: false);
+
+        Assert.Equal(active.Url, _settings.GatewayUrl);
+        Assert.True(_settings.UseSshTunnel);
+        Assert.Equal("host.example", _settings.SshTunnelHost);
+        Assert.Equal(0, _tunnelReconcileCount);
+    }
+
+    [Fact]
     public void RestoreConnectionSettings_PutsBackThePreAttemptSnapshot()
     {
         var service = CreateService();

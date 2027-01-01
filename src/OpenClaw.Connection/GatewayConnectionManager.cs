@@ -83,6 +83,12 @@ public sealed class GatewayConnectionManager :
     private readonly TimeSpan _credentialHandoffTimeout;
     private readonly TimeProvider _credentialHandoffTimeProvider;
     internal Func<string, string, string, CancellationToken, Task<SetupCodeResult>>? SharedTokenValidator { get; set; }
+
+    public bool StartRuntimeWithCommittedSettings { get; private set; } = true;
+
+    private bool IsNativeGateway(string? gatewayId) =>
+        gatewayId is not null &&
+        _registry.GetById(gatewayId)?.NativePackageFamilyName is not null;
     private readonly TimeSpan _manualSshRestartTimeout;
     private readonly TimeSpan _manualSshRestartCleanupTimeout;
     private readonly SemaphoreSlim _transitionSemaphore = new(1, 1);
@@ -2254,6 +2260,7 @@ public sealed class GatewayConnectionManager :
 
                         if (CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.Network &&
                             OperatorClient is null &&
+                            IsNativeGateway(CurrentSnapshot.GatewayId) &&
                             !string.IsNullOrWhiteSpace(CurrentSnapshot.OperatorError))
                         {
                             return new(
@@ -2396,8 +2403,22 @@ public sealed class GatewayConnectionManager :
                     failure = ex.Message;
                 }
 
-                var (rollback, restored) = await RestoreSharedTokenCandidateAsync(
-                    record, previous, committed, onGatewayCommitted, onNoActiveGateway, onRejectedSettingsCleared, failure).ConfigureAwait(false);
+                var recoverPreviousRuntime = !newerOwner &&
+                    IsAutomaticReconnectAllowed(recordId) &&
+                    (restoreLiveGatewayId is null || IsAutomaticReconnectAllowed(restoreLiveGatewayId));
+                StartRuntimeWithCommittedSettings = recoverPreviousRuntime;
+                (SetupCodeResult rollback, bool restored) restore;
+                try
+                {
+                    restore = await RestoreSharedTokenCandidateAsync(
+                        record, previous, committed, onGatewayCommitted, onNoActiveGateway, onRejectedSettingsCleared, failure).ConfigureAwait(false);
+                }
+                finally
+                {
+                    StartRuntimeWithCommittedSettings = true;
+                }
+
+                var (rollback, restored) = restore;
                 try
                 {
                     var selected = _registry.GetActive();
