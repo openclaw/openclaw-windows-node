@@ -824,12 +824,16 @@ public sealed class GatewayConnectionManager :
             {
                 var authorization = await AuthorizeLiveCredentialHandoffAsync(
                     cancellationToken, allowRuntimeStart: false).ConfigureAwait(false);
-                if (!authorization.Allowed)
-                    NoteSharedTokenEndpointDenial(gen, authorization.FailureKind, authorization.Detail);
+                NoteTerminalSharedTokenDenial(gen, authorization);
                 return authorization;
             };
-            lifecycle.DataClient.ReconnectAuthorizationAsync =
-                cancellationToken => AuthorizeLiveCredentialHandoffAsync(cancellationToken, allowRuntimeStart: true);
+            lifecycle.DataClient.ReconnectAuthorizationAsync = async cancellationToken =>
+            {
+                var authorization = await AuthorizeLiveCredentialHandoffAsync(
+                    cancellationToken, allowRuntimeStart: true).ConfigureAwait(false);
+                NoteTerminalSharedTokenDenial(gen, authorization);
+                return authorization;
+            };
             _activeLifecycle = lifecycle;
             OperatorClientChanged?.Invoke(this, new OperatorClientChangedEventArgs
             {
@@ -854,6 +858,19 @@ public sealed class GatewayConnectionManager :
             lifecycle.DataClient.ConnectionFailure += (s, kind) =>
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
+                if (kind == GatewayErrorKind.Network)
+                {
+                    RecordOperatorFailureKind(gen, kind);
+                    if (!HasRecordedEndpointDenial(gen, GatewayErrorKind.Network))
+                        return;
+                    SettleSharedTokenAdmission(admission, gen, new SetupCodeResult(
+                        SetupCodeOutcome.ConnectionFailed,
+                        DescribeSharedTokenEndpointDenial(gen),
+                        GatewayCommitted: true,
+                        ErrorKind: GatewayErrorKind.Network));
+                    return;
+                }
+
                 RecordOperatorFailureKind(gen, kind);
                 if (kind == GatewayErrorKind.ProtocolMismatch)
                 {
@@ -870,15 +887,6 @@ public sealed class GatewayConnectionManager :
                         DescribeListenerOwnershipFailure(),
                         GatewayCommitted: true,
                         ErrorKind: GatewayErrorKind.LocalPortConflict));
-                }
-                else if (kind == GatewayErrorKind.Network &&
-                    HasRecordedEndpointDenial(gen, GatewayErrorKind.Network))
-                {
-                    SettleSharedTokenAdmission(admission, gen, new SetupCodeResult(
-                        SetupCodeOutcome.ConnectionFailed,
-                        DescribeSharedTokenEndpointDenial(gen),
-                        GatewayCommitted: true,
-                        ErrorKind: GatewayErrorKind.Network));
                 }
             };
             lifecycle.DataClient.ProtocolCompatibilityChanged += (s, compatibility) =>
@@ -3049,7 +3057,11 @@ public sealed class GatewayConnectionManager :
             return;
 
         var gen = attempt.LifecycleGeneration;
-        var failureKind = ReadOperatorFailureKind(gen) ?? GatewayErrorClassifier.ClassifyWithCode(message);
+        var classified = GatewayErrorClassifier.ClassifyWithCode(message);
+        var recordedKind = ReadOperatorFailureKind(gen);
+        var failureKind = recordedKind == GatewayErrorKind.Network && classified != GatewayErrorKind.Network
+            ? classified
+            : recordedKind ?? classified;
         NativeGatewayMaintenanceException? maintenanceError = null;
         string? unverifiedListenerDetail = null;
         try
@@ -3159,6 +3171,12 @@ public sealed class GatewayConnectionManager :
     {
         lock (_operatorFailureLock)
             return _endpointDenialGeneration == generation && _endpointDenialKind == kind;
+    }
+
+    private void NoteTerminalSharedTokenDenial(long generation, ReconnectAuthorizationResult authorization)
+    {
+        if (!authorization.Allowed && !authorization.Retryable)
+            NoteSharedTokenEndpointDenial(generation, authorization.FailureKind, authorization.Detail);
     }
 
     private void NoteSharedTokenEndpointDenial(long generation, GatewayErrorKind kind, string? detail)
