@@ -22,16 +22,23 @@ public sealed class ManualTimeProvider : TimeProvider
         return timer;
     }
 
-    public void Advance(TimeSpan elapsed)
+    public void Advance(TimeSpan elapsed) => Advance(elapsed, releaseTimers: true);
+
+    public void Advance(TimeSpan elapsed, bool releaseTimers)
     {
         if (elapsed < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(elapsed));
+        lock (_timers)
+            _ticks += elapsed.Ticks;
+        if (releaseTimers)
+            ReleaseDueTimers();
+    }
+
+    public void ReleaseDueTimers()
+    {
         Timer[] timers;
         lock (_timers)
-        {
-            _ticks += elapsed.Ticks;
             timers = _timers.ToArray();
-        }
         foreach (var timer in timers)
             timer.FireIfDue();
     }

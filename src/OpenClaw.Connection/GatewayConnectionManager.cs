@@ -2118,7 +2118,8 @@ public sealed class GatewayConnectionManager :
                     {
                         return new SetupCodeResult(
                             SetupCodeOutcome.ConnectionFailed,
-                            validationAuthorization.Detail);
+                            validationAuthorization.Detail,
+                            ErrorKind: validationAuthorization.FailureKind);
                     }
 
                     var validation = await ValidateSharedTokenBeforeReplacementAsync(
@@ -2265,10 +2266,20 @@ public sealed class GatewayConnectionManager :
                     }
                     if (_disposed || Interlocked.Read(ref _generation) != generation)
                     {
+                        if (OperatorClient is not null)
+                        {
+                            newerOwner = true;
+                            return outcome.GatewayCommitted
+                                ? outcome
+                                : outcome with { GatewayCommitted = true };
+                        }
+
                         if (admission.Task.IsCompletedSuccessfully)
                         {
                             var recorded = await admission.Task.ConfigureAwait(false);
-                            if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed && !recorded.GatewayCommitted)
+                            if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed &&
+                                !recorded.GatewayCommitted &&
+                                !AdmissionFailureIsAfterObservation(generation, observationStartedAt, timeout))
                             {
                                 newerOwner = true;
                                 return recorded;
@@ -2627,6 +2638,63 @@ public sealed class GatewayConnectionManager :
         }
     }
 
+    internal void WireSharedTokenValidationObservers(
+        OpenClawGatewayClient client,
+        string gatewayUrl,
+        TaskCompletionSource<SetupCodeResult> completion)
+    {
+        var ownershipDetail = (string?)null;
+        var compatibility = GatewayProtocolCompatibility.Unknown;
+        var handshake = client.HandshakeAuthorizationAsync;
+        if (handshake is not null)
+        {
+            client.HandshakeAuthorizationAsync = async cancellationToken =>
+            {
+                var authorization = await handshake(cancellationToken).ConfigureAwait(false);
+                if (!authorization.Allowed &&
+                    authorization.FailureKind == GatewayErrorKind.LocalPortConflict &&
+                    !string.IsNullOrWhiteSpace(authorization.Detail))
+                {
+                    ownershipDetail = authorization.Detail;
+                }
+
+                return authorization;
+            };
+        }
+
+        client.ProtocolCompatibilityChanged += (_, value) => compatibility = value;
+        client.ConnectionFailure += (_, kind) =>
+        {
+            if (kind is not (GatewayErrorKind.LocalPortConflict or GatewayErrorKind.ProtocolMismatch))
+                return;
+
+            var detail = kind == GatewayErrorKind.ProtocolMismatch
+                ? DescribeSharedTokenProtocolMismatch(compatibility)
+                : ownershipDetail ?? UnverifiedListenerOwnershipMessage;
+            completion.TrySetResult(new SetupCodeResult(
+                SetupCodeOutcome.ConnectionFailed,
+                detail,
+                gatewayUrl,
+                ErrorKind: kind));
+        };
+        client.HandshakeSucceeded += (_, _) =>
+            completion.TrySetResult(new SetupCodeResult(SetupCodeOutcome.Success, GatewayUrl: gatewayUrl));
+        client.AuthenticationFailed += (_, message) =>
+            completion.TrySetResult(new SetupCodeResult(
+                SetupCodeOutcome.ConnectionFailed,
+                message,
+                gatewayUrl,
+                ErrorKind: GatewayErrorClassifier.ClassifyWithCode(message)));
+        client.StatusChanged += (_, status) =>
+        {
+            if (status is ConnectionStatus.Error or ConnectionStatus.Disconnected)
+                completion.TrySetResult(new SetupCodeResult(
+                    SetupCodeOutcome.ConnectionFailed,
+                    "Shared token validation failed",
+                    gatewayUrl));
+        };
+    }
+
     private async Task<SetupCodeResult> ValidateSharedTokenBeforeReplacementAsync(
         string gatewayUrl,
         string token,
@@ -2647,15 +2715,7 @@ public sealed class GatewayConnectionManager :
             expectedTunnelOwnershipGeneration);
 
         var completion = new TaskCompletionSource<SetupCodeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        client.HandshakeSucceeded += (_, _) =>
-            completion.TrySetResult(new SetupCodeResult(SetupCodeOutcome.Success, GatewayUrl: gatewayUrl));
-        client.AuthenticationFailed += (_, message) =>
-            completion.TrySetResult(new SetupCodeResult(SetupCodeOutcome.ConnectionFailed, message));
-        client.StatusChanged += (_, status) =>
-        {
-            if (status is ConnectionStatus.Error or ConnectionStatus.Disconnected)
-                completion.TrySetResult(new SetupCodeResult(SetupCodeOutcome.ConnectionFailed, "Shared token validation failed"));
-        };
+        WireSharedTokenValidationObservers(client, gatewayUrl, completion);
 
         try
         {
