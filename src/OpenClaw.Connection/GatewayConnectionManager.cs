@@ -839,6 +839,7 @@ public sealed class GatewayConnectionManager :
             lifecycle.AuthenticationFailed += (s, msg) =>
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
+                NoteAdmissionReceipt(gen);
                 _ = HandleAuthenticationFailedAsync(msg, new GatewayAttemptStamp(gen, subscribedGatewayId), admission);
             };
             lifecycle.DataClient.ConnectionFailure += (s, kind) =>
@@ -2266,7 +2267,7 @@ public sealed class GatewayConnectionManager :
                     }
                     if (_disposed || Interlocked.Read(ref _generation) != generation)
                     {
-                        if (OperatorClient is not null)
+                        if (!_disposed && NewerConnectOwnsLifecycle())
                         {
                             newerOwner = true;
                             return outcome.GatewayCommitted
@@ -3059,7 +3060,7 @@ public sealed class GatewayConnectionManager :
         return string.IsNullOrWhiteSpace(detail) ? UnverifiedListenerOwnershipMessage : detail;
     }
 
-    private void NoteAdmissionFailure(long generation)
+    private void NoteAdmissionReceipt(long generation)
     {
         lock (_operatorFailureLock)
         {
@@ -3068,6 +3069,17 @@ public sealed class GatewayConnectionManager :
             _admissionFailureGeneration = generation;
             _admissionFailureTimestamp = _credentialHandoffTimeProvider.GetTimestamp();
         }
+    }
+
+    private bool NewerConnectOwnsLifecycle()
+    {
+        if (OperatorClient is not null || _activeGatewayRecordId is not null)
+            return true;
+
+        var snapshot = CurrentSnapshot;
+        return snapshot.LifecycleGeneration == Interlocked.Read(ref _generation) &&
+               snapshot.OperatorState == RoleConnectionState.Error &&
+               !string.IsNullOrEmpty(snapshot.GatewayId);
     }
 
     private bool AdmissionFailureIsAfterObservation(long generation, long observationStart, TimeSpan timeout)
@@ -3086,7 +3098,7 @@ public sealed class GatewayConnectionManager :
         SetupCodeResult result)
     {
         if (result.Outcome == SetupCodeOutcome.ConnectionFailed)
-            NoteAdmissionFailure(generation);
+            NoteAdmissionReceipt(generation);
         admission?.TrySetResult(result);
     }
 
