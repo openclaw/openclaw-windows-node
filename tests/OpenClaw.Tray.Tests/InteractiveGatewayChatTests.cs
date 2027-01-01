@@ -648,6 +648,81 @@ public sealed class InteractiveGatewayChatTests
         }
     }
 
+    // The Gateway saves "length" when a model hits its output limit. Imported Claude CLI history keeps Claude's own
+    // names, which the Gateway maps to the same normal endings (mapAnthropicStopReason, 2026.12.24).
+    [Theory]
+    [InlineData("length", true)]
+    [InlineData("max_tokens", true)]
+    [InlineData("model_context_window_exceeded", true)]
+    [InlineData("stop_sequence", true)]
+    [InlineData("pause_turn", true)]
+    [InlineData("error", false)]
+    [InlineData("aborted", false)]
+    [InlineData("timeout", false)]
+    public async Task SavedReply_ShowsItsTextAfterAReloadUnlessItsRunFailed(string stopReason, bool showsText)
+    {
+        const string key = GatewayScenario.EmptySessionKey;
+        const string runId = "fixture-chat-1";
+        const string sessionId = "fixture-session";
+        const string reply = "The build log is long. It starts with";
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var savedReply = new
+        {
+            role = "assistant", content = new[] { new { type = "text", text = reply } }, timestamp, stopReason,
+            __openclaw = new { id = "reply", seq = 2, runId },
+        };
+        object[] saved = [];
+        using var temp = new TempDirectory();
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var server = await FixtureGatewayServer.StartAsync(GatewayScenario.CreateBrowse(allowChatSend: true), token);
+        server.OverrideSessionListRead(_ => new { sessions = new[] { new { key, sessionId, status = "done", hasActiveRun = false } } });
+        server.OverrideChatRead("chat.history", _ => new { sessionKey = key, sessionId, messages = saved });
+        using var client = new OpenClawGatewayClient(server.Endpoint.AbsoluteUri, token, NullLogger.Instance,
+            identityPath: temp.Combine("identity"), ignoreStoredDeviceToken: true, persistHandshakeDeviceTokens: false);
+        using var bridge = new GatewayClientChatBridge(client);
+        await using var provider = new OpenClawChatDataProvider(bridge, null, temp.Combine("tools.json"),
+            temp.Combine("attachments.json"), temp.Combine("last-chat.json"));
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ChatMessageReceived += (_, message) => { if (message.IsFinal && message.OpenClawId is null) finished.TrySetResult(); };
+        await client.ConnectAsync();
+        await WaitAsync(() => provider.GetSessionId(key) == sessionId, HistoryMergeTimeout);
+        await provider.LoadAsync();
+        await provider.LoadHistoryAsync(key).WaitAsync(HistoryMergeTimeout);
+
+        if (showsText)
+        {
+            await provider.SendMessageAsync(key, "Read the log.");
+            await server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "start" });
+            await server.PublishChatContentAsync(key, runId, [new { type = "text", text = reply }], isFinal: false);
+            await server.PublishTranscriptEventAsync("session.message",
+                new { sessionKey = key, sessionId, runId, messageId = "reply", messageSeq = 2, message = savedReply });
+            await server.PublishChatRunEventAsync(key, runId, "lifecycle", new { phase = "end" });
+            await server.PublishChatFinalAsync(key, runId, reply);
+            await finished.Task.WaitAsync(HistoryMergeTimeout);
+            Assert.Equal(["Read the log.", reply], await RowsAsync(provider));
+        }
+
+        saved =
+        [
+            new { role = "user", content = "Read the log.", timestamp, __openclaw = new { id = "prompt", seq = 1, runId } },
+            savedReply,
+        ];
+        await using var reopened = new OpenClawChatDataProvider(bridge, null, temp.Combine("tools-2.json"),
+            temp.Combine("attachments-2.json"), temp.Combine("last-chat-2.json"));
+        await reopened.LoadAsync();
+        await reopened.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+        Assert.Equal(["Read the log.", showsText ? reply : "Response was stopped"], await RowsAsync(reopened));
+        if (showsText)
+        {
+            await provider.LoadHistoryAsync(key, force: true).WaitAsync(HistoryMergeTimeout);
+            Assert.Equal(["Read the log.", reply], await RowsAsync(provider));
+        }
+        await client.DisconnectAsync();
+
+        static async Task<string[]> RowsAsync(OpenClawChatDataProvider chat) =>
+            (await chat.LoadAsync()).Timelines[key].Entries.Select(entry => entry.Text).ToArray();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

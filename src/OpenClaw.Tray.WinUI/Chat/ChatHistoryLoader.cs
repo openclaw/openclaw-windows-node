@@ -835,10 +835,7 @@ internal sealed class ChatHistoryLoader : IDisposable
                 nextAssistantIsAborted = true;
             }
             var gatewayAborted = role == "assistant" &&
-                !string.IsNullOrEmpty(message.StopReason) &&
-                !string.Equals(message.StopReason, "stop", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(message.StopReason, "toolUse", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(message.StopReason, "end_turn", StringComparison.OrdinalIgnoreCase);
+                !ChatStatePersistence.IsNormalEnding(message.StopReason);
             var isFirstAssistantPart =
                 role == "assistant" && replayPart.IsFirstPart;
             var markAborted = isFirstAssistantPart &&
