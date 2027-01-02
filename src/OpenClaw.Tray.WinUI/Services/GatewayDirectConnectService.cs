@@ -331,8 +331,19 @@ internal sealed class GatewayDirectConnectService
             ?? matches.FirstOrDefault();
     }
 
+    private ConnectionSettingsSnapshot? _sharedTokenSettingsBaseline;
+
     internal ConnectionSettingsSnapshot CaptureConnectionSettings() =>
         ConnectionSettingsSnapshot.Capture(_settings);
+
+    internal ConnectionSettingsSnapshot CaptureSharedTokenAttemptSettings(bool inheritsPendingAttempt)
+    {
+        if (inheritsPendingAttempt && _sharedTokenSettingsBaseline is { } carried)
+            return carried;
+        var captured = CaptureConnectionSettings();
+        _sharedTokenSettingsBaseline = captured;
+        return captured;
+    }
 
     internal void ClearRejectedAttemptSettings(ConnectionSettingsSnapshot expected)
     {

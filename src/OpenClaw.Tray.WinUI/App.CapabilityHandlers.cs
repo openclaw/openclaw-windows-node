@@ -344,7 +344,8 @@ public partial class App
                 },
                 onAttemptStarted: _ =>
                 {
-                    beforeSettings = _gatewayDirectConnectService.CaptureConnectionSettings();
+                    beforeSettings = _gatewayDirectConnectService.CaptureSharedTokenAttemptSettings(
+                        _connectionManager.SharedTokenAttemptInheritsUnadmittedBaseline);
                     return Task.CompletedTask;
                 },
                 onNoActiveGateway: _ =>

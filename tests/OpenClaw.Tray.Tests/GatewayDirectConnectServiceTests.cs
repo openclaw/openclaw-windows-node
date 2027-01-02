@@ -1003,6 +1003,24 @@ public sealed class GatewayDirectConnectServiceTests : IDisposable
     }
 
     [Fact]
+    public void CaptureSharedTokenAttemptSettings_ReusesTheOriginalSnapshotWhileAPendingAttemptIsOpen()
+    {
+        var service = CreateService();
+        _settings.GatewayUrl = "wss://before.example";
+        _settings.UseSshTunnel = false;
+        var original = service.CaptureSharedTokenAttemptSettings(inheritsPendingAttempt: false);
+        _settings.GatewayUrl = "wss://temporary.example";
+
+        var carried = service.CaptureSharedTokenAttemptSettings(inheritsPendingAttempt: true);
+
+        Assert.Equal(original, carried);
+        Assert.Equal("wss://before.example", carried.GatewayUrl);
+        _settings.GatewayUrl = "wss://later.example";
+        var fresh = service.CaptureSharedTokenAttemptSettings(inheritsPendingAttempt: false);
+        Assert.Equal("wss://later.example", fresh.GatewayUrl);
+    }
+
+    [Fact]
     public void RestoreConnectionSettings_StoppedRuntimeDoesNotStartTheTunnel()
     {
         var service = CreateService();

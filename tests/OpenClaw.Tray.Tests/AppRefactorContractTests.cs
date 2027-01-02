@@ -365,7 +365,8 @@ public sealed class AppRefactorContractTests
             "_gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(",
             capabilityHandlers);
         Assert.Contains("onAttemptStarted:", capabilityHandlers);
-        Assert.Contains("CaptureConnectionSettings()", capabilityHandlers);
+        Assert.Contains("CaptureSharedTokenAttemptSettings(", capabilityHandlers);
+        Assert.Contains("SharedTokenAttemptInheritsUnadmittedBaseline", capabilityHandlers);
         Assert.Contains("onNoActiveGateway:", capabilityHandlers);
         var noActiveStart = capabilityHandlers.IndexOf("onNoActiveGateway:", StringComparison.Ordinal);
         var noActiveEnd = capabilityHandlers.IndexOf("cancellationToken: cancellationToken", noActiveStart, StringComparison.Ordinal);
