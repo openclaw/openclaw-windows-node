@@ -99,6 +99,13 @@ public sealed class GatewayConnectionManager :
     private bool IsNativeGateway(string? gatewayId) =>
         gatewayId is not null &&
         _registry.GetById(gatewayId)?.NativePackageFamilyName is not null;
+
+    private bool IsManagedWslGateway(string? gatewayId)
+    {
+        var record = gatewayId is null ? null : _registry.GetById(gatewayId);
+        return record is not null &&
+            (record.IsLocal || GatewayRecordEditing.ResolveManagedDistroName(record) is not null);
+    }
     private readonly TimeSpan _manualSshRestartTimeout;
     private readonly TimeSpan _manualSshRestartCleanupTimeout;
     private readonly SemaphoreSlim _transitionSemaphore = new(1, 1);
@@ -139,8 +146,10 @@ public sealed class GatewayConnectionManager :
     private long _pendingOperatorFailureGeneration;
     private GatewayErrorKind? _pendingOperatorFailureKind;
     private readonly Dictionary<long, AdmissionReceipt> _admissionReceipts = new();
-    private long _observedSharedTokenGeneration;
-    private TaskCompletionSource _manualSwitchPulse = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly HashSet<long> _observedSharedTokenGenerations = new();
+    private readonly object _manualSwitchGate = new();
+    private TaskCompletionSource? _activeSwitchWait;
+    private int _switchesWaitingForLease;
     private GatewayRegistrySnapshot? _unadmittedSharedTokenBaseline;
     private string? _unadmittedSharedTokenCandidateId;
     private string? _unadmittedSharedTokenRecoveryGatewayId;
@@ -1941,20 +1950,40 @@ public sealed class GatewayConnectionManager :
         }
     }
 
-    private void SignalManualSwitch() => _manualSwitchPulse.TrySetResult();
-
-    private Task ConsumeManualSwitchPulse()
+    private void SignalManualSwitch()
     {
-        var pulse = _manualSwitchPulse;
-        if (pulse.Task.IsCompleted)
-            _manualSwitchPulse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        return pulse.Task;
+        lock (_manualSwitchGate)
+            _activeSwitchWait?.TrySetResult();
+    }
+
+    private Task BeginSwitchObservation()
+    {
+        var wait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_manualSwitchGate)
+        {
+            _activeSwitchWait = wait;
+            if (_switchesWaitingForLease > 0)
+                wait.TrySetResult();
+        }
+        return wait.Task;
+    }
+
+    private void EndSwitchObservation(Task wait)
+    {
+        lock (_manualSwitchGate)
+        {
+            if (_activeSwitchWait?.Task == wait)
+                _activeSwitchWait = null;
+        }
     }
 
     public async Task SwitchGatewayAsync(string gatewayId)
     {
         ThrowIfDisposed();
+        Interlocked.Increment(ref _switchesWaitingForLease);
         SignalManualSwitch();
+        try
+        {
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
         await _transitionSemaphore.WaitAsync();
         try
@@ -2000,6 +2029,11 @@ public sealed class GatewayConnectionManager :
         finally
         {
             _transitionSemaphore.Release();
+        }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _switchesWaitingForLease);
         }
     }
 
@@ -2134,6 +2168,7 @@ public sealed class GatewayConnectionManager :
             var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(cancellationToken);
             var lifecycleLeaseDisposed = false;
             long sharedTokenAttemptEpoch = 0;
+            var observedByThisAttempt = new HashSet<long>();
             var transitionLockHeld = false;
             try
             {
@@ -2534,6 +2569,8 @@ public sealed class GatewayConnectionManager :
                         return result;
                     }
 
+                    var observedGeneration = Interlocked.Read(ref _generation) + 1;
+                    RememberSharedTokenObservation(observedGeneration, observedByThisAttempt);
                     await ConnectCoreAsync(id, admission: admission).ConfigureAwait(false);
                     if (_registry.GetById(id) is null)
                     {
@@ -2587,6 +2624,17 @@ public sealed class GatewayConnectionManager :
                                 ErrorKind: GatewayErrorKind.Network)).ConfigureAwait(false);
                         }
 
+                        if (CurrentSnapshot.OperatorErrorKind == GatewayErrorKind.Network &&
+                            OperatorClient is null &&
+                            IsManagedWslGateway(CurrentSnapshot.GatewayId))
+                        {
+                            return await FinishIfRemoved(new(
+                                SetupCodeOutcome.ConnectionFailed,
+                                CurrentSnapshot.OperatorError ?? "The gateway connection did not start.",
+                                GatewayCommitted: true,
+                                ErrorKind: GatewayErrorKind.Network)).ConfigureAwait(false);
+                        }
+
                         return await FinishIfRemoved(new(
                             SetupCodeOutcome.ConnectionFailed,
                             CurrentSnapshot.OperatorError ?? "The gateway connection did not start.",
@@ -2601,8 +2649,7 @@ public sealed class GatewayConnectionManager :
                         return await FinishIfRemoved(new(SetupCodeOutcome.Success, GatewayCommitted: true)).ConfigureAwait(false);
 
                     var generation = Interlocked.Read(ref _generation);
-                    lock (_operatorFailureLock)
-                        _observedSharedTokenGeneration = generation;
+                    RememberSharedTokenObservation(generation, observedByThisAttempt);
                     var cancellation = _operationCts.Token;
                     var observationStartedAt = observationStart.Value;
                     _transitionSemaphore.Release();
@@ -2615,7 +2662,16 @@ public sealed class GatewayConnectionManager :
                     {
                         var admissionWait = admission.Task.WaitAsync(
                             remaining, _credentialHandoffTimeProvider, cancellation);
-                        var finished = await Task.WhenAny(admissionWait, ConsumeManualSwitchPulse()).ConfigureAwait(false);
+                        var switchWait = BeginSwitchObservation();
+                        Task finished;
+                        try
+                        {
+                            finished = await Task.WhenAny(admissionWait, switchWait).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            EndSwitchObservation(switchWait);
+                        }
                         if (finished != admissionWait && !admissionWait.IsCompleted)
                         {
                             switchPreempted = true;
@@ -2970,11 +3026,7 @@ public sealed class GatewayConnectionManager :
                     lifecycleLease.Dispose();
                     lifecycleLeaseDisposed = true;
                 }
-                lock (_operatorFailureLock)
-                {
-                    _admissionReceipts.Clear();
-                    _observedSharedTokenGeneration = 0;
-                }
+                ReleaseSharedTokenObservation(observedByThisAttempt);
                 if (isolatedValidationTunnel is not null)
                     await StopAndDisposeValidationTunnelAsync(isolatedValidationTunnel).ConfigureAwait(false);
 
@@ -3935,6 +3987,8 @@ public sealed class GatewayConnectionManager :
     {
         lock (_operatorFailureLock)
         {
+            if (!_observedSharedTokenGenerations.Contains(generation))
+                return;
             var receipt = AdmissionReceiptSlot(generation);
             receipt.Timestamp ??= _credentialHandoffTimeProvider.GetTimestamp();
             receipt.Handler = handlerDone;
@@ -3960,6 +4014,8 @@ public sealed class GatewayConnectionManager :
     {
         lock (_operatorFailureLock)
         {
+            if (!_observedSharedTokenGenerations.Contains(generation))
+                return;
             var receipt = AdmissionReceiptSlot(generation);
             receipt.Timestamp ??= _credentialHandoffTimeProvider.GetTimestamp();
         }
@@ -3969,10 +4025,31 @@ public sealed class GatewayConnectionManager :
     {
         lock (_operatorFailureLock)
         {
-            if (_observedSharedTokenGeneration != generation)
+            if (!_observedSharedTokenGenerations.Contains(generation))
                 return;
             var receipt = AdmissionReceiptSlot(generation);
             receipt.SuccessTimestamp ??= _credentialHandoffTimeProvider.GetTimestamp();
+        }
+    }
+
+    private void RememberSharedTokenObservation(long generation, HashSet<long> attemptGenerations)
+    {
+        lock (_operatorFailureLock)
+        {
+            _observedSharedTokenGenerations.Add(generation);
+            attemptGenerations.Add(generation);
+        }
+    }
+
+    private void ReleaseSharedTokenObservation(HashSet<long> attemptGenerations)
+    {
+        lock (_operatorFailureLock)
+        {
+            foreach (var generation in attemptGenerations)
+            {
+                _observedSharedTokenGenerations.Remove(generation);
+                _admissionReceipts.Remove(generation);
+            }
         }
     }
 

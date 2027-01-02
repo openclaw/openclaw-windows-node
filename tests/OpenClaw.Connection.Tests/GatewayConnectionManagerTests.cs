@@ -3838,6 +3838,37 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_FinishedSwitchDoesNotCancelTheNextConnect()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-switch",
+            Url = "wss://switch.example",
+            BootstrapToken = "boot-switch"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        await _manager.SwitchGatewayAsync("gw-switch");
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "good-token");
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        _factory.CreatedClients[0].SimulateHandshake();
+        var result = await attempt.WaitAsync(StepTimeout);
+        Assert.Equal(SetupCodeOutcome.Success, result.Outcome);
+        Assert.True(result.GatewayCommitted);
+        Assert.Equal("good-token", _registry.FindByUrl("wss://new.example")?.SharedGatewayToken);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_DefaultWindowSwitchRestoresTheRejectedRow()
     {
         _registry.AddOrUpdate(new GatewayRecord
@@ -4088,7 +4119,7 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task ConnectWithSharedTokenAsync_WslListenerDownRestoresPreviousGateway()
+    public async Task ConnectWithSharedTokenAsync_WslListenerDownKeepsTheStagedCredential()
     {
         _registry.AddOrUpdate(new GatewayRecord
         {
@@ -4117,12 +4148,11 @@ public class GatewayConnectionManagerTests : IDisposable
         var result = await manager.ConnectWithSharedTokenAsync("ws://127.0.0.1:18789", "rejected-token");
 
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
-        Assert.False(result.GatewayCommitted);
+        Assert.True(result.GatewayCommitted);
         Assert.Contains("not listening", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal("gw-a", _registry.ActiveGatewayId);
+        Assert.Equal("gw-wsl", _registry.ActiveGatewayId);
         Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
-        Assert.Equal("boot-wsl", _registry.GetById("gw-wsl")?.BootstrapToken);
-        Assert.Null(_registry.GetById("gw-wsl")?.SharedGatewayToken);
+        Assert.Equal("rejected-token", _registry.GetById("gw-wsl")?.SharedGatewayToken);
     }
 
     [Fact]
