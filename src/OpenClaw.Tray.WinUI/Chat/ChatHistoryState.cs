@@ -422,7 +422,8 @@ internal sealed class ChatHistoryState
             ChatTimelineState prior,
             IReadOnlyDictionary<string, ChatEntryMetadata> priorMetadata,
             DateTimeOffset requestStartedAt,
-            bool authoritative)
+            bool authoritative,
+            Func<string, bool>? keepPartialOf = null)
     {
         var rebuilt = plan.Timeline;
         var rebuiltMetadata = new Dictionary<string, ChatEntryMetadata>(
@@ -707,6 +708,27 @@ internal sealed class ChatHistoryState
                     rebuiltTimes.RemoveAt(match);
                     continue;
                 }
+            }
+
+            // A dropped connection leaves a partial reply without a saved ID. Its finished copy replaces it once its run is over.
+            // That copy sits below the rows matched above the partial, because an earlier reply can begin with the same words.
+            // If the run failed after that copy, the partial can be a later reply whose text history hides.
+            if (entry is { Kind: ChatTimelineItemKind.Assistant, Presentation: { MessageId: null, StreamItemId: null, RunId: { } replyRunId } live } &&
+                metadata is { GatewayMessageId: null, OpenClawSeq: null, AssistantContent: null } && entry.Text.TrimEnd() is { Length: > 0 } partial &&
+                rebuilt.Entries.FindLastIndex(row => remappedEntryIds.ContainsValue(row.Id)) is var above &&
+                rebuilt.Entries.Where((row, at) => row is { Kind: ChatTimelineItemKind.Assistant, Presentation: { MessageId: not null, Interrupted: false } saved } &&
+                    (at > above || saved.MessageId == metadata.FinishedCopyId) && saved.RunId == replyRunId &&
+                    (live.Phase ?? saved.Phase) == saved.Phase && row.Text.StartsWith(partial, StringComparison.Ordinal) &&
+                    !rebuilt.Entries.Skip(at + 1).Any(later => rebuiltMetadata.GetValueOrDefault(later.Id)?.Presentation is { EndsInFailure: true } failed &&
+                        failed.RunId == replyRunId)).FirstOrDefault() is { } finished)
+            {
+                if (keepPartialOf?.Invoke(replyRunId) == false)
+                {
+                    remappedEntryIds[entry.Id] = finished.Id;
+                    PreserveMatchedUsage(finished, entry.Kind, metadata);
+                    continue;
+                }
+                metadata = metadata with { FinishedCopyId = finished.Presentation!.MessageId };
             }
 
             var entryToAdd = ReserveEntry(entry, metadata);

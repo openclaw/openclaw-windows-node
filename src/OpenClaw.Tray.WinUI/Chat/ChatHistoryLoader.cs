@@ -412,6 +412,7 @@ internal sealed class ChatHistoryLoader : IDisposable
                     OlderPage = olderPage,
                     OlderCursor = history.OlderCursor,
                     OlderMessageId = olderMessageId,
+                    InFlightRunId = history.InFlightRun?.RunId,
                 };
             var committed = _state.CommitHistory(
                 commitToken,

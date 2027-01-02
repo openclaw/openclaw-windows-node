@@ -96,6 +96,8 @@ public sealed record ChatEntryMetadata(
     [System.Text.Json.Serialization.JsonIgnore]
     public string? LiveRunId { get; init; }
 
+    internal string? FinishedCopyId { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? TranscriptSessionId { get; init; }
 
