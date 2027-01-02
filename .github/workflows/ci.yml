@@ -194,6 +194,10 @@ jobs:
       shell: pwsh
       run: ./scripts/test-proof-evidence.ps1
 
+    - name: Test proof-pool runner routing
+      shell: pwsh
+      run: ./scripts/test-proof-pool-routing.ps1
+
     - name: Test safe native failure metadata
       shell: pwsh
       run: ./scripts/test-ci-native-failure-metadata.ps1
