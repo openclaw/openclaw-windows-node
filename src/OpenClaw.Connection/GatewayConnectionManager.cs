@@ -88,6 +88,7 @@ public sealed class GatewayConnectionManager :
     internal TimeSpan SharedTokenValidationBudget { get; set; } = TimeSpan.FromSeconds(15);
     internal Func<Task>? SharedTokenObservationReacquire { get; set; }
     internal Func<Task>? BeforeSharedTokenAuthenticationLease { get; set; }
+    internal Action? SharedTokenReceiptWaitStarted { get; set; }
 
     public bool StartRuntimeWithCommittedSettings { get; private set; } = true;
 
@@ -864,9 +865,8 @@ public sealed class GatewayConnectionManager :
             lifecycle.AuthenticationFailed += (s, msg) =>
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
-                NoteAdmissionReceipt(gen);
                 var handlerDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _pendingSharedTokenAuthHandler = handlerDone;
+                PublishSharedTokenAuthReceipt(gen, handlerDone);
                 _ = FinishSharedTokenAuthenticationAsync();
                 async Task FinishSharedTokenAuthenticationAsync()
                 {
@@ -2287,7 +2287,7 @@ public sealed class GatewayConnectionManager :
                         return await FinishIfRemoved(new SetupCodeResult(
                             SetupCodeOutcome.ConnectionFailed,
                             "The gateway connection did not start.",
-                            GatewayCommitted: alreadyAccepted)).ConfigureAwait(false);
+                            GatewayCommitted: true)).ConfigureAwait(false);
                     }
                     if (_disposed)
                         throw new ObjectDisposedException(nameof(GatewayConnectionManager));
@@ -2353,6 +2353,7 @@ public sealed class GatewayConnectionManager :
                     transitionLockHeld = false;
                     SetupCodeResult outcome;
                     var timedOut = false;
+                    var cancelled = false;
                     try
                     {
                         outcome = await admission.Task.WaitAsync(
@@ -2371,6 +2372,14 @@ public sealed class GatewayConnectionManager :
                     {
                         outcome = await admission.Task.ConfigureAwait(false);
                     }
+                    catch (OperationCanceledException)
+                    {
+                        cancelled = true;
+                        outcome = new(
+                            SetupCodeOutcome.ConnectionFailed,
+                            "The shared-token connection was stopped or replaced.",
+                            GatewayCommitted: true);
+                    }
                     finally
                     {
                         if (SharedTokenObservationReacquire is not null)
@@ -2378,17 +2387,17 @@ public sealed class GatewayConnectionManager :
                         await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
                         transitionLockHeld = true;
                     }
-                    if (timedOut &&
+                    if ((timedOut || cancelled) &&
                         !admission.Task.IsCompleted &&
-                        HasInWindowAdmissionReceipt(generation, observationStartedAt, timeout))
+                        TryGetInWindowAuthHandler(generation, observationStartedAt, timeout, out var pendingHandler))
                     {
-                        var pendingHandler = _pendingSharedTokenAuthHandler?.Task;
+                        SharedTokenReceiptWaitStarted?.Invoke();
                         _transitionSemaphore.Release();
                         transitionLockHeld = false;
                         try
                         {
                             if (pendingHandler is not null)
-                                await pendingHandler.WaitAsync(cancellation).ConfigureAwait(false);
+                                await pendingHandler.WaitAsync(CancellationToken.None).ConfigureAwait(false);
                             if (admission.Task.IsCompletedSuccessfully)
                                 outcome = await admission.Task.ConfigureAwait(false);
                         }
@@ -3258,7 +3267,22 @@ public sealed class GatewayConnectionManager :
         using var lease = await ((IGatewayAttemptLeaseSource)this)
             .AcquireCurrentAttemptAsync(attempt, CancellationToken.None).ConfigureAwait(false);
         if (lease is null || attempt.GatewayRecordId is not { } gatewayId)
+        {
+            if (lease is null &&
+                admission is not null &&
+                GatewayErrorClassifier.IsSharedGatewayTokenMismatch(message))
+            {
+                SettleSharedTokenAdmission(
+                    admission,
+                    attempt.LifecycleGeneration,
+                    new SetupCodeResult(
+                        SetupCodeOutcome.ConnectionFailed,
+                        message,
+                        GatewayCommitted: false,
+                        ErrorKind: GatewayErrorClassifier.ClassifyWithCode(message)));
+            }
             return;
+        }
 
         var gen = attempt.LifecycleGeneration;
         var classified = GatewayErrorClassifier.ClassifyWithCode(message);
@@ -3420,6 +3444,33 @@ public sealed class GatewayConnectionManager :
         return string.IsNullOrWhiteSpace(detail) ? UnverifiedListenerOwnershipMessage : detail;
     }
 
+    private void PublishSharedTokenAuthReceipt(long generation, TaskCompletionSource handlerDone)
+    {
+        lock (_operatorFailureLock)
+        {
+            if (_admissionFailureGeneration != generation || _admissionFailureTimestamp is null)
+            {
+                _admissionFailureGeneration = generation;
+                _admissionFailureTimestamp = _credentialHandoffTimeProvider.GetTimestamp();
+            }
+            _pendingSharedTokenAuthHandler = handlerDone;
+        }
+    }
+
+    private bool TryGetInWindowAuthHandler(
+        long generation, long observationStart, TimeSpan timeout, out Task? handler)
+    {
+        lock (_operatorFailureLock)
+        {
+            handler = _pendingSharedTokenAuthHandler?.Task;
+            if (handler is null ||
+                _admissionFailureGeneration != generation ||
+                _admissionFailureTimestamp is not long stamp)
+                return false;
+            return _credentialHandoffTimeProvider.GetElapsedTime(observationStart, stamp) <= timeout;
+        }
+    }
+
     private void NoteAdmissionReceipt(long generation)
     {
         lock (_operatorFailureLock)
@@ -3440,16 +3491,6 @@ public sealed class GatewayConnectionManager :
         return snapshot.LifecycleGeneration == Interlocked.Read(ref _generation) &&
                snapshot.OperatorState == RoleConnectionState.Error &&
                !string.IsNullOrEmpty(snapshot.GatewayId);
-    }
-
-    private bool HasInWindowAdmissionReceipt(long generation, long observationStart, TimeSpan timeout)
-    {
-        lock (_operatorFailureLock)
-        {
-            if (_admissionFailureGeneration != generation || _admissionFailureTimestamp is not long stamp)
-                return false;
-            return _credentialHandoffTimeProvider.GetElapsedTime(observationStart, stamp) <= timeout;
-        }
     }
 
     private bool AdmissionFailureIsAfterObservation(long generation, long observationStart, TimeSpan timeout)
