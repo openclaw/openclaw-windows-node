@@ -19,6 +19,7 @@ public class SystemsControllerTests
         public int NodeReads;
         public TaskCompletionSource<IReadOnlyList<GatewayNodeInfo>>? HeldNodes;
         public int SystemInfoReads;
+        public TaskCompletionSource<(GatewaySystemInfo Info, DateTimeOffset SampledAt)?>? HeldSystemInfo;
 
         public Task<SystemsInventorySnapshot> LoadInventoryAsync(CancellationToken cancellationToken)
         {
@@ -31,7 +32,7 @@ public class SystemsControllerTests
         public Task<(GatewaySystemInfo Info, DateTimeOffset SampledAt)?> ReadSystemInfoAsync(CancellationToken cancellationToken)
         {
             SystemInfoReads++;
-            return Task.FromResult<(GatewaySystemInfo, DateTimeOffset)?>(null);
+            return HeldSystemInfo?.Task ?? Task.FromResult<(GatewaySystemInfo, DateTimeOffset)?>(null);
         }
 
         public Task<IReadOnlyList<GatewayNodeInfo>> ReadNodesAsync(CancellationToken cancellationToken)
@@ -65,6 +66,20 @@ public class SystemsControllerTests
 
     private static NodeHostStatsEvent Stats(long usedBytes, DateTimeOffset at) =>
         new("studio", new NodeHostStats(new HostMeasurements { CpuCount = 4, MemoryTotalBytes = 100, MemoryFreeBytes = 100 - usedBytes }, at));
+
+    private static GatewayNodeInfo NamedNode(string name) => new()
+    {
+        NodeId = "studio",
+        DisplayName = name,
+        HasExplicitDisplayName = true,
+        IsOnline = true,
+    };
+
+    private static GatewaySystemInfo NamedHost(string name) => new()
+    {
+        MachineName = name,
+        Measurements = new HostMeasurements { CpuCount = 4, MemoryTotalBytes = 100, MemoryFreeBytes = 40 },
+    };
 
     [Fact]
     public async Task Connecting_LoadsInventoryAndExplicitRefreshReadsAgain()
@@ -624,6 +639,188 @@ public class SystemsControllerTests
         var reads = gateway.NodeReads;
         await controller.RefreshMeasurementsAsync();
         Assert.Equal(reads + 1, gateway.NodeReads);
+    }
+
+    [Fact]
+    public async Task LateMeasurement_KeepsAPushedNodeList()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+            controller.Select("node:studio");
+
+            gateway.HeldNodes = new TaskCompletionSource<IReadOnlyList<GatewayNodeInfo>>();
+            var pending = controller.RefreshMeasurementsAsync();
+            controller.UpdateNodes([NamedNode("Later")]);
+
+            gateway.HeldNodes.SetResult([NamedNode("Earlier")]);
+            await pending;
+
+            Assert.Equal("Later", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+            Assert.Null(controller.State.PartialErrors.Nodes);
+        }
+    }
+
+    [Fact]
+    public async Task LateMeasurement_KeepsANewerInventory()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+            controller.Select("node:studio");
+
+            gateway.HeldNodes = new TaskCompletionSource<IReadOnlyList<GatewayNodeInfo>>();
+            var pending = controller.RefreshMeasurementsAsync();
+            gateway.Inventory = () => Inventory(Env("gateway", "local"), Env("node:studio")) with
+            {
+                Nodes = [NamedNode("FromInventory")],
+            };
+            await controller.RefreshAsync();
+
+            gateway.HeldNodes.SetResult([NamedNode("FromMeasurement")]);
+            await pending;
+
+            Assert.Equal("FromInventory", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+        }
+    }
+
+    [Fact]
+    public async Task LateMeasurement_FailureDoesNotMarkANewerList()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+            controller.Select("node:studio");
+
+            gateway.HeldNodes = new TaskCompletionSource<IReadOnlyList<GatewayNodeInfo>>();
+            var pending = controller.RefreshMeasurementsAsync();
+            controller.UpdateNodes([NamedNode("Later")]);
+
+            gateway.HeldNodes.SetException(new InvalidOperationException("old read"));
+            await pending;
+
+            Assert.Equal("Later", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+            Assert.Null(controller.State.PartialErrors.Nodes);
+        }
+    }
+
+    [Fact]
+    public async Task LateMeasurement_KeepsANewerGatewayHost()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+
+            gateway.HeldSystemInfo = new TaskCompletionSource<(GatewaySystemInfo Info, DateTimeOffset SampledAt)?>();
+            var pending = controller.RefreshMeasurementsAsync();
+            gateway.Inventory = () => Inventory(Env("gateway", "local"), Env("node:studio")) with
+            {
+                SystemInfo = NamedHost("Newer"),
+                SystemInfoSampledAt = Now,
+            };
+            await controller.RefreshAsync();
+
+            gateway.HeldSystemInfo.SetResult((NamedHost("Older"), Now));
+            await pending;
+
+            Assert.Equal("Newer", controller.State.Rows.Single(row => row.Id == "gateway").Name);
+            Assert.Null(controller.State.PartialErrors.SystemInfo);
+        }
+    }
+
+    [Fact]
+    public async Task LateHostMeasurement_PublishesAfterANodeListUpdate()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+
+            gateway.HeldSystemInfo = new TaskCompletionSource<(GatewaySystemInfo Info, DateTimeOffset SampledAt)?>();
+            gateway.HeldSystemInfo.SetException(new InvalidOperationException("old host"));
+            await controller.RefreshMeasurementsAsync();
+            Assert.Equal("old host", controller.State.PartialErrors.SystemInfo);
+
+            gateway.HeldSystemInfo = new TaskCompletionSource<(GatewaySystemInfo Info, DateTimeOffset SampledAt)?>();
+            var pending = controller.RefreshMeasurementsAsync();
+            controller.UpdateNodes([NamedNode("Later")]);
+
+            gateway.HeldSystemInfo.SetResult((NamedHost("Fresh"), Now));
+            await pending;
+
+            Assert.Equal("Fresh", controller.State.Rows.Single(row => row.Id == "gateway").Name);
+            Assert.Equal("Later", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+            Assert.Null(controller.State.PartialErrors.SystemInfo);
+        }
+    }
+
+    [Fact]
+    public async Task LateHostMeasurement_PublishesWhenInventoryKeptThePreviousHost()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+
+            gateway.HeldSystemInfo = new TaskCompletionSource<(GatewaySystemInfo Info, DateTimeOffset SampledAt)?>();
+            var pending = controller.RefreshMeasurementsAsync();
+            gateway.Inventory = () => Inventory(Env("gateway", "local"), Env("node:studio")) with
+            {
+                SystemInfo = NamedHost("Ignored"),
+                SystemInfoSampledAt = Now,
+                Errors = new SystemsPartialErrors(SystemInfo: "stale"),
+            };
+            await controller.RefreshAsync();
+
+            gateway.HeldSystemInfo.SetResult((NamedHost("Fresh"), Now));
+            await pending;
+
+            Assert.Equal("Fresh", controller.State.Rows.Single(row => row.Id == "gateway").Name);
+            Assert.Null(controller.State.PartialErrors.SystemInfo);
+        }
+    }
+
+    [Fact]
+    public async Task LateNodeMeasurement_PublishesWhenInventoryKeptThePreviousNodes()
+    {
+        var (controller, gateway) = Create();
+        using (controller)
+        {
+            controller.UpdateInputs(Connected());
+            await controller.RefreshAsync();
+            controller.Select("node:studio");
+            gateway.Nodes = [NamedNode("Previous")];
+            await controller.RefreshMeasurementsAsync();
+            Assert.Equal("Previous", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+
+            gateway.HeldNodes = new TaskCompletionSource<IReadOnlyList<GatewayNodeInfo>>();
+            var pending = controller.RefreshMeasurementsAsync();
+            Assert.False(pending.IsCompleted);
+            gateway.Inventory = () => Inventory(Env("gateway", "local"), Env("node:studio")) with
+            {
+                Nodes = [],
+                Errors = new SystemsPartialErrors(Nodes: "stale"),
+            };
+            await controller.RefreshAsync();
+            Assert.Equal("Previous", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+            Assert.Equal("stale", controller.State.PartialErrors.Nodes);
+
+            gateway.HeldNodes.SetResult([NamedNode("Fresh")]);
+            await pending;
+
+            Assert.Equal("Fresh", controller.State.Rows.Single(row => row.Id == "node:studio").Node?.DisplayName);
+            Assert.Null(controller.State.PartialErrors.Nodes);
+        }
     }
 
     [Fact]
