@@ -336,14 +336,17 @@ internal sealed class GatewayDirectConnectService
 
     internal void ClearRejectedAttemptSettings(ConnectionSettingsSnapshot expected)
     {
-        if (CaptureConnectionSettings() != expected)
-            return;
+        var cleared = false;
         _settings.UpdateAndSave(() =>
         {
+            if (CaptureConnectionSettings() != expected)
+                return;
             _settings.GatewayUrl = "";
             _settings.UseSshTunnel = false;
+            cleared = true;
         });
-        _reconcileRuntimeTunnel();
+        if (cleared)
+            _reconcileRuntimeTunnel();
     }
 
     internal void RestoreConnectionSettings(

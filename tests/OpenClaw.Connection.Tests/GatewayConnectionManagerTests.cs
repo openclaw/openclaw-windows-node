@@ -4557,6 +4557,8 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
         Assert.Equal(GatewayErrorKind.ProtocolMismatch, result.ErrorKind);
         Assert.Contains("protocol", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.False(result.GatewayCommitted);
+        Assert.True(result.SelectionCleanupSettled);
         Assert.True(cleared);
         Assert.False(restoredPreviousSettings);
         Assert.Null(_registry.ActiveGatewayId);
@@ -4620,6 +4622,8 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
         Assert.Equal(GatewayErrorKind.ProtocolMismatch, result.ErrorKind);
         Assert.Contains("protocol", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.False(result.GatewayCommitted);
+        Assert.True(result.SelectionCleanupSettled);
         Assert.True(cleared);
         Assert.False(restoredPreviousSettings);
         Assert.Null(_registry.ActiveGatewayId);
@@ -4673,6 +4677,8 @@ public class GatewayConnectionManagerTests : IDisposable
 
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
         Assert.Contains("stopped or replaced", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.False(result.GatewayCommitted);
+        Assert.True(result.SelectionCleanupSettled);
         Assert.True(cleared);
         Assert.Null(_registry.ActiveGatewayId);
     }
@@ -5745,8 +5751,7 @@ public class GatewayConnectionManagerTests : IDisposable
         _registry.Save();
         _resolver.OperatorCredential = new GatewayCredential(
             "pending", false, CredentialResolver.SourceSharedGatewayToken);
-        Environment.SetEnvironmentVariable(
-            GatewayConnectionManager.SharedTokenHandshakeTimeoutEnvironmentVariable, "2147483647");
+        _manager.SharedTokenHandshakeTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
         try
         {
             var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "pending-token");
@@ -5760,8 +5765,43 @@ public class GatewayConnectionManagerTests : IDisposable
         }
         finally
         {
-            Environment.SetEnvironmentVariable(
-                GatewayConnectionManager.SharedTokenHandshakeTimeoutEnvironmentVariable, null);
+            _manager.SharedTokenHandshakeTimeout = null;
+        }
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_OverlappingReplacementRestoresTheOriginalGateway()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        _manager.SharedTokenHandshakeTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+        try
+        {
+            var first = _manager.ConnectWithSharedTokenAsync("wss://first.example", "first-token");
+            await WaitUntilAsync(() =>
+                _factory.CreatedClients.Count == 1 &&
+                _factory.CreatedClients[0].DialFirstCalls >= 1);
+            var second = _manager.ConnectWithSharedTokenAsync("wss://second.example", "second-token");
+            await WaitUntilAsync(() => _factory.CreatedClients.Count == 2);
+            _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
+            var secondResult = await second.WaitAsync(StepTimeout);
+            Assert.Equal(SetupCodeOutcome.ConnectionFailed, secondResult.Outcome);
+            Assert.Equal("gw-a", _registry.ActiveGatewayId);
+            Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
+            _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+            await first.WaitAsync(StepTimeout);
+        }
+        finally
+        {
+            _manager.SharedTokenHandshakeTimeout = null;
         }
     }
 

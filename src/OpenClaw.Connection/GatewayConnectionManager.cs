@@ -86,6 +86,7 @@ public sealed class GatewayConnectionManager :
     private readonly TimeProvider _credentialHandoffTimeProvider;
     internal Func<string, string, string, CancellationToken, Task<SetupCodeResult>>? SharedTokenValidator { get; set; }
     internal TimeSpan SharedTokenValidationBudget { get; set; } = TimeSpan.FromSeconds(15);
+    internal TimeSpan? SharedTokenHandshakeTimeout { get; set; }
     internal Func<Task>? SharedTokenObservationReacquire { get; set; }
     internal Func<Task>? BeforeSharedTokenAuthenticationLease { get; set; }
     internal Action? SharedTokenReceiptWaitStarted { get; set; }
@@ -137,6 +138,8 @@ public sealed class GatewayConnectionManager :
     private long _admissionFailureGeneration;
     private long? _admissionFailureTimestamp;
     private TaskCompletionSource? _pendingSharedTokenAuthHandler;
+    private GatewayRegistrySnapshot? _unadmittedSharedTokenBaseline;
+    private string? _unadmittedSharedTokenCandidateId;
     private long _pendingOperatorProtocolGeneration;
     private GatewayProtocolCompatibility _pendingOperatorProtocolCompatibility =
         GatewayProtocolCompatibility.Unknown;
@@ -2094,10 +2097,11 @@ public sealed class GatewayConnectionManager :
         {
             // The caller's cancellation stops a queued attempt before it saves.
             // Handshake observation keeps its own budget after the save.
-            var timeout = ResolveSharedTokenHandshakeTimeout(
+            var timeout = SharedTokenHandshakeTimeout ?? ResolveSharedTokenHandshakeTimeout(
                 Environment.GetEnvironmentVariable(SharedTokenHandshakeTimeoutEnvironmentVariable));
             var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(cancellationToken);
             var lifecycleLeaseDisposed = false;
+            string? sharedTokenAttemptId = null;
             var transitionLockHeld = false;
             try
             {
@@ -2106,7 +2110,12 @@ public sealed class GatewayConnectionManager :
                 if (onAttemptStarted is not null)
                     await onAttemptStarted(CancellationToken.None).ConfigureAwait(false);
 
-                var previous = _registry.GetSnapshot();
+                var live = _registry.GetSnapshot();
+                var previous = live;
+                if (_unadmittedSharedTokenCandidateId is not null &&
+                    live.ActiveId == _unadmittedSharedTokenCandidateId &&
+                    _unadmittedSharedTokenBaseline is { } pendingBaseline)
+                    previous = pendingBaseline;
                 var existing = _registry.FindByUrl(gatewayUrl);
                 var recordId = existing?.Id ?? Guid.NewGuid().ToString();
                 var wasDisconnected = !IsAutomaticReconnectAllowed(recordId);
@@ -2221,8 +2230,11 @@ public sealed class GatewayConnectionManager :
                 var restoreLiveGatewayId = _activeGatewayRecordId == previousActiveId && OperatorClient is not null &&
                     previousState is RoleConnectionState.Connected or RoleConnectionState.Connecting or RoleConnectionState.PairingRequired
                     ? previousActiveId : null;
-                var committed = _registry.SaveActiveCandidate(previous, record, cancellationToken, callerDeadlineUtc);
+                var committed = _registry.SaveActiveCandidate(live, record, cancellationToken, callerDeadlineUtc);
                 gatewayCommitted = true;
+                _unadmittedSharedTokenBaseline = previous;
+                _unadmittedSharedTokenCandidateId = recordId;
+                sharedTokenAttemptId = recordId;
                 try
                 {
                     if (onGatewayCommitted is not null)
@@ -2276,7 +2288,16 @@ public sealed class GatewayConnectionManager :
                             result = new SetupCodeResult(
                                 SetupCodeOutcome.ConnectionFailed,
                                 "The shared-token connection was stopped or replaced.",
-                                GatewayCommitted: true);
+                                GatewayCommitted: false,
+                                SelectionCleanupSettled: true);
+                        }
+                        else
+                        {
+                            result = result with
+                            {
+                                GatewayCommitted = false,
+                                SelectionCleanupSettled = true
+                            };
                         }
                         if (settingsDetail is not null)
                             result = result with { ErrorMessage = (result.ErrorMessage ?? "") + settingsDetail };
@@ -2458,6 +2479,9 @@ public sealed class GatewayConnectionManager :
                                 !AdmissionFailureIsAfterObservation(generation, observationStartedAt, timeout) &&
                                 (recorded.GatewayCommitted || keepAcceptedReplacement))
                             {
+                                if (_registry.GetSnapshot().ActiveId != id)
+                                    return await FinishIfRemoved(recorded).ConfigureAwait(false);
+
                                 newerOwner = true;
                                 var settingsDetail = await ReconcileStoppedSharedTokenAttemptSettingsAsync(
                                     record,
@@ -2605,6 +2629,12 @@ public sealed class GatewayConnectionManager :
             finally
             {
                 StartRuntimeWithCommittedSettings = true;
+                if (sharedTokenAttemptId is not null &&
+                    _unadmittedSharedTokenCandidateId == sharedTokenAttemptId)
+                {
+                    _unadmittedSharedTokenCandidateId = null;
+                    _unadmittedSharedTokenBaseline = null;
+                }
                 if (!lifecycleLeaseDisposed)
                 {
                     lifecycleLease.Dispose();
