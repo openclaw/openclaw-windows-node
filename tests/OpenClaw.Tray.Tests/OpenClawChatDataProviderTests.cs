@@ -9969,6 +9969,51 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         await provider.DisposeAsync();
     }
 
+    // Stopping a prompt before its run starts also checks every older reply, and remembers the stopped ones on disk.
+    [Fact]
+    public async Task DeferredAbort_KeepsAnOlderReplyThatHitTheOutputLimit()
+    {
+        Func<Task>? scheduledWork = null;
+        var (bridge, provider, snapshots, _) = CreateProvider(
+            new[] { MainSession() },
+            deferredAbortScheduler: work =>
+            {
+                scheduledWork = work;
+                return Task.CompletedTask;
+            });
+        List<ChatMessageInfo> saved =
+        [
+            Saved("user", "Read the log.", "older-prompt"),
+            Saved("assistant", "The build log is long. It starts with", "older-reply", "length"),
+            Saved("user", "Never mind.", "stopped-prompt"),
+        ];
+        bridge.HistoryBehavior = _ => Task.FromResult(new ChatHistoryInfo { SessionKey = "main", Messages = saved.ToArray() });
+        var token = GetConversationState(provider).CaptureHistoryToken("main");
+        InvokeHandleOpenedLifecycle(
+            provider,
+            "main",
+            new ChatOpenedLifecycleTransition(
+                MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "stopped-run"),
+                AllowRemoteTurn: false,
+                DeferredAbortRunId: "stopped-run",
+                DeferredAbortCount: 1),
+            new ChatRuntimeGeneration(token.ConnectionGeneration, token.ResetGeneration));
+        await scheduledWork!();
+        saved.Add(Saved("assistant", "Stopped text", "stopped-reply"));
+
+        await provider.LoadHistoryAsync("main", force: true);
+
+        Assert.Equal(
+            ["Read the log.", "The build log is long. It starts with", "Never mind.", "Response was stopped"],
+            snapshots[^1].Timelines["main"].Entries.Select(entry => entry.Text));
+        await provider.DisposeAsync();
+
+        static ChatMessageInfo Saved(string role, string text, string id, string? stopReason = null) => new()
+        {
+            SessionKey = "main", Role = role, Text = text, State = "final", Ts = 1, OpenClawId = id, StopReason = stopReason,
+        };
+    }
+
     [Fact]
     public async Task SessionResetCompletion_NoRunFallbackIgnoresBufferedStartBeforeLocalSend()
     {

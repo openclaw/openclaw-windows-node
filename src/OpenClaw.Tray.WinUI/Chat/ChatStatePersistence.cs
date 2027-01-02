@@ -329,6 +329,11 @@ internal sealed class ChatStatePersistence : IDisposable
         }
     }
 
+    // A reply that hit the output limit is still a saved reply. Claude CLI history keeps Claude's own names for these.
+    internal static bool IsNormalEnding(string? stopReason) => string.IsNullOrEmpty(stopReason) ||
+        stopReason.ToLowerInvariant() is "stop" or "length" or "tooluse" or "end_turn" or
+            "max_tokens" or "model_context_window_exceeded" or "stop_sequence" or "pause_turn";
+
     private List<string> FindAbortedMessageIds(
         IReadOnlyList<ChatMessageInfo> messages,
         string threadId,
@@ -370,11 +375,7 @@ internal sealed class ChatStatePersistence : IDisposable
                 }
             }
 
-            if (nextAssistant is null ||
-                !string.IsNullOrEmpty(nextAssistant.StopReason) &&
-                !string.Equals(nextAssistant.StopReason, "stop", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(nextAssistant.StopReason, "end_turn", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(nextAssistant.StopReason, "toolUse", StringComparison.OrdinalIgnoreCase))
+            if (nextAssistant is null || !IsNormalEnding(nextAssistant.StopReason))
             {
                 result.Add(message.OpenClawId);
             }
