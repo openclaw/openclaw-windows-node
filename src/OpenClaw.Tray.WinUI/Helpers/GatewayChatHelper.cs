@@ -20,11 +20,13 @@ public static class GatewayChatHelper
           (window.webkit ??= {}).messageHandlers ??= {};
           window.webkit.messageHandlers.openclawLink = {
             postMessage(message) {
-              // Throwing leaves the click to WebView2. Do that for every link Companion would refuse.
               const url = new URL(message.url);
-              if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > 8192)
-                throw new TypeError("Unsupported link");
-              window.chrome.webview.postMessage(url.href);
+              // Throwing leaves the click to WebView2.
+              if (!/^https?:$/.test(url.protocol)) throw new TypeError("Unsupported link");
+              // Companion or Windows may refuse other hosts, credentials, bad escapes and lengths .NET could triple. Open those in a window, as without the bridge.
+              if (url.href.length > 2730 || !/^https?:\/\/(?!\.|[^/]*(xn--|\.\.))[\w.:[\]-]+\/(?!.*%(00|(?![\da-f]{2})))/i.test(url.href))
+                window.open(url.href, "_blank", "noopener,noreferrer");
+              else window.chrome.webview.postMessage(url.href);
             }
           };
           addEventListener("contextmenu", event => {

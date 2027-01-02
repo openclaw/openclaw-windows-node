@@ -77,6 +77,22 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
             Assert.False(outcomes.TryRead(out var extra), extra);
         });
 
+    // Dashboard widgets call the bridge directly, with no link for WebView2 to open if it throws.
+    [Theory]
+    [InlineData(Credentialed, 0)]
+    [InlineData(Link + "#{", 2730)]
+    [InlineData("https://link.example/50%-off", 0)]
+    [InlineData("https://xn--fa-hia.example/", 0)]
+    [InlineData("https://docs+preview.example/", 0)]
+    public Task Bridge_OpensLinksWindowsMayRefuseInAWindow(string address, int padding) =>
+        WithWebChatAsync(async (core, outcomes) =>
+        {
+            var url = address + new string('a', padding);
+            await NavigateAsync(core, "https://gateway.example/index.html");
+            await core.ExecuteScriptAsync($"handler.postMessage({{ type: 'open-link', url: '{url}', target: 'external' }})");
+            Assert.Equal("window:" + url, await outcomes.ReadAsync().AsTask().WaitAsync(Timeout));
+        });
+
     [Theory]
     [InlineData("on", 20, "webview menu")]
     [InlineData("off", 20, "webview menu")]
