@@ -1,0 +1,268 @@
+name: MXC proof (windows-wsl-mxc)
+
+# Maintainer-dispatched formal MXC proof for one exact maintainer-approved PR
+# head; the resolver verifies the approving review on that commit. It runs
+# the canonical windows-wsl-mxc command from .github/proof-pools.json
+# (scripts/validate-mxc-e2e.ps1, never with its skip override) on a managed MXC-capable
+# host and publishes only redacted evidence. It is not part of the CI Gate.
+# Only same-repository PR heads are accepted: managed hosts are persistent, and
+# no disposable isolated runner class has been verified for fork code.
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number
+        required: true
+        type: string
+      head_sha:
+        description: Full head commit SHA a maintainer approved; rejected if the PR head or its approval differs
+        required: true
+        type: string
+      runner:
+        description: Managed MXC-capable Windows host
+        required: true
+        type: choice
+        default: rtx-isv-n1x-3
+        options:
+          - rtx-isv-n1x-3
+          - rtx-isv-n1x-6
+          - rtx-isv-n1x-2
+          - azure-mxc-1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mxc-proof-${{ inputs.runner }}
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    if: github.repository == 'openclaw/openclaw-windows-node' && github.ref == 'refs/heads/main'
+    name: Authorize exact PR head
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_number: ${{ steps.resolve.outputs.pr_number }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      runner: ${{ steps.resolve.outputs.runner }}
+      architecture: ${{ steps.resolve.outputs.architecture }}
+      hardware: ${{ steps.resolve.outputs.hardware }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/Resolve-MxcProofRequest.ps1
+          sparse-checkout-cone-mode: false
+      - name: Resolve request
+        id: resolve
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          RUNNER_HOST: ${{ inputs.runner }}
+          ACTOR: ${{ github.triggering_actor }}
+        run: >
+          ./scripts/Resolve-MxcProofRequest.ps1
+          -Repository $env:GITHUB_REPOSITORY
+          -PrNumber $env:PR_NUMBER
+          -HeadSha $env:HEAD_SHA
+          -Runner $env:RUNNER_HOST
+          -Actor $env:ACTOR
+          -GitHubOutput $env:GITHUB_OUTPUT
+
+  prove:
+    needs: authorize
+    name: Prove windows-wsl-mxc on ${{ needs.authorize.outputs.runner }}
+    runs-on: [openclaw-managed, windows, '${{ needs.authorize.outputs.architecture }}', '${{ needs.authorize.outputs.hardware }}']
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      pull-requests: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
+      HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
+      RUNNER_HOST: ${{ needs.authorize.outputs.runner }}
+      EXPECTED_ARCHITECTURE: ${{ needs.authorize.outputs.architecture }}
+      OPENCLAW_REPO_ROOT: ${{ github.workspace }}\pr
+      GitVersion_NoNormalizeEnabled: 'true'
+      GitVersion_NoFetchEnabled: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - name: Check out trusted tooling
+        uses: actions/checkout@v7
+        with:
+          path: trusted
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/New-MxcProofEvidence.ps1
+            scripts/Resolve-MxcProofRequest.ps1
+          sparse-checkout-cone-mode: false
+      - name: Recheck live PR head before running PR code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.triggering_actor }}
+        run: >
+          ./trusted/scripts/Resolve-MxcProofRequest.ps1
+          -Repository $env:GITHUB_REPOSITORY
+          -PrNumber $env:PR_NUMBER
+          -HeadSha $env:HEAD_SHA
+          -Runner $env:RUNNER_HOST
+          -Actor $env:ACTOR | Out-Null
+      - name: Check out reviewed PR head
+        uses: actions/checkout@v7
+        with:
+          path: pr
+          ref: ${{ needs.authorize.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind checkout and verify MXC host
+        working-directory: pr
+        run: |
+          git checkout -q -B "mxc-proof/pr-$env:PR_NUMBER" $env:HEAD_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git rev-parse HEAD).Trim() -ne $env:HEAD_SHA) { throw 'Checkout differs from the reviewed head SHA' }
+          if (git status --porcelain) { throw 'Reviewed checkout is not clean' }
+          $actual = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+          $process = [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
+          if ($process -ne $actual) { throw "Emulated PowerShell ($process) on $actual is not native validation" }
+          if ($actual -ne $env:EXPECTED_ARCHITECTURE) { throw "Expected $env:EXPECTED_ARCHITECTURE, got $actual" }
+          $build = [Environment]::OSVersion.Version.Build
+          if ($build -lt 22000) { throw "windows-wsl-mxc requires Windows 11; OS build is $build" }
+          $display = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion
+          $env:WSL_UTF8 = '1'
+          $wsl = @(wsl.exe --version)
+          if ($LASTEXITCODE -ne 0) { throw 'WSL is not available on this host' }
+          "MXC_PROOF_WINDOWS_VERSION=Windows $display (build $build)" >> $env:GITHUB_ENV
+          "MXC_PROOF_WSL_VERSION=$(($wsl | Select-Object -First 1).Trim())" >> $env:GITHUB_ENV
+          if (-not (Test-Path -LiteralPath scripts/validate-mxc-e2e.ps1)) { throw 'The reviewed head has no scripts/validate-mxc-e2e.ps1' }
+          $gitBin = Join-Path (Split-Path (Split-Path (Get-Command git.exe).Source)) 'bin'
+          if (-not (Test-Path (Join-Path $gitBin 'bash.exe'))) { throw 'Git Bash is required by the build' }
+          $gitBin >> $env:GITHUB_PATH
+          Write-Output "Reviewed head: $env:HEAD_SHA; architecture: $actual; Windows build: $build"
+      - name: Run windows-wsl-mxc proof
+        id: proof
+        working-directory: pr
+        run: |
+          # Raw output can hold host paths; it is published only after redaction.
+          $private = Join-Path $env:RUNNER_TEMP "mxc-proof-private-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Force -Path $private | Out-Null
+          $log = Join-Path $private 'validate.log'
+          $code = 1
+          try {
+            ./scripts/validate-mxc-e2e.ps1 *> $log
+            $code = 0
+          } catch {
+            $_ | Out-File -LiteralPath $log -Append -Encoding utf8
+          } finally {
+            "MXC_PROOF_EXIT_CODE=$code" >> $env:GITHUB_ENV
+          }
+          if ($code -ne 0) { throw 'validate-mxc-e2e.ps1 failed. See the redacted evidence artifact.' }
+          Write-Output 'validate-mxc-e2e.ps1 completed.'
+      - name: Redact evidence
+        id: redact
+        if: always() && steps.proof.outcome != 'skipped'
+        run: |
+          $exitCode = if ($env:MXC_PROOF_EXIT_CODE) { [int]$env:MXC_PROOF_EXIT_CODE } else { 1 }
+          $sensitive = @(
+            $env:USERNAME, $env:USERDOMAIN, $env:COMPUTERNAME, $env:USERPROFILE,
+            $env:TEMP, $env:RUNNER_NAME, $env:RUNNER_TEMP, $env:RUNNER_TOOL_CACHE, $env:GITHUB_WORKSPACE
+          )
+          ./trusted/scripts/New-MxcProofEvidence.ps1 `
+            -ResultsDirectory pr/TestResults/MxcE2E `
+            -ConsoleLogPath "$env:RUNNER_TEMP/mxc-proof-private-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT/validate.log" `
+            -OutputDirectory "$env:RUNNER_TEMP/mxc-proof-evidence-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" `
+            -PrNumber $env:PR_NUMBER `
+            -HeadSha $env:HEAD_SHA `
+            -RunId $env:GITHUB_RUN_ID `
+            -RunAttempt $env:GITHUB_RUN_ATTEMPT `
+            -Runner $env:RUNNER_HOST `
+            -ValidationExitCode $exitCode `
+            -SensitiveValue $sensitive `
+            -Architecture $env:EXPECTED_ARCHITECTURE `
+            -WindowsVersion $env:MXC_PROOF_WINDOWS_VERSION `
+            -WslVersion $env:MXC_PROOF_WSL_VERSION | Out-Null
+      - name: Upload redacted evidence
+        if: always() && steps.redact.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mxc-proof-pr${{ needs.authorize.outputs.pr_number }}-${{ needs.authorize.outputs.head_sha }}-attempt${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mxc-proof-evidence-${{ github.run_id }}-${{ github.run_attempt }}/mxc-proof-summary.json
+            ${{ runner.temp }}/mxc-proof-evidence-${{ github.run_id }}-${{ github.run_attempt }}/OpenClaw.E2ETests.Mxc.trx
+            ${{ runner.temp }}/mxc-proof-evidence-${{ github.run_id }}-${{ github.run_attempt }}/validate-mxc-e2e.console.log
+          if-no-files-found: error
+          retention-days: 30
+      - name: Remove raw results
+        if: always()
+        run: |
+          foreach ($path in @(
+            'pr/TestResults',
+            "$env:RUNNER_TEMP/mxc-proof-private-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT",
+            "$env:RUNNER_TEMP/mxc-proof-evidence-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT")) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+          }
+
+  verdict:
+    needs: [authorize, prove]
+    if: always() && needs.authorize.result == 'success'
+    name: Confirm current-head MXC proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/Confirm-MxcProofEvidence.ps1
+            scripts/Resolve-MxcProofRequest.ps1
+          sparse-checkout-cone-mode: false
+      - name: Download redacted evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: mxc-proof-pr${{ needs.authorize.outputs.pr_number }}-${{ needs.authorize.outputs.head_sha }}-attempt${{ github.run_attempt }}
+          path: evidence
+      - name: Confirm evidence
+        shell: pwsh
+        env:
+          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
+        run: >
+          ./scripts/Confirm-MxcProofEvidence.ps1
+          -EvidenceDirectory evidence
+          -PrNumber $env:PR_NUMBER
+          -HeadSha $env:HEAD_SHA
+          -RunId $env:GITHUB_RUN_ID
+          -RunAttempt $env:GITHUB_RUN_ATTEMPT
+          -StepSummary $env:GITHUB_STEP_SUMMARY
+      - name: Require a successful proof job
+        if: needs.prove.result != 'success'
+        run: |
+          echo "The MXC proof job finished with '${{ needs.prove.result }}'."
+          exit 1
+      - name: Reject a head that moved or lost maintainer approval during the proof
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
+          RUNNER_HOST: ${{ needs.authorize.outputs.runner }}
+          ACTOR: ${{ github.triggering_actor }}
+        run: >
+          ./scripts/Resolve-MxcProofRequest.ps1
+          -Repository $env:GITHUB_REPOSITORY
+          -PrNumber $env:PR_NUMBER
+          -HeadSha $env:HEAD_SHA
+          -Runner $env:RUNNER_HOST
+          -Actor $env:ACTOR | Out-Null

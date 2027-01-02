@@ -94,6 +94,8 @@ When changing MXC sandboxing, `system.run`, exec approvals, Windows node command
 
 The script sets `OPENCLAW_RUN_E2E` and `OPENCLAW_RUN_MXC_E2E` itself, then runs the real WSL Gateway -> Windows node -> `system.run` MXC E2E proofs. It fails if the MXC proof skips. Use `-AllowSkip` only to document that the current host is not MXC-capable; do not report an `-AllowSkip` run as merge validation for MXC-related work.
 
+Without a local MXC host, a maintainer can run the same command on a managed host for an exact maintainer-approved same-repository PR head through the [CI MXC proof lane](docs/PROOF_POOLS.md#run-windows-wsl-mxc-in-ci). Dispatching it needs explicit authority.
+
 ## Coding rules
 
 - Keep methods focused. Prefer repository patterns and idiomatic C# over speculative abstractions. Flatten nesting when clearer.

@@ -260,6 +260,7 @@ jobs:
       run: |
         ./scripts/test-ci-workflow-contract.ps1
         ./scripts/test-ci-crash-metadata-source.ps1
+        ./scripts/test-mxc-proof-lane.ps1
 
     - name: Validate official Reactor package bootstrap
       shell: pwsh

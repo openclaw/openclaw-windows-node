@@ -102,6 +102,67 @@ normal build and pull request validation path. CI runs the full
 malformed-contract matrix separately so local builds keep the documentation
 gate fast.
 
+## Run windows-wsl-mxc in CI
+
+[`mxc-proof.yml`](../.github/workflows/mxc-proof.yml) runs the
+`windows-wsl-mxc` pool's canonical command, `.\scripts\validate-mxc-e2e.ps1`
+without `-AllowSkip`, on a managed MXC-capable Windows host. It is opt-in and
+separate from the CI Gate and the hardware smoke workflow.
+
+Use it after a maintainer approves a pull request head:
+
+1. A maintainer (`maintain` or `admin`) other than the author submits an
+   **Approve** review on the exact head commit.
+2. In **Actions**, a maintainer chooses **MXC proof (windows-wsl-mxc)** and
+   **Run workflow** from `main`.
+3. Enter the PR number, the full approved head SHA, and a managed host
+   (`rtx-isv-n1x-3`, `rtx-isv-n1x-6`, `rtx-isv-n1x-2`, or `azure-mxc-1`).
+4. Wait for **Confirm current-head MXC proof**. Only that job's success is
+   proof. Cite its run, attempt, head SHA, and three proof outcomes under the
+   PR's `## Real behavior proof`.
+
+Dispatches from any ref other than `main` are ignored. Before any PR code
+reaches a host, a GitHub-hosted job runs `scripts\Resolve-MxcProofRequest.ps1`.
+It rejects the request unless the dispatching or rerunning actor has maintain
+or admin permission, the PR is open against this repository, its current head
+equals the supplied SHA, and the head branch is in this repository. It also
+reads the PR's reviews and requires maintainer approval of that exact head: a
+non-author reviewer with maintain or admin permission whose latest review is
+**Approve** on that commit. An approval on an earlier commit, a dismissed
+approval, or any maintainer's outstanding change request rejects the run. The
+host job repeats the whole check immediately before checkout, so a queued job
+or rerun cannot execute a head that moved or lost approval. It checks out the
+SHA without credentials, confirms
+native architecture, Windows 11, and WSL, and then runs the canonical command
+with its output captured privately rather than in the job log. A failed build,
+failed test, or any skipped or missing named proof fails the run.
+
+Trusted tooling from `main`, `scripts\New-MxcProofEvidence.ps1`, redacts the
+TRX and the captured console log (user, domain, machine, profile, temp and
+workspace paths, WSL home user names, and token-like values) into a fresh
+per-attempt directory and writes `mxc-proof-summary.json`. Only these three
+files are uploaded, and only when redaction succeeds, as
+`mxc-proof-pr<number>-<sha>-attempt<attempt>`. Raw results are deleted from the
+host. The verdict job, `scripts\Confirm-MxcProofEvidence.ps1`, requires exactly
+those three files, matching hashes, a summary for the same PR, SHA, run, and
+attempt, and all three named proofs passed in both the summary and the redacted
+TRX. It then rechecks the PR head and its maintainer approval, and fails if
+either changed during the run, so a new push needs a new approval and dispatch.
+
+The approved PR code runs under the host's runner account, which could alter
+its own results. The lane relies on maintainer approval of that exact head, not
+on isolation from it. That is why only same-repository heads, which already
+require write access to push, are accepted.
+**Fork PRs are unavailable in this lane.** Managed hosts are persistent, so
+fork code can run only on demonstrably disposable, isolated runner capacity
+without secrets or privileged credentials, through a trusted workflow and
+maintainer approval. No such runner class is verified, so the resolver rejects
+fork heads. Never use `pull_request_target` or a managed host as a substitute.
+
+`.\scripts\test-mxc-proof-lane.ps1` checks the authorization, redaction,
+verdict, and workflow contracts with synthetic inputs. It does not prove that a
+host can run MXC.
+
 ## Validate local execution evidence
 
 The inventory describes what should run; it does not validate completed proof.
