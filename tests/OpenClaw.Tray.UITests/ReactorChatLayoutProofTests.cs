@@ -156,6 +156,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
     [Theory]
     [InlineData("en-us", "Pick where this session works, then say what to do.", "What can you do?")]
     [InlineData("fr-fr", "Choisissez où cette session s’exécute, puis indiquez quoi faire.", "Que pouvez-vous faire ?")]
+    [InlineData("it-it", "Scegli dove lavora questa sessione, poi di' cosa fare.", "Cosa sai fare?")]
     [InlineData("nl-nl", "Kies waar deze sessie werkt en geef vervolgens aan wat er moet gebeuren.", "Wat kun je doen?")]
     [InlineData("pt-br", "Escolha onde esta sessão será executada e diga o que fazer.", "O que você pode fazer?")]
     [InlineData("zh-cn", "选择此会话的运行位置，然后说明要执行的任务。", "你能做什么？")]

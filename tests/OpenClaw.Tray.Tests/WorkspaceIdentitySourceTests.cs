@@ -622,7 +622,7 @@ public sealed class WorkspaceIdentitySourceTests
         Assert.Contains("_chat.ApplyUserIdentity(_identity.DisplayName ?? \"\", image)", source);
         Assert.DoesNotContain("settings/profile", source);
         Assert.DoesNotContain("SetUpProfile", source);
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "it-it", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
         {
             var resw = File.ReadAllText(Path.Combine(root,
                 "src", "OpenClaw.Tray.WinUI", "Strings", locale, "Resources.resw"));

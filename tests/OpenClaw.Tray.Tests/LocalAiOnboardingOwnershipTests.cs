@@ -79,7 +79,7 @@ public sealed class LocalAiOnboardingOwnershipTests
             page.IndexOf("protected override void OnNavigatedFrom", StringComparison.Ordinal)];
         Assert.DoesNotContain("_localObservation.RefreshAsync", navigation);
         Assert.Contains("VerifyConfiguredAsync(modelRef, ct)", page);
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "it-it", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
             Assert.Contains("Onboarding_AiSetup_LocalInstalling",
                 Read($@"src\OpenClaw.Tray.WinUI\Strings\{locale}\Resources.resw"));
         Assert.Contains("Onboarding_AiSetup_LocalInstalling", progress);
@@ -162,7 +162,7 @@ public sealed class LocalAiOnboardingOwnershipTests
         var page = Read(@"src\OpenClaw.SetupEngine.UI\Pages\AiSetupPage.xaml.cs");
         Assert.Contains("local?.ReplacesDetectedChoice == true", page);
         Assert.Contains("state == LocalAiOnboardingState.ManagementBlocked", page);
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "it-it", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
         {
             var resources = System.Xml.Linq.XDocument.Parse(Read($@"src\OpenClaw.Tray.WinUI\Strings\{locale}\Resources.resw"));
             foreach (var key in new[] { "LocalState_ManagementBlocked", "LocalOwnershipMissing", "LocalOwnershipInvalid",
@@ -210,7 +210,7 @@ public sealed class LocalAiOnboardingOwnershipTests
         Assert.Equal("{StaticResource SetupHeroPanelStyle}", (string?)header.Attribute("Style"));
         // The setup companion pane, not the page header, shows the mascot.
         Assert.DoesNotContain(document.Descendants(), element => element.Name.LocalName == "OnboardingMascot");
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "it-it", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
         {
             var resources = System.Xml.Linq.XDocument.Parse(Read($@"src\OpenClaw.Tray.WinUI\Strings\{locale}\Resources.resw"));
             var text = Assert.Single(resources.Descendants("data"),

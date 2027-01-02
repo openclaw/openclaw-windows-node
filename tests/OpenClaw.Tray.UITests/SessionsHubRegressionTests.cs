@@ -862,6 +862,33 @@ public sealed class SessionsHubRegressionTests(UIThreadFixture ui)
             () => $"Measured gap: {Gap()?.ToString() ?? "rows not laid out"}.");
     }
 
+    [Fact]
+    public async Task SessionDetails_ItalianDistinguishesThinkingFromReasoning()
+    {
+        var previousLanguage = LocalizationHelper.CurrentLanguage;
+        LocalizationHelper.SetLanguageOverride("it-it");
+        try
+        {
+            await using var harness = await Harness.CreateAsync(ui, mount: true);
+            await ui.RunOnUIAsync(async () =>
+            {
+                var settings = harness.Find<Expander>("SessionsHubSettings");
+                await WaitForExpansionAsync(settings, expanded: true);
+                var thinking = harness.FindShown<ComboBox>("SessionsHubThinking");
+                var reasoning = harness.FindShown<ComboBox>("SessionsHubReasoning");
+                await VisualTestCapture.CaptureAsync(settings, "SessionsOverrides-it-it");
+                Assert.Equal("Livello di riflessione", thinking.Header);
+                Assert.Equal("Livello di ragionamento", reasoning.Header);
+                Assert.Equal(thinking.Header, AutomationProperties.GetHelpText(thinking));
+                Assert.Equal(reasoning.Header, AutomationProperties.GetHelpText(reasoning));
+            });
+        }
+        finally
+        {
+            LocalizationHelper.SetLanguageOverride(previousLanguage);
+        }
+    }
+
     [Theory]
     [InlineData(1200)]
     [InlineData(720)]
