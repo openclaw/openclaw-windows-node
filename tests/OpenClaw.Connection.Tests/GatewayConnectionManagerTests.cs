@@ -3948,7 +3948,7 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task ConnectWithSharedTokenAsync_DefaultWindowSwitchRestoresTheRejectedRow()
+    public async Task ConnectWithSharedTokenAsync_DefaultWindowSwitchKeepsTheStagedCredential()
     {
         _registry.AddOrUpdate(new GatewayRecord
         {
@@ -3971,10 +3971,48 @@ public class GatewayConnectionManagerTests : IDisposable
         await _manager.SwitchGatewayAsync("gw-switch").WaitAsync(StepTimeout);
         var result = await attempt.WaitAsync(StepTimeout);
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
-        Assert.False(result.GatewayCommitted);
+        Assert.True(result.GatewayCommitted);
         Assert.Equal("gw-switch", _registry.ActiveGatewayId);
-        Assert.Null(_registry.FindByUrl("wss://new.example"));
+        Assert.Equal("rejected-token", _registry.FindByUrl("wss://new.example")?.SharedGatewayToken);
         Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_LongWindowSwitchLeavesTheNewOperatorConnected()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-switch",
+            Url = "wss://switch.example",
+            BootstrapToken = "boot-switch"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        _manager.SharedTokenHandshakeTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+        try
+        {
+            var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "staged-token");
+            await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
+            await _manager.SwitchGatewayAsync("gw-switch").WaitAsync(StepTimeout);
+            var result = await attempt.WaitAsync(StepTimeout);
+            Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+            Assert.True(result.GatewayCommitted);
+            Assert.Equal("gw-switch", _registry.ActiveGatewayId);
+            Assert.Equal("staged-token", _registry.FindByUrl("wss://new.example")?.SharedGatewayToken);
+            Assert.False(_factory.CreatedClients[^1].IsDisposed);
+        }
+        finally
+        {
+            _manager.SharedTokenHandshakeTimeout = null;
+        }
     }
 
     [Fact]

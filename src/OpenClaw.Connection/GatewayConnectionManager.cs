@@ -2678,7 +2678,7 @@ public sealed class GatewayConnectionManager :
                             outcome = new(
                                 SetupCodeOutcome.ConnectionFailed,
                                 "The shared-token connection was stopped or replaced.",
-                                GatewayCommitted: alreadyAccepted);
+                                GatewayCommitted: true);
                         }
                         else
                             outcome = await admissionWait.ConfigureAwait(false);
@@ -2712,7 +2712,13 @@ public sealed class GatewayConnectionManager :
                         transitionLockHeld = true;
                     }
                     if (switchPreempted && !admission.Task.IsCompleted)
+                    {
+                        if (!_disposed &&
+                            Interlocked.Read(ref _generation) != generation &&
+                            NewerConnectOwnsLifecycle())
+                            newerOwner = true;
                         return outcome;
+                    }
                     if ((timedOut || cancelled) &&
                         !admission.Task.IsCompleted &&
                         TryGetInWindowAuthHandler(generation, observationStartedAt, timeout, out var pendingHandler))
