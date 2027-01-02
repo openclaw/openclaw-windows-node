@@ -170,6 +170,7 @@ file sealed class InitialTailPositioner : IDisposable
     private bool _sendLanding;
     private string? _sendFromTailKey;
     private FrameworkElement? _tailBringTarget;
+    private FrameworkElement? _forcedRow;
     private TypedEventHandler<WinUIScrollView, ScrollingAnchorRequestedEventArgs>? _offsetCorrectionAnchorRequested;
     private TypedEventHandler<WinUIScrollView, ScrollingAnchorRequestedEventArgs>? _disclosureAnchorRequested;
     private bool _awaitingIdle;
@@ -973,6 +974,8 @@ file sealed class InitialTailPositioner : IDisposable
 
     private void OnScrollStateChanged(WinUIScrollView sender, object args)
     {
+        if (sender.State == ScrollingInteractionState.Idle)
+            (itemsView.Layout as ChatTranscriptLayout)?.ScrollSettled();
         if (sender.State == ScrollingInteractionState.Interaction)
             OnReaderInput(null, mayToggleDisclosure: false);
         else if (_awaitingIdle && sender.State == ScrollingInteractionState.Idle)
@@ -1098,6 +1101,7 @@ file sealed class InitialTailPositioner : IDisposable
         _reflowCorrection.Clear();
         _tailNavigationQueue.Clear();
         DetachLayout();
+        ReleaseForcedRow();
     }
 
     private void OnViewChanged(WinUIScrollView sender, object args)
@@ -1212,9 +1216,11 @@ file sealed class InitialTailPositioner : IDisposable
         CancelRealization();
         // Avoid ItemsView's synchronous layout and recycled-container ancestor loop.
         // The repeater retains virtualization while the row is arranged naturally.
+        var forced = repeater.TryGetElement(request.Index) is null;
         var target = repeater.GetOrCreateElement(request.Index) as FrameworkElement;
         if (target is null)
             return false;
+        _forcedRow = forced ? target : null;
         var version = _version;
         var realizationVersion = _realizationVersion;
         var requiresFollowing = !history && !_initialPending;
@@ -1229,6 +1235,7 @@ file sealed class InitialTailPositioner : IDisposable
                 || !IsCurrent())
             {
                 DetachRealization();
+                ReleaseForcedRow();
                 if (history && version == _version)
                     CancelPendingNavigation();
                 return;
@@ -1271,6 +1278,7 @@ file sealed class InitialTailPositioner : IDisposable
                         CancelPendingNavigation();
                     return;
                 }
+                _forcedRow = null;
                 _tailBringTarget = target;
                 var options = new BringIntoViewOptions
                 {
@@ -1303,6 +1311,23 @@ file sealed class InitialTailPositioner : IDisposable
     {
         _realizationVersion++;
         DetachRealization();
+    }
+
+    // ItemsRepeater builds rows only around a row made before layout, until it is brought into view. If the reader
+    // leaves first the view stays blank. Asking again restores the real view; a bring here would move the reader.
+    // Remove when the supported runtime includes the fix for microsoft-ui-xaml#13945.
+    private void ReleaseForcedRow()
+    {
+        if (_forcedRow is not { } row)
+            return;
+        itemsView.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!ReferenceEquals(_forcedRow, row))
+                return;
+            _forcedRow = null;
+            if (VisualTreeHelper.GetParent(row) is ItemsRepeater repeater && repeater.GetElementIndex(row) is >= 0 and var index)
+                _ = repeater.GetOrCreateElement(index);
+        });
     }
 
     private object? GetRequestItem(TailNavigationRequest request) =>

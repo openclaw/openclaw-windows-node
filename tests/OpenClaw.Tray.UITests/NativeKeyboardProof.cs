@@ -62,6 +62,21 @@ internal static class NativeKeyboardProof
         }).ToArray());
     }
 
+    /// <summary>
+    /// Posts a key press to the focused window inside <paramref name="owner"/>, a window of this UI
+    /// thread. Unlike <see cref="Press"/> it needs no foreground or interactive desktop.
+    /// </summary>
+    public static void PostToFocus(nint owner, VirtualKey key)
+    {
+        const uint Root = 2;
+        var window = GetFocus();
+        if (window == 0 || owner == 0 || GetAncestor(window, Root) != owner)
+            throw new InvalidOperationException($"Keyboard focus is on 0x{window:X}, outside proof window 0x{owner:X}.");
+        if (!PostMessageW(window, 0x0100, (nint)key, 0x01000001)
+            || !PostMessageW(window, 0x0101, (nint)key, unchecked((nint)0xC1000001)))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
     private static void RequireInputWindow(nint window)
     {
         if (!IsEnabled)
@@ -143,6 +158,16 @@ internal static class NativeKeyboardProof
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetFocus();
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessageW(nint window, uint message, nint wParam, nint lParam);
 
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
