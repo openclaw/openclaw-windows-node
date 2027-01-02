@@ -352,10 +352,11 @@ public partial class App
                 },
                 onNoActiveGateway: _ =>
                 {
-                    if (compensationSettings is { } snapshot && candidateSettings is { } expected)
+                    var expected = candidateSettings ?? writeGuard;
+                    if (compensationSettings is { } snapshot && expected is { } current)
                         _gatewayDirectConnectService.RestoreConnectionSettings(
                             snapshot,
-                            expected,
+                            current,
                             startRuntime: _connectionManager?.StartRuntimeWithCommittedSettings != false);
                     return Task.CompletedTask;
                 },

@@ -366,6 +366,7 @@ public sealed class AppRefactorContractTests
             capabilityHandlers);
         Assert.Contains("onAttemptStarted:", capabilityHandlers);
         Assert.Contains("CaptureSharedTokenAttemptSettings(", capabilityHandlers);
+        Assert.Contains("candidateSettings ?? writeGuard", capabilityHandlers);
         Assert.Contains("SharedTokenAttemptInheritsUnadmittedBaseline", capabilityHandlers);
         Assert.Contains("onNoActiveGateway:", capabilityHandlers);
         var noActiveStart = capabilityHandlers.IndexOf("onNoActiveGateway:", StringComparison.Ordinal);
