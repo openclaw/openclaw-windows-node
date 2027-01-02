@@ -362,8 +362,20 @@ public sealed class AppRefactorContractTests
         Assert.DoesNotContain("BeginTransactionalTokenClear", pageDirectConnect);
         Assert.Contains("BeginTransactionalTokenClear", directConnectService);
         Assert.Contains(
-            "_gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(record)",
+            "_gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(",
             capabilityHandlers);
+        Assert.Contains("onAttemptStarted:", capabilityHandlers);
+        Assert.Contains("CaptureSharedTokenAttemptSettings(", capabilityHandlers);
+        Assert.Contains("candidateSettings ?? writeGuard", capabilityHandlers);
+        Assert.Contains("SharedTokenAttemptInheritsUnadmittedBaseline", capabilityHandlers);
+        Assert.Contains("onNoActiveGateway:", capabilityHandlers);
+        var noActiveStart = capabilityHandlers.IndexOf("onNoActiveGateway:", StringComparison.Ordinal);
+        var noActiveEnd = capabilityHandlers.IndexOf("cancellationToken: cancellationToken", noActiveStart, StringComparison.Ordinal);
+        var noActiveGateway = capabilityHandlers[noActiveStart..noActiveEnd];
+        Assert.Contains("RestoreConnectionSettings(", noActiveGateway);
+        Assert.Contains(
+            "startRuntime: _connectionManager?.StartRuntimeWithCommittedSettings != false",
+            noActiveGateway);
         Assert.DoesNotContain("if (result.GatewayCommitted)", capabilityHandlers);
     }
 

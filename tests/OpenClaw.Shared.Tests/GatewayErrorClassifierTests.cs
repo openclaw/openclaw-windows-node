@@ -142,6 +142,7 @@ public class GatewayErrorClassifierTests
     [InlineData("rate limit exceeded")]
     [InlineData("429 Too Many Requests")]
     [InlineData("too many requests, slow down")]
+    [InlineData("too many failed authentication attempts")]
     public void Classify_RateLimited_IsRateLimited(string error)
     {
         Assert.Equal(GatewayErrorKind.RateLimited, GatewayErrorClassifier.Classify(error));

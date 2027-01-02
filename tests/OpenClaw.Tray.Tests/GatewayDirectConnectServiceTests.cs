@@ -954,6 +954,120 @@ public sealed class GatewayDirectConnectServiceTests : IDisposable
     }
 
     [Fact]
+    public void SynchronizeSettingsWithCommittedGateway_CanSaveWithoutStartingTheTunnel()
+    {
+        var active = AddPreviousGateway() with
+        {
+            Url = "wss://committed.example",
+            SshTunnel = new SshTunnelConfig("user", "host.example", 18789, 45678),
+        };
+        _registry.AddOrUpdate(active);
+        _registry.Save();
+        var service = CreateService();
+
+        service.SynchronizeSettingsWithCommittedGateway(active, startRuntime: false);
+
+        Assert.Equal(active.Url, _settings.GatewayUrl);
+        Assert.True(_settings.UseSshTunnel);
+        Assert.Equal("host.example", _settings.SshTunnelHost);
+        Assert.Equal(0, _tunnelReconcileCount);
+    }
+
+    [Fact]
+    public void RestoreConnectionSettings_PutsBackThePreAttemptSnapshot()
+    {
+        var service = CreateService();
+        _settings.GatewayUrl = "wss://before.example";
+        _settings.UseSshTunnel = true;
+        _settings.SshTunnelUser = "before-user";
+        _settings.SshTunnelHost = "before.example";
+        _settings.SshTunnelSshPort = 22;
+        _settings.SshTunnelRemotePort = 18789;
+        _settings.SshTunnelLocalPort = 18790;
+        var before = service.CaptureConnectionSettings();
+
+        _settings.GatewayUrl = "wss://candidate.example";
+        _settings.UseSshTunnel = false;
+        _settings.SshTunnelHost = "candidate.example";
+
+        service.RestoreConnectionSettings(before, service.CaptureConnectionSettings());
+
+        Assert.Equal("wss://before.example", _settings.PersistedGatewayUrl);
+        Assert.True(_settings.UseSshTunnel);
+        Assert.Equal("before-user", _settings.SshTunnelUser);
+        Assert.Equal("before.example", _settings.SshTunnelHost);
+        Assert.Equal(22, _settings.SshTunnelSshPort);
+        Assert.Equal(18789, _settings.SshTunnelRemotePort);
+        Assert.Equal(18790, _settings.SshTunnelLocalPort);
+        Assert.Equal(1, _tunnelReconcileCount);
+    }
+
+    [Fact]
+    public void CaptureSharedTokenAttemptSettings_SecondWriteUsesTheCurrentGuardAndRollbackRestoresTheOriginal()
+    {
+        var first = AddPreviousGateway() with { Id = "gw-first", Url = "wss://first.example" };
+        _registry.AddOrUpdate(first);
+        _registry.SetActive(first.Id);
+        _registry.Save();
+        var service = CreateService();
+        _settings.GatewayUrl = "wss://before.example";
+        _settings.UseSshTunnel = false;
+        var original = service.CaptureSharedTokenAttemptSettings(inheritsPendingAttempt: false);
+        var firstApplied = service.SynchronizeSettingsWithCommittedGateway(first, original, startRuntime: false);
+
+        var second = first with { Id = "gw-second", Url = "wss://second.example" };
+        _registry.AddOrUpdate(second);
+        _registry.SetActive(second.Id);
+        _registry.Save();
+        var compensation = service.CaptureSharedTokenAttemptSettings(inheritsPendingAttempt: true);
+        var writeGuard = service.CaptureConnectionSettings();
+
+        Assert.Equal(original, compensation);
+        Assert.Equal(firstApplied, writeGuard);
+        var secondApplied = service.SynchronizeSettingsWithCommittedGateway(second, writeGuard, startRuntime: false);
+        service.RestoreConnectionSettings(compensation, secondApplied, startRuntime: false);
+        Assert.Equal("wss://before.example", _settings.PersistedGatewayUrl);
+    }
+
+    [Fact]
+    public void RestoreConnectionSettings_StoppedRuntimeDoesNotStartTheTunnel()
+    {
+        var service = CreateService();
+        _settings.GatewayUrl = "wss://before.example";
+        _settings.UseSshTunnel = true;
+        _settings.SshTunnelUser = "before-user";
+        _settings.SshTunnelHost = "before.example";
+        _settings.SshTunnelSshPort = 22;
+        _settings.SshTunnelRemotePort = 18789;
+        _settings.SshTunnelLocalPort = 18790;
+        var before = service.CaptureConnectionSettings();
+        _settings.GatewayUrl = "wss://candidate.example";
+        _settings.UseSshTunnel = false;
+
+        service.RestoreConnectionSettings(before, service.CaptureConnectionSettings(), startRuntime: false);
+
+        Assert.Equal("wss://before.example", _settings.PersistedGatewayUrl);
+        Assert.True(_settings.UseSshTunnel);
+        Assert.Equal("before.example", _settings.SshTunnelHost);
+        Assert.Equal(0, _tunnelReconcileCount);
+    }
+
+    [Fact]
+    public void SharedTokenRollback_PreservesNewerConnectionSettings()
+    {
+        var active = AddPreviousGateway();
+        var service = CreateService();
+        var before = service.CaptureConnectionSettings();
+        var applied = service.SynchronizeSettingsWithCommittedGateway(active, before);
+        _settings.UpdateAndSave(() => _settings.GatewayUrl = "wss://newer.example");
+
+        Assert.Throws<SettingsPersistenceConflictException>(() => service.RestoreConnectionSettings(before, applied));
+        Assert.Throws<SettingsPersistenceConflictException>(() => service.SynchronizeSettingsWithCommittedGateway(active, applied));
+        Assert.Equal("wss://newer.example", _settings.PersistedGatewayUrl);
+        Assert.Equal(1, _tunnelReconcileCount);
+    }
+
+    [Fact]
     public async Task NativeCheck_DoesNotChangeSavedStateOrLiveConnection()
     {
         var previous = AddPreviousGateway();

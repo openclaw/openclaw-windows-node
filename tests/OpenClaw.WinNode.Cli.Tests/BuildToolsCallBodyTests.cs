@@ -65,6 +65,25 @@ public class BuildToolsCallBodyTests
     }
 
     [Fact]
+    public void Caller_deadline_matches_http_wait_and_stays_out_of_arguments()
+    {
+        Assert.Equal(6000, CliRunner.CallerDeadlineMs(1000));
+        Assert.Equal(20000, CliRunner.CallerDeadlineMs(15000));
+        var now = DateTimeOffset.UnixEpoch.AddSeconds(100);
+        Assert.Equal(now.ToUnixTimeMilliseconds() + 6000, CliRunner.CallerDeadlineAtUnixMs(1000, now));
+
+        var body = ToString(CliRunner.BuildToolsCallBody("app.connection.connectSharedToken", Args("{}"), 106000));
+        using var doc = JsonDocument.Parse(body);
+        var parameters = doc.RootElement.GetProperty("params");
+        Assert.Equal(106000, parameters.GetProperty("deadlineAtUnixMs").GetInt64());
+        Assert.False(parameters.TryGetProperty("deadlineMs", out _));
+        Assert.Empty(parameters.GetProperty("arguments").EnumerateObject());
+        Assert.True(CliRunner.ShouldSendSharedTokenDeadline("app.connection.connectSharedToken", endpointIsLoopback: true));
+        Assert.False(CliRunner.ShouldSendSharedTokenDeadline("app.connection.connectSharedToken", endpointIsLoopback: false));
+        Assert.False(CliRunner.ShouldSendSharedTokenDeadline("system.which", endpointIsLoopback: true));
+    }
+
+    [Fact]
     public void Length_matches_actual_payload_size()
     {
         // F-14: the buffer is the underlying MemoryStream array (oversized);

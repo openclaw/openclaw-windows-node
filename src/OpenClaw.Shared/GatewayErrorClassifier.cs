@@ -90,7 +90,8 @@ public static class GatewayErrorClassifier
             return GatewayErrorKind.ProtocolMismatch;
 
         if ((Contains(e, "rate") && Contains(e, "limit")) ||
-            ContainsStatusCode(e, "429") || Contains(e, "too many request"))
+            ContainsStatusCode(e, "429") || Contains(e, "too many request") ||
+            Contains(e, "too many failed"))
             return GatewayErrorKind.RateLimited;
 
         // SSH/tunnel first: SSH failures often read "Permission denied

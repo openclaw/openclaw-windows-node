@@ -317,7 +317,9 @@ public class SetupCodeFlowTests : IDisposable
         var manager = new GatewayConnectionManager(
             resolver, factory, _registry, NullLogger.Instance);
 
-        var result = await manager.ConnectWithSharedTokenAsync("ws://localhost:18790", "new-shared-token");
+        var attempt = manager.ConnectWithSharedTokenAsync("ws://localhost:18790", "new-shared-token");
+        Assert.Single(factory.CreatedLifecycles).SimulateHandshake();
+        var result = await attempt;
 
         Assert.Equal(SetupCodeOutcome.Success, result.Outcome);
         var active = _registry.GetActive();
@@ -554,6 +556,7 @@ public class SetupCodeFlowTests : IDisposable
         public Task ConnectAsync(CancellationToken ct) => Task.CompletedTask;
         public Task ConnectWhenEndpointAuthorizedAsync() => throw new NotSupportedException();
         public void Dispose() { }
+        public void SimulateHandshake() => _client.SimulateHandshake();
         public void SimulateDeviceTokenReceived(string token, string role, string[]? scopes = null) =>
             _client.SimulateDeviceTokenReceived(token, role, scopes);
     }
@@ -561,6 +564,13 @@ public class SetupCodeFlowTests : IDisposable
     private sealed class FakeClient : OpenClawGatewayClient
     {
         public FakeClient() : base("ws://fake", "fake-token", NullLogger.Instance) { }
+
+        public void SimulateHandshake()
+        {
+            var field = typeof(OpenClawGatewayClient).GetField(
+                nameof(HandshakeSucceeded), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsType<EventHandler>(field?.GetValue(this)).Invoke(this, EventArgs.Empty);
+        }
 
         public void SimulateDeviceTokenReceived(string token, string role, string[]? scopes = null)
         {

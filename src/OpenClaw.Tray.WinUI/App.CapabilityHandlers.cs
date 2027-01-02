@@ -321,28 +321,62 @@ public partial class App
             };
         };
 
-        connection.ConnectSharedTokenHandler = async (gatewayUrl, token) =>
+        connection.ConnectSharedTokenHandler = async (gatewayUrl, token, cancellationToken, callerDeadlineUtc) =>
         {
             if (_connectionManager == null)
                 return new { outcome = "ConnectionFailed", error = "Connection manager is not initialized", connected = false };
             if (_gatewayDirectConnectService is null)
                 return new { outcome = "ConnectionFailed", error = "Gateway settings service is not initialized", connected = false };
 
+            GatewayDirectConnectService.ConnectionSettingsSnapshot? compensationSettings = null;
+            GatewayDirectConnectService.ConnectionSettingsSnapshot? writeGuard = null;
+            GatewayDirectConnectService.ConnectionSettingsSnapshot? candidateSettings = null;
             var result = await _connectionManager.ConnectWithSharedTokenAsync(
                 gatewayUrl,
                 token,
                 sshTunnel: null,
                 onGatewayCommitted: (record, _) =>
                 {
-                    _gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(record);
+                    candidateSettings = _gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(
+                        record,
+                        candidateSettings ?? writeGuard,
+                        startRuntime: _connectionManager?.StartRuntimeWithCommittedSettings != false);
+                    return Task.CompletedTask;
+                },
+                onAttemptStarted: _ =>
+                {
+                    compensationSettings = _gatewayDirectConnectService.CaptureSharedTokenAttemptSettings(
+                        _connectionManager.SharedTokenAttemptInheritsUnadmittedBaseline);
+                    writeGuard = _gatewayDirectConnectService.CaptureConnectionSettings();
+                    return Task.CompletedTask;
+                },
+                onNoActiveGateway: _ =>
+                {
+                    var expected = candidateSettings ?? writeGuard;
+                    if (compensationSettings is { } snapshot && expected is { } current)
+                        _gatewayDirectConnectService.RestoreConnectionSettings(
+                            snapshot,
+                            current,
+                            startRuntime: _connectionManager?.StartRuntimeWithCommittedSettings != false);
+                    return Task.CompletedTask;
+                },
+                cancellationToken: cancellationToken,
+                callerDeadlineUtc: callerDeadlineUtc,
+                onRejectedSettingsCleared: _ =>
+                {
+                    var expected = candidateSettings ?? writeGuard;
+                    if (expected is { } current)
+                        _gatewayDirectConnectService.ClearRejectedAttemptSettings(current);
                     return Task.CompletedTask;
                 });
+            var current = _connectionManager.CurrentSnapshot;
             return new
             {
                 outcome = result.Outcome.ToString(),
                 error = result.ErrorMessage,
                 gatewayUrl = result.GatewayUrl,
-                connected = result.Outcome == SetupCodeOutcome.Success
+                connected = result.Outcome == SetupCodeOutcome.Success &&
+                    current.OperatorState == RoleConnectionState.Connected && current.GatewayUrl == result.GatewayUrl
             };
         };
 

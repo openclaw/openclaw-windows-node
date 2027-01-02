@@ -52,11 +52,12 @@ public class McpToolBridgeTests
         private int _enteredCount;
 
         public string Category => "slow";
-        public IReadOnlyList<string> Commands => ["slow.wait"];
+        public IReadOnlyList<string> Commands => ["slow.wait", "app.connection.connectSharedToken"];
         public Task Entered => _entered.Task;
         public Task TwoEntered => _twoEntered.Task;
         public int ExecuteCount => Volatile.Read(ref _enteredCount);
-        public bool CanHandle(string command) => command == "slow.wait";
+        public bool CanHandle(string command) =>
+            command is "slow.wait" or "app.connection.connectSharedToken";
 
         public Task<NodeInvokeResponse> ExecuteAsync(NodeInvokeRequest request)
             => ExecuteAsync(request, CancellationToken.None);
@@ -350,6 +351,64 @@ public class McpToolBridgeTests
         Assert.Equal(42, payload.RootElement.GetProperty("exitCode").GetInt32());
         Assert.Equal(NodeToolErrorCategory.CommandFailed, completion!.ErrorCategory);
         Assert.Equal(NodeToolExecutionMode.Sandbox, completion.ExecutionMode);
+    }
+
+    [Fact]
+    public async Task CallerDeadline_MalformedValue_IsAParameterError()
+    {
+        var bridge = CreateBridge([new CancellableCapability()]);
+        foreach (var body in new[]
+        {
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"app.connection.connectSharedToken","arguments":{},"deadlineAtUnixMs":null}}""",
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"app.connection.connectSharedToken","arguments":{},"deadlineAtUnixMs":"soon"}}""",
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"app.connection.connectSharedToken","arguments":{},"deadlineAtUnixMs":9007199254740991}}""",
+        })
+        {
+            var response = await bridge.HandleRequestAsync(body);
+            using var doc = JsonDocument.Parse(response!);
+            var result = doc.RootElement.GetProperty("result");
+            Assert.True(result.GetProperty("isError").GetBoolean());
+            Assert.Contains("deadlineAtUnixMs", result.GetProperty("content")[0].GetProperty("text").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task CallerDeadline_OnAnotherCommand_IsIgnored()
+    {
+        var fake = new FakeCapability("alpha", "alpha.echo");
+        var bridge = CreateBridge([fake]);
+        var response = await bridge.HandleRequestAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"alpha.echo","arguments":{},"deadlineAtUnixMs":null}}""");
+        using var doc = JsonDocument.Parse(response!);
+        Assert.False(doc.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
+    }
+
+    [Fact]
+    public async Task CallerDeadline_PastAbsoluteTime_CancelsBeforeTheCallFinishes()
+    {
+        var capability = new CancellableCapability();
+        var bridge = CreateBridge([capability]);
+        var response = await bridge.HandleRequestAsync(
+            """{"jsonrpc":"2.0","id":"past","method":"tools/call","params":{"name":"app.connection.connectSharedToken","arguments":{},"deadlineAtUnixMs":1}}""");
+
+        using var doc = JsonDocument.Parse(response!);
+        var result = doc.RootElement.GetProperty("result");
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        Assert.Equal("request timed out", result.GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task CallerDeadline_CancelsToolsCallBeforeItFinishes()
+    {
+        var capability = new CancellableCapability();
+        var bridge = CreateBridge([capability]);
+        var response = await bridge.HandleRequestAsync(
+            """{"jsonrpc":"2.0","id":"deadline","method":"tools/call","params":{"name":"app.connection.connectSharedToken","arguments":{},"deadlineAtUnixMs":1}}""");
+
+        using var doc = JsonDocument.Parse(response!);
+        var result = doc.RootElement.GetProperty("result");
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        Assert.Equal("request timed out", result.GetProperty("content")[0].GetProperty("text").GetString());
     }
 
     [Fact]

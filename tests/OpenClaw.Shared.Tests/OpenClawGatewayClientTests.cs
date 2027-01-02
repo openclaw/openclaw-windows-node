@@ -8896,6 +8896,24 @@ public class OpenClawGatewayClientTests
     }
 
     [Fact]
+    public void HandleRequestError_TopLevelExpiredSignaturePreservesReasonForSharedTokenAdmission()
+    {
+        var helper = new GatewayClientTestHelper();
+        using var client = helper.Client;
+        var authEvents = helper.CaptureAuthenticationFailedEvents();
+        helper.TrackPendingRequest("expired", "connect");
+
+        helper.ProcessRawMessage("""
+            {"type":"res","id":"expired","ok":false,
+             "error":{"code":"DEVICE_AUTH_SIGNATURE_EXPIRED","message":"unauthorized"}}
+            """);
+
+        Assert.Equal("DEVICE_AUTH_SIGNATURE_EXPIRED: unauthorized", Assert.Single(authEvents));
+        Assert.True(helper.GetAuthFailedFlag());
+        Assert.False(helper.GetUseV2Signature());
+    }
+
+    [Fact]
     public void HandleRequestError_ExpiredDetailOverridesGenericInvalidSignatureFallback()
     {
         var helper = new GatewayClientTestHelper();
@@ -9045,6 +9063,65 @@ public class OpenClawGatewayClientTests
         Assert.NotEqual(
             OpenClaw.Shared.GatewayErrorKind.DeviceTokenMismatch,
             OpenClaw.Shared.GatewayErrorClassifier.ClassifyWithCode(authEvents[0]));
+    }
+
+    [Fact]
+    public void HandleRequestError_StructuredAuthRateLimit_PreservesRateLimitedKind()
+    {
+        var helper = new GatewayClientTestHelper();
+        var failures = helper.CaptureConnectionFailures();
+        helper.TrackPendingRequest("req-auth-rate-code", "connect");
+
+        helper.ProcessRawMessage("""
+        {
+            "type": "res",
+            "id": "req-auth-rate-code",
+            "ok": false,
+            "error": { "message": "unauthorized", "code": "AUTH_RATE_LIMITED" }
+        }
+        """);
+
+        Assert.Equal([GatewayErrorKind.RateLimited], failures);
+    }
+
+    [Fact]
+    public void HandleRequestError_UnconfiguredToken_IsNotASharedTokenMismatch()
+    {
+        var helper = new GatewayClientTestHelper();
+        var auth = new List<string>();
+        helper.Client.AuthenticationFailed += (_, message) => auth.Add(message ?? "");
+        helper.TrackPendingRequest("req-auth-unconfigured", "connect");
+
+        helper.ProcessRawMessage("""
+        {
+            "type": "res",
+            "id": "req-auth-unconfigured",
+            "ok": false,
+            "error": { "message": "unauthorized", "code": "AUTH_TOKEN_NOT_CONFIGURED" }
+        }
+        """);
+
+        Assert.Contains(auth, message => message.StartsWith("AUTH_TOKEN_NOT_CONFIGURED:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void HandleRequestError_TextRateLimit_IsRateLimitedNotSharedTokenRejection()
+    {
+        var helper = new GatewayClientTestHelper();
+        var failures = helper.CaptureConnectionFailures();
+        helper.TrackPendingRequest("req-auth-rate", "connect");
+
+        helper.ProcessRawMessage("""
+        {
+            "type": "res",
+            "id": "req-auth-rate",
+            "ok": false,
+            "error": "too many failed authentication attempts"
+        }
+        """);
+
+        Assert.Equal([GatewayErrorKind.RateLimited], failures);
+        Assert.True(helper.GetAuthFailedFlag());
     }
 
     [Fact]

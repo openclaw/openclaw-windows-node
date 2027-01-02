@@ -487,6 +487,44 @@ public class McpToolBridge
         return null;
     }
 
+    private static CancellationTokenSource? TryLinkCallerDeadline(
+        string command,
+        JsonElement parameters,
+        CancellationToken cancellationToken,
+        out CancellationToken callerToken,
+        out DateTimeOffset? callerDeadlineUtc)
+    {
+        callerToken = cancellationToken;
+        callerDeadlineUtc = null;
+        if (!string.Equals(command, "app.connection.connectSharedToken", StringComparison.OrdinalIgnoreCase) ||
+            !parameters.TryGetProperty("deadlineAtUnixMs", out var absolute))
+            return null;
+
+        if (absolute.ValueKind != JsonValueKind.Number || !absolute.TryGetInt64(out var deadlineAt))
+            throw new McpToolException(
+                "deadlineAtUnixMs must be an integer.",
+                NodeToolErrorCategory.InvalidRequest);
+
+        try
+        {
+            callerDeadlineUtc = DateTimeOffset.FromUnixTimeMilliseconds(deadlineAt);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            throw new McpToolException(
+                "deadlineAtUnixMs must be an integer.",
+                NodeToolErrorCategory.InvalidRequest);
+        }
+        var remainingMs = deadlineAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (remainingMs <= 0)
+            linked.Cancel();
+        else
+            linked.CancelAfter(TimeSpan.FromMilliseconds(Math.Min(remainingMs, int.MaxValue)));
+        callerToken = linked.Token;
+        return linked;
+    }
+
     private async Task<McpToolCallResult> HandleToolsCallAsync(
         JsonElement parameters,
         string? requestKey,
@@ -516,6 +554,9 @@ public class McpToolBridge
                 NodeToolErrorCategory.InvalidRequest);
         }
 
+        using var callerDeadline = TryLinkCallerDeadline(name, parameters, cancellationToken, out var callerToken, out var callerDeadlineUtc);
+        cancellationToken = callerToken;
+
         var caps = _capabilityProvider();
         INodeCapability? capability = null;
         foreach (var c in caps)
@@ -538,6 +579,7 @@ public class McpToolBridge
         {
             Id = Guid.NewGuid().ToString(),
             Command = name,
+            CallerDeadlineUtc = callerDeadlineUtc,
             Args = args,
             Telemetry = telemetry,
         };

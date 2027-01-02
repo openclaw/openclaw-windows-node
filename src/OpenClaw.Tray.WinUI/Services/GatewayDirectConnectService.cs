@@ -330,27 +330,69 @@ internal sealed class GatewayDirectConnectService
         return matches.FirstOrDefault(record => IsSameSshCredentialEndpoint(record.SshTunnel, request.SshTunnel))
             ?? matches.FirstOrDefault();
     }
-    public void SynchronizeSettingsWithCommittedGateway(GatewayRecord committedGateway)
+
+    private ConnectionSettingsSnapshot? _sharedTokenSettingsBaseline;
+
+    internal ConnectionSettingsSnapshot CaptureConnectionSettings() =>
+        ConnectionSettingsSnapshot.Capture(_settings);
+
+    internal ConnectionSettingsSnapshot CaptureSharedTokenAttemptSettings(bool inheritsPendingAttempt)
+    {
+        if (inheritsPendingAttempt && _sharedTokenSettingsBaseline is { } carried)
+            return carried;
+        var captured = CaptureConnectionSettings();
+        _sharedTokenSettingsBaseline = captured;
+        return captured;
+    }
+
+    internal void ClearRejectedAttemptSettings(ConnectionSettingsSnapshot expected)
+    {
+        var cleared = false;
+        _settings.UpdateAndSave(() =>
+        {
+            if (CaptureConnectionSettings() != expected)
+                return;
+            _settings.GatewayUrl = "";
+            _settings.UseSshTunnel = false;
+            cleared = true;
+        });
+        if (cleared)
+            _reconcileRuntimeTunnel();
+    }
+
+    internal void RestoreConnectionSettings(
+        ConnectionSettingsSnapshot snapshot, ConnectionSettingsSnapshot expected, bool startRuntime = true)
+    {
+        snapshot.Restore(_settings, expected);
+        if (startRuntime)
+            _reconcileRuntimeTunnel();
+    }
+
+    internal ConnectionSettingsSnapshot SynchronizeSettingsWithCommittedGateway(
+        GatewayRecord committedGateway, ConnectionSettingsSnapshot? expected = null, bool startRuntime = true)
     {
         var active = _registry.GetActive()
             ?? throw new InvalidOperationException("The committed gateway is no longer active.");
-        if (!string.Equals(active.Id, committedGateway.Id, StringComparison.Ordinal))
+        if (active.Id != committedGateway.Id || active.Url != committedGateway.Url ||
+            active.SshTunnel != committedGateway.SshTunnel)
         {
             throw new InvalidOperationException(
                 "The committed gateway was superseded before its settings could be synchronized.");
         }
-        var previous = ConnectionSettingsSnapshot.Capture(_settings);
+        var previous = expected ?? CaptureConnectionSettings();
+        var applied = ApplySettings(committedGateway, previous);
         try
         {
-            ApplySettings(committedGateway);
-            _reconcileRuntimeTunnel();
+            if (startRuntime)
+                _reconcileRuntimeTunnel();
+            return applied;
         }
         catch (Exception ex)
         {
             string? rollbackError = null;
             try
             {
-                previous.Restore(_settings);
+                previous.Restore(_settings, applied);
                 _reconcileRuntimeTunnel();
             }
             catch (Exception rollbackException)
@@ -697,10 +739,13 @@ internal sealed class GatewayDirectConnectService
         }
     }
 
-    private void ApplySettings(GatewayRecord record)
+    private ConnectionSettingsSnapshot ApplySettings(GatewayRecord record, ConnectionSettingsSnapshot? expected = null)
     {
+        ConnectionSettingsSnapshot? applied = null;
         _settings.UpdateAndSave(() =>
         {
+            if (expected is not null && CaptureConnectionSettings() != expected)
+                throw new SettingsPersistenceConflictException();
             _settings.GatewayUrl = record.Url;
             _settings.UseSshTunnel = record.SshTunnel is not null;
             if (record.SshTunnel is { } ssh)
@@ -711,7 +756,9 @@ internal sealed class GatewayDirectConnectService
                 _settings.SshTunnelRemotePort = ssh.RemotePort;
                 _settings.SshTunnelLocalPort = ssh.LocalPort;
             }
+            applied = CaptureConnectionSettings();
         });
+        return applied ?? throw new InvalidOperationException("Gateway settings were not applied.");
     }
 
     private static GatewayDirectConnectResult Failed(
@@ -726,7 +773,7 @@ internal sealed class GatewayDirectConnectService
             error,
             rollbackIncomplete);
 
-    private sealed record ConnectionSettingsSnapshot(
+    internal sealed record ConnectionSettingsSnapshot(
         string GatewayUrl,
         bool UseSshTunnel,
         string SshUser,
@@ -747,10 +794,12 @@ internal sealed class GatewayDirectConnectService
                 settings.SshTunnelRemotePort,
                 settings.SshTunnelLocalPort);
 
-        public void Restore(SettingsManager settings)
+        public void Restore(SettingsManager settings, ConnectionSettingsSnapshot? expected = null)
         {
             settings.UpdateAndSave(() =>
             {
+                if (expected is not null && Capture(settings) != expected)
+                    throw new SettingsPersistenceConflictException();
                 settings.GatewayUrl = GatewayUrl;
                 settings.UseSshTunnel = UseSshTunnel;
                 settings.SshTunnelUser = SshUser;

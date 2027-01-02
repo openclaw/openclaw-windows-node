@@ -88,6 +88,19 @@ public sealed class GatewayRegistry
         left.Records.Select(record => record with { LastConnected = null }).SequenceEqual(
             right.Records.Select(record => record with { LastConnected = null }));
 
+    internal GatewayRegistrySnapshot ReadPersistedSnapshot()
+    {
+        lock (_lock)
+        {
+            using var lease = PersistenceFileLease.Acquire(_filePath);
+            var data = _fs.FileExists(_filePath)
+                ? JsonSerializer.Deserialize<RegistryData>(_fs.ReadAllText(_filePath), s_jsonOptions)
+                    ?? throw new InvalidDataException("The saved Gateway registry is invalid.")
+                : new RegistryData();
+            return new(data.Gateways ?? [], data.ActiveId);
+        }
+    }
+
     public GatewayRegistrySnapshot CapturePersistedSnapshot()
     {
         lock (_lock)
@@ -221,7 +234,30 @@ public sealed class GatewayRegistry
     }
 
     /// <summary>Applies an operation-owned state atomically; concurrent memory or disk authority is preserved.</summary>
-    public GatewayRegistrySnapshot ReplaceSnapshotAndSave(GatewayRegistrySnapshot expectedMemory, GatewayRegistrySnapshot replacement)
+    public GatewayRegistrySnapshot ReplaceSnapshotAndSave(GatewayRegistrySnapshot expectedMemory, GatewayRegistrySnapshot replacement) =>
+        ReplaceSnapshotAndSave(expectedMemory, replacement, expectedDisk: expectedMemory);
+
+    internal GatewayRegistrySnapshot SaveActiveCandidate(
+        GatewayRegistrySnapshot previous,
+        GatewayRecord candidate,
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? publishBeforeUtc = null)
+    {
+        var records = previous.Records.ToList();
+        var index = records.FindIndex(r => r.Id == candidate.Id);
+        if (index < 0) records.Add(candidate);
+        else records[index] = candidate;
+
+        // Like Save(), publish pending edits only if the last loaded disk state is unchanged.
+        return ReplaceSnapshotAndSave(previous, new(records, candidate.Id), expectedDisk: null, cancellationToken, publishBeforeUtc);
+    }
+
+    private GatewayRegistrySnapshot ReplaceSnapshotAndSave(
+        GatewayRegistrySnapshot expectedMemory,
+        GatewayRegistrySnapshot replacement,
+        GatewayRegistrySnapshot? expectedDisk,
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? publishBeforeUtc = null)
     {
         GatewayRegistrySnapshot snapshot;
         lock (_lock)
@@ -232,7 +268,7 @@ public sealed class GatewayRegistry
             var previousActive = _activeId;
             _records = replacement.Records.ToList();
             _activeId = replacement.ActiveId;
-            try { SaveLocked(expectedMemory); }
+            try { SaveLocked(expectedDisk, cancellationToken, publishBeforeUtc); }
             catch { _records = previousRecords; _activeId = previousActive; throw; }
             snapshot = new(_records.ToArray(), _activeId);
         }
@@ -389,9 +425,13 @@ public sealed class GatewayRegistry
             SaveLocked(expected);
     }
 
-    private void SaveLocked(GatewayRegistrySnapshot? expected = null)
+    private void SaveLocked(
+        GatewayRegistrySnapshot? expected = null,
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? publishBeforeUtc = null)
     {
         using var lease = PersistenceFileLease.Acquire(_filePath);
+        cancellationToken.ThrowIfCancellationRequested();
         var diskJson = _fs.FileExists(_filePath) ? _fs.ReadAllText(_filePath) : null;
         RegistryData disk;
         try
@@ -430,6 +470,9 @@ public sealed class GatewayRegistry
         try
         {
             _fs.WriteAllText(tempPath, json);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (publishBeforeUtc is { } deadline && DateTimeOffset.UtcNow >= deadline)
+                throw new OperationCanceledException("The caller deadline elapsed before the Gateway registry was published.");
             _fs.MoveFile(tempPath, _filePath, overwrite: true);
             _records = records;
             _persisted = new(records.ToArray(), _activeId);
