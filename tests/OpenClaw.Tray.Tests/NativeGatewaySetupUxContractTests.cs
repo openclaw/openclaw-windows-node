@@ -117,6 +117,7 @@ public sealed class NativeGatewaySetupUxContractTests
         {
             ["en-us"] = "{0} min",
             ["fr-fr"] = "{0} min",
+            ["ko-kr"] = "{0}분",
             ["nl-nl"] = "{0} min",
             ["pt-br"] = "{0} min",
             ["zh-cn"] = "{0} 分钟",
@@ -486,6 +487,7 @@ public sealed class NativeGatewaySetupUxContractTests
     [InlineData("pt-br", "capacidade de sessão isolada", "não garante sua disponibilidade", "WSL", "Gateway existente", "Se precisar atualizar o Windows")]
     [InlineData("zh-cn", "隔离会话功能", "并不保证此功能可用", "WSL", "现有 Gateway", "如果需要更新 Windows")]
     [InlineData("zh-tw", "隔離工作階段功能", "並不保證此功能可用", "WSL", "現有 Gateway", "如果需要更新 Windows")]
+    [InlineData("ko-kr", "격리 세션 기능", "사용 가능 여부는 보장되지 않습니다", "WSL", "기존 게이트웨이", "Windows를 업데이트해야 한다면")]
     public void Welcome_NativeUnavailableGuidanceExplainsCapabilityAndAlternativesEvenOnNewerWindows(
         string locale, string capability, string noGuarantee, string wsl, string existing, string conditionalUpdate)
     {
@@ -510,6 +512,7 @@ public sealed class NativeGatewaySetupUxContractTests
     [InlineData("pt-br", "Opções avançadas", "reinstalação limpa", "variar conforme o dispositivo", "reabrir esta página")]
     [InlineData("zh-cn", "高级选项", "全新安装系统", "因设备而异", "重新打开此页面")]
     [InlineData("zh-tw", "進階選項", "全新安裝系統", "因裝置而異", "重新開啟此頁面")]
+    [InlineData("ko-kr", "고급 옵션", "새로 설치", "장치에 따라 다를 수 있습니다", "이 페이지를 다시 열어")]
     public void Welcome_NativeUnavailableGuidanceIncludesEnrollmentTradeoffAndRecheck(
         string locale, string advancedOptions, string cleanReinstall, string rollout, string reopen)
     {

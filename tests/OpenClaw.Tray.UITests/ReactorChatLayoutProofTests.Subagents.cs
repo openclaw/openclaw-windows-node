@@ -11,6 +11,7 @@ using OpenClaw.Chat;
 using OpenClaw.Shared;
 using OpenClaw.TestSupport;
 using OpenClawTray.Chat;
+using OpenClawTray.Helpers;
 using OpenClawTray.FunctionalUI;
 using static OpenClaw.Tray.UITests.TestSupport;
 using FunctionalTheme = OpenClawTray.FunctionalUI.Core.Theme;
@@ -106,16 +107,16 @@ public sealed partial class ReactorChatLayoutProofTests
                 {
                     var inline = FindControl<StackPanel>(surface, "ChatSubagentWait");
                     var labels = FindDescendants<TextBlock>(inline).Select(text => text.Text).ToArray();
-                    Assert.Contains("Waiting for your answer", labels);
-                    Assert.Contains("Waiting for approval", labels);
-                    Assert.Contains("Running", labels);
-                    Assert.Contains("Running in background", labels);
-                    Assert.Contains("Done", labels);
-                    Assert.Equal("Running",
+                    Assert.Contains(LocalizationHelper.GetString("Chat_Run_Answer"), labels);
+                    Assert.Contains(LocalizationHelper.GetString("Chat_Subagents_AwaitingApproval"), labels);
+                    Assert.Contains(LocalizationHelper.GetString("Chat_Subagents_Running"), labels);
+                    Assert.Contains(LocalizationHelper.GetString("Chat_SubagentWait_Background"), labels);
+                    Assert.Contains(LocalizationHelper.GetString("Chat_Subagents_Done"), labels);
+                    Assert.Equal(LocalizationHelper.GetString("Chat_Subagents_Running"),
                         AutomationProperties.GetItemStatus(FindControl<Button>(surface, "ChatSubagentWaitLink_nested")));
-                    Assert.Equal("Done",
+                    Assert.Equal(LocalizationHelper.GetString("Chat_Subagents_Done"),
                         AutomationProperties.GetItemStatus(FindControl<Button>(surface, "ChatSubagentWaitLink_unknown")));
-                    Assert.Equal("Running in background",
+                    Assert.Equal(LocalizationHelper.GetString("Chat_SubagentWait_Background"),
                         AutomationProperties.GetItemStatus(FindControl<Button>(surface, "ChatSubagentWaitLink_background")));
                     Assert.DoesNotContain(labels, text => text.Contains("output tokens", StringComparison.Ordinal));
                     Assert.DoesNotContain("Unrelated older task", labels);
@@ -126,11 +127,11 @@ public sealed partial class ReactorChatLayoutProofTests
                     var approvalRow = FindControl<Grid>(inline, "ChatSubagentWaitRow_approval");
                     var runningRow = FindControl<Grid>(inline, "ChatSubagentWaitRow_proof");
                     var questionStatus = FindDescendants<TextBlock>(questionRow)
-                        .Single(text => text.Text == "Waiting for your answer");
+                        .Single(text => text.Text == LocalizationHelper.GetString("Chat_Run_Answer"));
                     var approvalStatus = FindDescendants<TextBlock>(approvalRow)
-                        .Single(text => text.Text == "Waiting for approval");
+                        .Single(text => text.Text == LocalizationHelper.GetString("Chat_Subagents_AwaitingApproval"));
                     var runningStatus = FindDescendants<TextBlock>(runningRow)
-                        .Single(text => text.Text == "Running");
+                        .Single(text => text.Text == LocalizationHelper.GetString("Chat_Subagents_Running"));
                     var accent = Assert.IsType<SolidColorBrush>(
                         FunctionalTheme.ResolveBrush("AccentTextFillColorPrimaryBrush", surface.ActualTheme)).Color;
                     Assert.Equal(accent, Assert.IsType<SolidColorBrush>(questionStatus.Foreground).Color);
@@ -138,7 +139,7 @@ public sealed partial class ReactorChatLayoutProofTests
                     Assert.NotEqual(accent, Assert.IsType<SolidColorBrush>(runningStatus.Foreground).Color);
                     Assert.Empty(opened);
                     var question = FindControl<Button>(surface, "ChatSubagentWaitLink_question");
-                    Assert.Equal("Waiting for your answer", AutomationProperties.GetItemStatus(question));
+                    Assert.Equal(LocalizationHelper.GetString("Chat_Run_Answer"), AutomationProperties.GetItemStatus(question));
                     Invoke(question);
                     Assert.Equal(["question"], opened);
                     foreach (var id in new[] { "proof", "question", "approval", "review", "background", "nested", "unknown" })
@@ -339,8 +340,8 @@ public sealed partial class ReactorChatLayoutProofTests
                         FindDescendants<Control>(FindControl<FrameworkElement>(surface, "ChatSubagentWait"))
                             .Where(control => control.IsTabStop)
                             .Select(AutomationProperties.GetAutomationId).Order(StringComparer.Ordinal));
-                    Assert.Equal("Waiting for your answer", AutomationProperties.GetItemStatus(question));
-                    Assert.Equal("Running", AutomationProperties.GetItemStatus(other));
+                    Assert.Equal(LocalizationHelper.GetString("Chat_Run_Answer"), AutomationProperties.GetItemStatus(question));
+                    Assert.Equal(LocalizationHelper.GetString("Chat_Subagents_Running"), AutomationProperties.GetItemStatus(other));
                     Assert.Equal(new[] { 0, 1, 2 }, new[] { question.TabIndex, worker.TabIndex, other.TabIndex });
                     Assert.Equal(new[] { 1, 2, 3 }, new[]
                     {
@@ -369,9 +370,9 @@ public sealed partial class ReactorChatLayoutProofTests
                     var worker = FindOptional<Button>(surface, "ChatSubagentWaitLink_worker");
                     return current is { IsLoaded: true } && ReferenceEquals(current, other) &&
                         question is { IsLoaded: true } && worker is { IsLoaded: true } &&
-                        AutomationProperties.GetItemStatus(current) == "Waiting for your answer" &&
-                        AutomationProperties.GetItemStatus(question) == "Running" &&
-                        AutomationProperties.GetItemStatus(worker) == "Running" &&
+                        AutomationProperties.GetItemStatus(current) == LocalizationHelper.GetString("Chat_Run_Answer") &&
+                        AutomationProperties.GetItemStatus(question) == LocalizationHelper.GetString("Chat_Subagents_Running") &&
+                        AutomationProperties.GetItemStatus(worker) == LocalizationHelper.GetString("Chat_Subagents_Running") &&
                         attentionOrder();
                 }, "attention status and leading-row reorder rendered");
                 await ui.RunOnUIAsync(() =>
@@ -411,9 +412,9 @@ public sealed partial class ReactorChatLayoutProofTests
                     var worker = FindOptional<Button>(surface, "ChatSubagentWaitLink_worker");
                     return current is { IsLoaded: true } && ReferenceEquals(current, other) &&
                         question is { IsLoaded: true } && worker is { IsLoaded: true } &&
-                        AutomationProperties.GetItemStatus(current) == "Running" &&
-                        AutomationProperties.GetItemStatus(question) == "Running" &&
-                        AutomationProperties.GetItemStatus(worker) == "Running" &&
+                        AutomationProperties.GetItemStatus(current) == LocalizationHelper.GetString("Chat_Subagents_Running") &&
+                        AutomationProperties.GetItemStatus(question) == LocalizationHelper.GetString("Chat_Subagents_Running") &&
+                        AutomationProperties.GetItemStatus(worker) == LocalizationHelper.GetString("Chat_Subagents_Running") &&
                         runningOrder();
                 }, "running status and trailing-row reorder rendered");
                 await ui.RunOnUIAsync(() =>
@@ -588,14 +589,14 @@ public sealed partial class ReactorChatLayoutProofTests
         await WithChatAsync(480, async (surface, _, _, _) =>
         {
             await UntilAsync(() => FindOptional<Button>(surface, $"ChatSubagentWaitLink_{childKey}") is { IsLoaded: true } button &&
-                    AutomationProperties.GetItemStatus(button) == "Waiting for your answer",
+                    AutomationProperties.GetItemStatus(button) == LocalizationHelper.GetString("Chat_Run_Answer"),
                 "production-root child question status");
             await ui.RunOnUIAsync(() =>
             {
                 var status = FindControl<TextBlock>(surface, "ChatRunProgressStatus");
-                Assert.Equal("Waiting for subagents", status.Text);
+                Assert.Equal(LocalizationHelper.GetString("Chat_Run_Subagents"), status.Text);
                 var childLink = FindControl<Button>(surface, $"ChatSubagentWaitLink_{childKey}");
-                Assert.Equal("Waiting for your answer", AutomationProperties.GetItemStatus(childLink));
+                Assert.Equal(LocalizationHelper.GetString("Chat_Run_Answer"), AutomationProperties.GetItemStatus(childLink));
                 Invoke(childLink);
             });
             Assert.Equal(childKey, selectedSession);

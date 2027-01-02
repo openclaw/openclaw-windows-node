@@ -26,9 +26,9 @@
         </VisualStateManager.VisualStateGroups>
 
         <StackPanel Grid.Row="0" Style="{StaticResource SetupHeroPanelStyle}">
-            <TextBlock x:Uid="Onboarding_Copy_GatewayTitle" Text="Where should OpenClaw live?"
+            <TextBlock x:Name="GatewayTitle" x:Uid="Onboarding_Copy_GatewayTitle" Text="Where should OpenClaw live?"
                        Style="{StaticResource SetupHeroTitleTextStyle}" />
-            <TextBlock x:Uid="Onboarding_Copy_GatewayIntro" Style="{StaticResource SetupHeroSubtitleTextStyle}"
+            <TextBlock x:Name="GatewayIntro" x:Uid="Onboarding_Copy_GatewayIntro" Style="{StaticResource SetupHeroSubtitleTextStyle}"
                        Text="The Gateway connects your AI assistant to your apps and tools. Choose where it runs. You can change this later." />
         </StackPanel>
 
@@ -41,7 +41,7 @@
           <StackPanel Spacing="16" Margin="{StaticResource SetupGutterMargin}">
             <ListView x:Name="GatewayChoiceSelector" x:Uid="Onboarding_Copy_GatewaySelector"
                       AutomationProperties.Name="Gateway setup method"
-                      AutomationProperties.HelpText="Choose one gateway setup method."
+                      AutomationProperties.HelpText="Choose one Gateway setup method."
                       HorizontalAlignment="Stretch"
                       HorizontalContentAlignment="Stretch"
                       SelectionMode="Single"
@@ -68,7 +68,7 @@
                                               IsActive="False" Visibility="Collapsed" />
                                 <controls:RecommendedBadge x:Name="WslRecommendedBadge" />
                             </StackPanel>
-                            <TextBlock x:Uid="Onboarding_Copy_GatewayLocalDescription"
+                            <TextBlock x:Name="InstallDescription" x:Uid="Onboarding_Copy_GatewayLocalDescription"
                                        Style="{StaticResource SetupRowDescriptionTextStyle}"
                                        Text="Install a private OpenClaw Gateway in WSL." />
                         </StackPanel>
@@ -84,9 +84,9 @@
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
                         <controls:SetupGlyphTile Glyph="&#xE71B;" />
                         <StackPanel Grid.Column="1" Spacing="2" Margin="0,12,16,12" VerticalAlignment="Center">
-                            <TextBlock x:Uid="Onboarding_Copy_GatewayExistingTitle" Text="Connect to an existing Gateway"
+                            <TextBlock x:Name="ConnectTitle" x:Uid="Onboarding_Copy_GatewayExistingTitle" Text="Connect to an existing Gateway"
                                        Style="{StaticResource SetupRowTitleTextStyle}" />
-                            <TextBlock x:Uid="Onboarding_Copy_GatewayExistingDescription"
+                            <TextBlock x:Name="ConnectDescription" x:Uid="Onboarding_Copy_GatewayExistingDescription"
                                        Style="{StaticResource SetupRowDescriptionTextStyle}"
                                        Text="Connect without installing a Gateway or Local AI on this PC." />
                         </StackPanel>
@@ -102,11 +102,11 @@
                         <controls:SetupGlyphTile x:Name="NativeIconBackground" Glyph="&#xE770;" />
                         <StackPanel Grid.Column="1" Spacing="2" Margin="0,12,16,12" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <TextBlock x:Uid="Onboarding_Native_Title" Text="Install a local native gateway"
+                                <TextBlock x:Name="NativeTitle" x:Uid="Onboarding_Native_Title" Text="Install a local native gateway"
                                            Style="{StaticResource SetupRowTitleTextStyle}" />
                                 <controls:RecommendedBadge x:Name="NativeRecommendedBadge" />
                             </StackPanel>
-                            <TextBlock x:Uid="Onboarding_Native_Description"
+                            <TextBlock x:Name="NativeDescription" x:Uid="Onboarding_Native_Description"
                                        Text="Install and set up an OpenClaw gateway on this device"
                                        Style="{StaticResource SetupRowDescriptionTextStyle}" />
                         </StackPanel>
@@ -143,7 +143,7 @@
                               Foreground="{ThemeResource SystemFillColorSuccessBrush}" />
                 </tk:SettingsCard.HeaderIcon>
                 <tk:SettingsCard.Header>
-                    <TextBlock x:Uid="Onboarding_Welcome_LocalAiAvailableBadge"
+                    <TextBlock x:Name="LocalAiAvailableHeader" x:Uid="Onboarding_Welcome_LocalAiAvailableBadge"
                                Text="Your PC supports Local AI" TextWrapping="Wrap"
                                Style="{StaticResource SetupRowTitleTextStyle}" />
                 </tk:SettingsCard.Header>
@@ -154,10 +154,10 @@
             </tk:SettingsCard>
             <InfoBar x:Name="ReadinessError" IsOpen="False" IsClosable="False" Severity="Error">
                 <InfoBar.ActionButton>
-                    <Button x:Uid="Onboarding_V2_Retry" Content="Try again" Click="Next_Click" />
+                    <Button x:Name="RetryButton" x:Uid="Onboarding_V2_Retry" Content="Try again" Click="Next_Click" />
                 </InfoBar.ActionButton>
             </InfoBar>
-            <HyperlinkButton x:Uid="Onboarding_V2_AlternativeRoutes" Content="Remote, local MCP or set up later"
+            <HyperlinkButton x:Name="AlternativesLink" x:Uid="Onboarding_V2_AlternativeRoutes" Content="Remote, local MCP or set up later"
                              Style="{StaticResource SetupLinkButtonStyle}" Click="Alternatives_Click" />
           </StackPanel>
         </ScrollViewer>

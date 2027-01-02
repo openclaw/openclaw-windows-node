@@ -677,15 +677,18 @@ public sealed partial class GatewayFixtureUiTests
             foreach (var expected in new[] { "Fixture Provider", "Pro", "37%", "Fixture quota warning" })
                 Assert.Contains(expected, provider, StringComparison.Ordinal);
             Assert.Equal("Fixture Empty", empty);
-            Assert.Contains(firstDate.ToString("D", CultureInfo.GetCultureInfo("en-US")), first, StringComparison.Ordinal);
+            // Usage dates follow the Windows regional format, independent of the UI
+            // language, so compare against this host's culture rather than en-US.
+            var dateFormat = CultureInfo.CurrentCulture;
+            Assert.Contains(firstDate.ToString("D", dateFormat), first, StringComparison.Ordinal);
             Assert.Contains("$0.75", first, StringComparison.Ordinal);
-            Assert.Contains(secondDate.ToString("D", CultureInfo.GetCultureInfo("en-US")), second, StringComparison.Ordinal);
+            Assert.Contains(secondDate.ToString("D", dateFormat), second, StringComparison.Ordinal);
             Assert.Contains("$0.50", second, StringComparison.Ordinal);
             foreach (var expected in new[] { "Fixture Provider", "Pro", "53%", "Fixture changed warning" })
                 Assert.Contains(expected, changedProvider, StringComparison.Ordinal);
-            Assert.Contains(firstDate.ToString("D", CultureInfo.GetCultureInfo("en-US")), changedDay, StringComparison.Ordinal);
+            Assert.Contains(firstDate.ToString("D", dateFormat), changedDay, StringComparison.Ordinal);
             Assert.Contains("$1.50", changedDay, StringComparison.Ordinal);
-            Assert.Contains(firstDate.ToString("D", CultureInfo.GetCultureInfo("en-US")), thirtyDayRow, StringComparison.Ordinal);
+            Assert.Contains(firstDate.ToString("D", dateFormat), thirtyDayRow, StringComparison.Ordinal);
             Assert.Contains("$2.50", thirtyDayRow, StringComparison.Ordinal);
             Assert.Equal(changedDay, sevenDayRow);
             File.WriteAllText(Path.Combine(run.ArtifactsDirectory, "usage-accessible-rows.json"),

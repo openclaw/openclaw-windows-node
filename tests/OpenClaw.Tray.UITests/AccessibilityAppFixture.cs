@@ -21,6 +21,12 @@ namespace OpenClaw.Tray.UITests;
 /// </summary>
 public sealed class AccessibilityAppFixture : IDisposable
 {
+    /// <summary>
+    /// Language the Companion process under test is launched in. The app exposes control
+    /// names in this language, so resource-based expectations must resolve in it too.
+    /// </summary>
+    internal const string LaunchLanguage = "en-US";
+
     private const int ShowMaximized = 3;
     private const int VirtualScreenLeft = 76;
     private const int VirtualScreenTop = 77;
@@ -482,7 +488,7 @@ public sealed class AccessibilityAppFixture : IDisposable
         ApplyProfileIsolation(startInfo.Environment, _dataDirectory, _mcpPort);
         startInfo.Environment["OPENCLAW_SKIP_UPDATE_CHECK"] = "1";
         startInfo.Environment["OPENCLAW_FORCE_ONBOARDING"] = "0";
-        startInfo.Environment["OPENCLAW_LANGUAGE"] = "en-US";
+        startInfo.Environment["OPENCLAW_LANGUAGE"] = LaunchLanguage;
         startInfo.Environment["OPENCLAW_ACCESSIBILITY_TEST_CHAT"] = _syntheticData ? "1" : "0";
         startInfo.Environment["OPENCLAW_ACCESSIBILITY_TEST_SESSIONS"] = _syntheticData ? "1" : "0";
         startInfo.Environment["OPENCLAW_ACCESSIBILITY_TEST_AGENT_IDENTITIES"] = _agentIdentities ? "1" : "0";

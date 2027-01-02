@@ -13,7 +13,7 @@
     </Page.Resources>
     <Grid Padding="{StaticResource SetupPagePadding}" RowDefinitions="Auto,*,Auto">
         <StackPanel Style="{StaticResource SetupHeroPanelStyle}">
-            <TextBlock x:Uid="Onboarding_V2_AlternativesTitle" Text="Choose another setup route" Style="{StaticResource SetupHeroTitleTextStyle}" />
+            <TextBlock x:Name="AlternativesTitle" x:Uid="Onboarding_V2_AlternativesTitle" Text="Choose another setup route" Style="{StaticResource SetupHeroTitleTextStyle}" />
         </StackPanel>
         <ScrollViewer Grid.Row="1" Margin="{StaticResource SetupBodyMargin}" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="8" Margin="{StaticResource SetupGutterMargin}">
@@ -40,7 +40,7 @@
             </StackPanel>
         </ScrollViewer>
         <controls:SetupFooterPanel Grid.Row="2" Style="{StaticResource SetupNavPanelStyle}">
-            <Button x:Uid="Onboarding_V2_Back" Content="Back" Style="{StaticResource SetupSecondaryButtonStyle}" Click="Back_Click" />
+            <Button x:Name="BackButton" x:Uid="Onboarding_V2_Back" Content="Back" Style="{StaticResource SetupSecondaryButtonStyle}" Click="Back_Click" />
         </controls:SetupFooterPanel>
     </Grid>
 </Page>

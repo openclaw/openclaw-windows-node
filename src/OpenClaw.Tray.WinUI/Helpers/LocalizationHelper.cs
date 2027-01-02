@@ -20,8 +20,14 @@ public static class LocalizationHelper
     private static int s_lookupFailureLimitLogged;
 
     /// <summary>
-    /// Force a specific language for testing (e.g. "zh-CN").
+    /// Force a specific language for <see cref="GetString(string)"/> lookups (e.g. "zh-CN").
     /// Invalidates cached strings and resource qualifiers.
+    /// This covers code-behind strings in every build. A non-empty app language replaces this
+    /// language on every lookup (MRT applies it after the context qualifiers), so a caller that
+    /// also calls <see cref="SetApplicationLanguageOverride"/> must pass the same language.
+    /// XAML x:Uid strings and the setup pages (their own <c>SetupLocalization</c> default resource
+    /// context) follow the app language instead, which <see cref="SetApplicationLanguageOverride"/>
+    /// changes for unpackaged hosts only.
     /// </summary>
     public static void SetLanguageOverride(string language)
     {
@@ -31,6 +37,35 @@ public static class LocalizationHelper
             _resourceManager = null;
             _context = null;
             s_strings.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Sets the app language XAML x:Uid strings resolve in, for an unpackaged host that owns
+    /// the process (the development language override).
+    /// With package identity the underlying property is Windows' per-app language preference,
+    /// which Windows persists and every launch of the package shares, so a packaged launch
+    /// leaves it to the user and this method declines to change it. The setup pages inherit the
+    /// same app language through their default resource context.
+    /// </summary>
+    public static void SetApplicationLanguageOverride(string language)
+    {
+        // The packaged preference outlives the launch that set it, so a development override
+        // must not write it. See docs/LOCALIZATION.md.
+        if (PackageHelper.IsPackaged)
+        {
+            Logger.Warn($"LocalizationHelper: Leaving the packaged app language unchanged; '{language}' applies to resource lookups only.");
+            return;
+        }
+
+        try
+        {
+            Microsoft.Windows.Globalization.ApplicationLanguages.PrimaryLanguageOverride = language;
+        }
+        // slopwatch-ignore: SW003 A host without the Windows App SDK runtime keeps the qualifier-only path instead of failing startup.
+        catch (Exception ex)
+        {
+            Logger.Warn($"LocalizationHelper: Could not set the app language override '{language}': {ex.Message}");
         }
     }
 

@@ -177,6 +177,8 @@ public sealed partial class SetupWindow : Window
         _collectLogs = collectLogs;
         _startAtLocalAiRecoveryReview = startAtLocalAiRecoveryReview;
         InitializeComponent();
+        Title = SetupLocalization.GetString("Onboarding_V2_WindowTitle.Text");
+        SetupTitleText.Text = Title;
         _windowSizing = new(this, RootFrame);
         LoadingOverlay.Bind(_loadingProgress);
         LoadingOverlay.IsEmbedded = true;
