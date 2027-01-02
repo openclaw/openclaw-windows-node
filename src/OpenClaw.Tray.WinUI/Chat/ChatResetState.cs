@@ -379,15 +379,6 @@ internal sealed class ChatResetState
                 false,
                 null);
         }
-        // A run that fails before it starts sends only its end. Let that end through, and keep waiting for
-        // the next start. After Stop and a new send, a late end of the stopped run must not end the new turn.
-        if (ChatEventMapper.IsTerminalRunEvent(evt) &&
-            _pendingLocalSubmissions.GetValueOrDefault(threadId) is not { Count: > 1 } &&
-            _acceptedRunIds.TryGetValue(threadId, out var accepted) && accepted.Count == 1 &&
-            accepted.Remove(evt.RunId))
-        {
-            return new(false, false, null);
-        }
         if (IsAcceptedPostResetLifecycleStart(
                 threadId,
                 evt,

@@ -8319,9 +8319,14 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
 
     // Chat forgets an unconfirmed message 30 seconds after it was sent.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SessionResetCompletion_LateFailureOfAStoppedRunDoesNotEndTheNextTurn(bool sentOverThirtySecondsAgo)
+    [InlineData(false, "before next send")]
+    [InlineData(false, "before next is accepted")]
+    [InlineData(false, "after next is accepted")]
+    [InlineData(true, "before next send")]
+    [InlineData(true, "before next is accepted")]
+    [InlineData(true, "after next is accepted")]
+    public async Task SessionResetCompletion_LateFailureOfAStoppedRunDoesNotEndTheNextTurn(
+        bool sentOverThirtySecondsAgo, string lateFailure)
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
         await provider.LoadAsync();
@@ -8332,16 +8337,30 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         if (sentOverThirtySecondsAgo)
             AgePendingSubmission();
         bridge.SendResults.Enqueue(new ChatSendResult { RunId = "next-run", Status = "started" });
+        if (lateFailure == "before next send")
+            Fail("stopped-run", "late failure");
+        if (lateFailure == "before next is accepted")
+            bridge.SendBehavior = (_, _, _) => { Fail("stopped-run", "late failure"); return Task.CompletedTask; };
         await provider.SendMessageAsync("main", "second");
-
-        var error = MakeAgentEvent("lifecycle", """{"phase":"error","error":"late failure"}""", runId: "stopped-run");
-        error.Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        bridge.RaiseAgent(error);
+        if (lateFailure == "after next is accepted")
+            Fail("stopped-run", "late failure");
 
         var timeline = snapshots[^1].Timelines["main"];
         Assert.True(timeline.TurnActive);
         Assert.DoesNotContain(timeline.Entries, entry => entry.Text == "late failure");
+
+        Fail("next-run", "The model provider rejected the key.");
+        timeline = snapshots[^1].Timelines["main"];
+        Assert.False(timeline.TurnActive);
+        Assert.Equal("The model provider rejected the key.", timeline.Entries[^1].Text);
         await provider.DisposeAsync();
+
+        void Fail(string runId, string error)
+        {
+            var evt = MakeAgentEvent("lifecycle", JsonSerializer.Serialize(new { phase = "error", error }), runId: runId);
+            evt.Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            bridge.RaiseAgent(evt);
+        }
 
         void AgePendingSubmission()
         {
