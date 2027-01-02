@@ -4124,33 +4124,33 @@ public class GatewayConnectionManagerTests : IDisposable
         _registry.Save();
         _resolver.OperatorCredential = new GatewayCredential(
             "pending", false, CredentialResolver.SourceSharedGatewayToken);
-        var releaseSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var secondHoldsLock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<SetupCodeResult>? second = null;
+        var handlerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHandler = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _manager.BeforeSharedTokenAuthenticationLease = async () =>
+        {
+            handlerEntered.TrySetResult();
+            await releaseHandler.Task.ConfigureAwait(false);
+        };
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(2);
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://old.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: null,
+            callerDeadlineUtc: deadline);
         try
         {
-            var attempt = _manager.ConnectWithSharedTokenAsync(
-                "wss://old.example",
-                "rejected-token",
-                sshTunnel: null,
-                onGatewayCommitted: null,
-                callerDeadlineUtc: DateTimeOffset.UtcNow.AddSeconds(8));
             await WaitUntilAsync(() =>
                 _factory.CreatedClients.Count == 1 &&
                 _factory.CreatedClients[0].DialFirstCalls >= 1);
-            _manager.BeforeSharedTokenCandidatePublish = () =>
-            {
-                secondHoldsLock.TrySetResult();
-                releaseSecond.Task.GetAwaiter().GetResult();
-            };
-            second = Task.Run(() => _manager.ConnectWithSharedTokenAsync(
-                "wss://other.example",
-                "other-token",
-                sshTunnel: null,
-                onGatewayCommitted: null));
-            await secondHoldsLock.Task.WaitAsync(StepTimeout);
             _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
-            releaseSecond.TrySetResult();
+            await handlerEntered.Task.WaitAsync(StepTimeout);
+            var pastDeadline = deadline - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(250);
+            if (pastDeadline < TimeSpan.Zero)
+                pastDeadline = TimeSpan.Zero;
+            await Task.Delay(pastDeadline); // test-timing-exception: the authentication handler stays held until the caller deadline has passed
+            Assert.False(attempt.IsCompleted);
+            releaseHandler.TrySetResult();
             var result = await attempt.WaitAsync(StepTimeout);
             Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
             Assert.False(result.GatewayCommitted);
@@ -4159,15 +4159,8 @@ public class GatewayConnectionManagerTests : IDisposable
         }
         finally
         {
-            _manager.BeforeSharedTokenCandidatePublish = null;
-            releaseSecond.TrySetResult();
+            releaseHandler.TrySetResult();
         }
-
-        await WaitUntilAsync(() => _factory.CreatedClients.Count >= 2);
-        _factory.CreatedClients[^1].SimulateAuthFailed("gateway token mismatch");
-        await second!.WaitAsync(StepTimeout);
-        Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
-        Assert.Null(_registry.GetById("gw-a")?.SharedGatewayToken);
     }
 
     [Fact]

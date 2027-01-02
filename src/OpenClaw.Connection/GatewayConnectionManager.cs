@@ -1989,10 +1989,10 @@ public sealed class GatewayConnectionManager :
         SignalManualSwitch();
         try
         {
+        using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
         await _transitionSemaphore.WaitAsync();
         try
         {
-        using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
             if (_registry.GetById(gatewayId) == null)
             {
                 _logger.Warn($"[ConnMgr] Cannot switch gateway — record {gatewayId} not found");
@@ -2067,10 +2067,10 @@ public sealed class GatewayConnectionManager :
         if (!GatewayUrlHelper.IsValidGatewayUrl(gatewayUrl))
             return new SetupCodeResult(SetupCodeOutcome.InvalidUrl, "Invalid gateway URL");
 
+        using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
         await _transitionSemaphore.WaitAsync();
         try
         {
-            using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
             var existing = _registry.FindByUrl(gatewayUrl);
 
             // 4. Create or update gateway record
@@ -2180,7 +2180,8 @@ public sealed class GatewayConnectionManager :
             // Handshake observation keeps its own budget after the save.
             var timeout = SharedTokenHandshakeTimeout ?? ResolveSharedTokenHandshakeTimeout(
                 Environment.GetEnvironmentVariable(SharedTokenHandshakeTimeoutEnvironmentVariable));
-            IDisposable? lifecycleLease = null;
+            var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(cancellationToken)
+                .ConfigureAwait(false);
             var lifecycleLeaseDisposed = false;
             long sharedTokenAttemptEpoch = 0;
             var observedByThisAttempt = new HashSet<long>();
@@ -2189,8 +2190,6 @@ public sealed class GatewayConnectionManager :
             {
                 await _transitionSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
                 transitionLockHeld = true;
-                lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(cancellationToken)
-                    .ConfigureAwait(false);
                 var live = _registry.GetSnapshot();
                 var previous = live;
                 var inheritsUnadmitted = false;
@@ -2823,34 +2822,24 @@ public sealed class GatewayConnectionManager :
                         return true;
                     }
 
-                    if (deliverSavedBeforeDeadline && !RollsBackRecordedRejection())
+                    var handlerOutstanding = !admission.Task.IsCompleted &&
+                        TryGetInWindowAuthHandler(generation, observationStartedAt, timeout, out _);
+                    if (deliverSavedBeforeDeadline && !RollsBackRecordedRejection() && !handlerOutstanding)
                         return await FinishIfRemoved(new(SetupCodeOutcome.Success, GatewayCommitted: true)).ConfigureAwait(false);
-                    if ((switchPreempted || timedOut || cancelled) &&
+                    if ((switchPreempted || timedOut || cancelled || handlerOutstanding) &&
                         !admission.Task.IsCompleted &&
                         TryGetInWindowAuthHandler(generation, observationStartedAt, timeout, out var pendingHandler))
                     {
                         SharedTokenReceiptWaitStarted?.Invoke();
-                        _transitionSemaphore.Release();
-                        transitionLockHeld = false;
-                        var handlerBudget = callerDeadlineUtc is null
-                            ? Timeout.InfiniteTimeSpan
-                            : RemainingObservation();
+                        if (transitionLockHeld)
+                        {
+                            _transitionSemaphore.Release();
+                            transitionLockHeld = false;
+                        }
                         try
                         {
-                            if (pendingHandler is not null && handlerBudget == Timeout.InfiniteTimeSpan)
-                            {
+                            if (pendingHandler is not null)
                                 await pendingHandler.ConfigureAwait(false);
-                            }
-                            else if (pendingHandler is not null && handlerBudget > TimeSpan.Zero)
-                            {
-                                using var handlerCancel = new CancellationTokenSource();
-                                var handlerDelay = Task.Delay(handlerBudget, handlerCancel.Token);
-                                if (await Task.WhenAny(pendingHandler, handlerDelay).ConfigureAwait(false) == pendingHandler)
-                                {
-                                    handlerCancel.Cancel();
-                                    await pendingHandler.ConfigureAwait(false);
-                                }
-                            }
 
                             if (admission.Task.IsCompletedSuccessfully)
                                 outcome = await admission.Task.ConfigureAwait(false);
@@ -3020,9 +3009,12 @@ public sealed class GatewayConnectionManager :
 
                 if (lifecycleLeaseDisposed)
                 {
-                    lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(CancellationToken.None)
-                        .ConfigureAwait(false);
-                    lifecycleLeaseDisposed = false;
+                    var acquired = TryAcquireGatewayLifecycleLease();
+                    if (acquired is not null)
+                    {
+                        lifecycleLease = acquired;
+                        lifecycleLeaseDisposed = false;
+                    }
                 }
                 var restoredId = previous.ActiveId;
                 var restoredAllowsRuntime = restoredId is not null &&
