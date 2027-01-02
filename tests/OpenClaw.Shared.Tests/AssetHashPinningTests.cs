@@ -26,6 +26,7 @@ public class AssetHashPinningTests
             Assert.False(string.IsNullOrWhiteSpace(m.Sha256),
                 $"Whisper model '{m.Name}' is missing a pinned SHA-256 hash. Add one to AvailableModels.");
             Assert.Matches(Sha256Hex, m.Sha256!);
+            Assert.True(m.ApproximateSizeBytes > 0, $"Whisper model '{m.Name}' needs a download limit.");
         }
     }
 
@@ -38,6 +39,7 @@ public class AssetHashPinningTests
             Assert.False(string.IsNullOrWhiteSpace(v.Sha256),
                 $"Piper voice '{v.VoiceId}' is missing a pinned SHA-256 hash. Add one to AvailableVoices.");
             Assert.Matches(Sha256Hex, v.Sha256!);
+            Assert.True(v.ArchiveSizeBytes > 0, $"Piper voice '{v.VoiceId}' needs an archive limit.");
         }
     }
 

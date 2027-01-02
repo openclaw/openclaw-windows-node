@@ -24,18 +24,22 @@ internal static class BoundedProcessWait
         Process process,
         TimeSpan timeout,
         CancellationToken cancellationToken = default,
-        TaskScheduler? cleanupScheduler = null)
+        TaskScheduler? cleanupScheduler = null,
+        Action<Task>? observeExit = null)
     {
         ArgumentNullException.ThrowIfNull(process);
         Task killTask = Task.CompletedTask;
+        Task exitTask = Task.CompletedTask;
         try
         {
             if (timeout <= TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(timeout), "Timeout must be positive.");
 
+            exitTask = process.WaitForExitAsync(CancellationToken.None);
+            // A bounded return does not release files still owned by the child.
+            observeExit?.Invoke(exitTask);
             var stdoutTask = StartDrain(process, standardOutput: true);
             var stderrTask = StartDrain(process, standardOutput: false);
-            var exitTask = process.WaitForExitAsync(CancellationToken.None);
             var completionTask = Task.WhenAll(exitTask, stdoutTask, stderrTask);
             ObserveFault(completionTask);
 
@@ -76,9 +80,9 @@ internal static class BoundedProcessWait
         }
         finally
         {
-            // Both the waiter and the worker must release the process before
-            // disposal. Awaiting this here would make cancellation unbounded.
-            ObserveFault(DisposeAfterKillAsync(process, killTask));
+            // Disposing the handle early can lose exit notification after a
+            // bounded timeout. Keep this wait off the caller's path.
+            ObserveFault(DisposeAfterKillAsync(process, Task.WhenAll(killTask, exitTask)));
         }
     }
 
