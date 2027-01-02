@@ -1,6 +1,11 @@
 name: Hanselman review
 
 on:
+  pull_request:
+    paths:
+      - .github/workflows/hanselman-review.yml
+      - .github/scripts/hanselman-review*.cjs
+      - .agents/skills/hanselman-code-review/**
   workflow_dispatch:
     inputs:
       pr:
@@ -14,11 +19,34 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
+  check:
+    name: Hanselman skill and harness check
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Load the repository skill without credentials or inference
+        shell: pwsh
+        run: |
+          $env:REVIEW_DIR = Join-Path $env:RUNNER_TEMP (New-Guid)
+          npm install --prefix $env:REVIEW_DIR --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk@2.0.16
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test .github/scripts/hanselman-review.test.cjs
+
   review:
-    if: github.repository == 'openclaw/openclaw-windows-node' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pull-requests: write
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'openclaw/openclaw-windows-node' && github.ref == 'refs/heads/main'
     concurrency:
       group: hanselman-${{ inputs.pr }}
       cancel-in-progress: true
