@@ -14,6 +14,7 @@ internal sealed class ChatLifecycleState
 
     private readonly Dictionary<string, string> _activeRunIds = new();
     private readonly Dictionary<string, long> _activeRunStartSequences = new();
+    private readonly Dictionary<string, long> _activeRunStartedAtMs = new();
     private readonly Dictionary<string, string> _activeRunSessionIds = new();
     private readonly Dictionary<string, int> _pendingAbortCounts = new();
     private readonly HashSet<string> _abortedRunIds = new();
@@ -47,6 +48,11 @@ internal sealed class ChatLifecycleState
 
     internal bool IsTerminalRun(string threadId, string? runId) =>
         Terminal(threadId, runId) is not null;
+
+    internal bool ActiveRunStartedAfter(string threadId, long timestampMs) =>
+        timestampMs > 0 &&
+        _activeRunStartedAtMs.TryGetValue(threadId, out var startedAtMs) &&
+        startedAtMs > timestampMs;
 
     private TerminalRun? Terminal(string threadId, string? runId) =>
         runId is not null && _terminalRunIdsByThread.TryGetValue(threadId, out var runs)
@@ -191,13 +197,17 @@ internal sealed class ChatLifecycleState
             : 0;
     }
 
-    internal long StartRun(string threadId, string runId, string? sessionId = null)
+    internal long StartRun(string threadId, string runId, string? sessionId = null, long startedAtMs = 0)
     {
         _activeRunIds[threadId] = runId;
         if (string.IsNullOrEmpty(sessionId))
             _activeRunSessionIds.Remove(threadId);
         else
             _activeRunSessionIds[threadId] = sessionId;
+        if (startedAtMs > 0)
+            _activeRunStartedAtMs[threadId] = startedAtMs;
+        else
+            _activeRunStartedAtMs.Remove(threadId);
         var sequence = ++_lifecycleStartSequence;
         _activeRunStartSequences[threadId] = sequence;
         return sequence;
@@ -228,6 +238,7 @@ internal sealed class ChatLifecycleState
             _abortedRunIds.Remove(completedRunId);
         }
         _activeRunStartSequences.Remove(threadId);
+        _activeRunStartedAtMs.Remove(threadId);
         _activeRunSessionIds.Remove(threadId);
         _abortedThreads.Remove(threadId);
         return completedRunId;
@@ -237,6 +248,7 @@ internal sealed class ChatLifecycleState
     {
         _activeRunIds.Remove(threadId);
         _activeRunStartSequences.Remove(threadId);
+        _activeRunStartedAtMs.Remove(threadId);
         _activeRunSessionIds.Remove(threadId);
     }
 
@@ -293,6 +305,7 @@ internal sealed class ChatLifecycleState
         _terminalRunIdsByThread.Clear();
         _activeRunIds.Clear();
         _activeRunStartSequences.Clear();
+        _activeRunStartedAtMs.Clear();
         _activeRunSessionIds.Clear();
     }
 

@@ -123,7 +123,10 @@ internal sealed record ChatOpenedLifecycleTransition(
     AgentEventInfo Event,
     bool AllowRemoteTurn,
     string? DeferredAbortRunId,
-    int DeferredAbortCount);
+    int DeferredAbortCount,
+    string? CompletedRunId = null,
+    string? CompletionPhase = null,
+    ChatDataSnapshot? SettledSnapshot = null);
 
 internal sealed record ChatSendCommit(
     bool IsCurrent,

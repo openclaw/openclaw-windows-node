@@ -2098,7 +2098,10 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                     ProjectionContext(),
                     projection?.Attachments,
                     projection?.AttachmentCorrelationSignature ?? "",
-                    projection?.HasMediaEnvelope ?? false);
+                    projection?.HasMediaEnvelope ?? false,
+                    settledRunId: gate.OpenedLifecycle is { CompletionPhase: not null } settled
+                        ? settled.CompletedRunId
+                        : null);
                 if (reconciled.Snapshot is not null)
                     Publish(reconciled.Snapshot);
             }
@@ -2162,6 +2165,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var threadId = message.SessionKey;
         if (transition.SuppressNotification)
             message.SuppressNotification();
+        Logger.Info(
+            $"[ChatTrace] chat.message.applied thread='{threadId}' rendered={transition.Rendered} final={message.IsFinal}");
         if (!transition.Rendered)
         {
             if (transition.Snapshot is not null)
@@ -2218,16 +2223,24 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             evt,
             threadId,
             ProjectionContext());
+        var retainedTerminal = !terminal && transition.CompletionPhase is not null;
         if (!transition.Process)
         {
             if (transition.DroppedTerminalReason is { } droppedReason)
                 RecordDroppedTerminalEvent(droppedReason);
             if (transition.ReloadHistory)
                 _ = LoadHistoryAsync(threadId, force: true);
+            // The opening event can be rejected after the retained terminal settled.
+            HandleOpenedLifecycle(
+                threadId,
+                transition.OpenedLifecycle,
+                transition.RuntimeGeneration);
             return;
         }
 
         ObserveThroughput(threadId, evt, transition);
+        if (retainedTerminal)
+            _throughput.EndRun(threadId);
 
         HandleOpenedLifecycle(
             threadId,
@@ -2253,7 +2266,14 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             }
         }
         if (transition.FetchRemoteUser)
-            _ = FetchRemoteUserMessageAsync(threadId);
+        {
+            // A start that opened the reset gate may have settled its run from a retained terminal.
+            _ = FetchRemoteUserMessageAsync(
+                threadId,
+                settledRunId: transition.CompletionPhase is not null
+                    ? transition.CompletedRunId
+                    : null);
+        }
 
         ChatTelemetryTracker.PreparedTurnCompletion? completion = null;
         if (transition.CompletionPhase is { } phase)
@@ -2282,7 +2302,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
 
         if (transition.Suppressed)
         {
-            if (terminal)
+            if (terminal || retainedTerminal)
                 ScheduleQueuedSendDrain(threadId);
             return;
         }
@@ -2290,7 +2310,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         var mapped = transition.MappedEvent;
         if (mapped is null)
         {
-            if (terminal)
+            if (terminal || retainedTerminal)
                 ScheduleQueuedSendDrain(threadId);
             return;
         }
@@ -2299,7 +2319,7 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             _telemetry.ObserveInboundOutput(threadId, evt.RunId, outputKind);
         if (transition.ToolMetadata is { } toolMetadata)
             _metadataStore.CacheTool(toolMetadata);
-        if (terminal)
+        if (terminal || retainedTerminal)
             ScheduleQueuedSendDrain(threadId);
     }
 
@@ -2436,6 +2456,22 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             opened.DeferredAbortRunId,
             opened.DeferredAbortCount,
             runtimeGeneration);
+        if (opened.SettledSnapshot is not null)
+            Publish(opened.SettledSnapshot);
+        if (opened.CompletionPhase is not null)
+        {
+            _throughput.EndRun(threadId);
+            var completion = _telemetry.PrepareFinishByRunId(
+                opened.CompletedRunId,
+                opened.CompletionPhase == "error"
+                    ? ChatTelemetryOutcome.Failure
+                    : ChatTelemetryOutcome.Success,
+                opened.CompletionPhase == "error"
+                    ? ChatTurnTelemetryReason.LifecycleError
+                    : ChatTurnTelemetryReason.LifecycleEnd);
+            _telemetry.CompletePreparedTurn(completion);
+            ScheduleQueuedSendDrain(threadId);
+        }
     }
 
     private void RaiseKeylessEventDiagnosticOnce()
@@ -2530,7 +2566,10 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
         });
     }
 
-    private async Task FetchRemoteUserMessageAsync(string threadId, bool openResetGateOnSuccess = false)
+    private async Task FetchRemoteUserMessageAsync(
+        string threadId,
+        bool openResetGateOnSuccess = false,
+        string? settledRunId = null)
     {
         var telemetryReason = openResetGateOnSuccess
             ? ChatBackfillTelemetryReason.ResetReconciliation
@@ -2587,7 +2626,8 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
                 projection,
                 projectedAttachments,
                 openResetGateOnSuccess,
-                ProjectionContext());
+                ProjectionContext(),
+                settledRunId);
             if (transition is null)
                 return;
 #if OPENCLAW_TRAY_TESTS

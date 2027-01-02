@@ -39,6 +39,10 @@ internal sealed class ChatResetState
         _pendingLocalSubmissions = new();
     private readonly Dictionary<string, List<PendingLifecycleStart>>
         _pendingLifecycleStarts = new();
+    private readonly Dictionary<string, List<AgentEventInfo>>
+        _pendingTerminals = new(StringComparer.Ordinal);
+    private AgentEventInfo? _openedTerminal;
+    private string? _openedTerminalThread;
     private readonly Dictionary<string, AcceptedLifecycleFloor>
         _acceptedLifecycleFloors = new();
     private readonly HashSet<string> _remoteBackfillInFlight = new();
@@ -48,7 +52,8 @@ internal sealed class ChatResetState
 
     private readonly record struct PendingLifecycleStart(
         AgentEventInfo Event,
-        long Sequence);
+        long Sequence,
+        AgentEventInfo? Terminal = null);
 
     private sealed record PendingLocalSubmission(
         string Id,
@@ -66,7 +71,8 @@ internal sealed class ChatResetState
     private readonly record struct AcceptedLifecycleFloor(
         string RunId,
         long Generation,
-        long TimestampMs);
+        long TimestampMs,
+        bool Settled = false);
 
     internal long LifecycleStartSequence => _lifecycleStartSequence;
     internal bool IsAwaitingUserMessage(string threadId) =>
@@ -90,6 +96,12 @@ internal sealed class ChatResetState
         _localEchoSequences.Remove(threadId);
         _pendingLocalSubmissions.Remove(threadId);
         _pendingLifecycleStarts.Remove(threadId);
+        _pendingTerminals.Remove(threadId);
+        if (string.Equals(_openedTerminalThread, threadId, StringComparison.Ordinal))
+        {
+            _openedTerminal = null;
+            _openedTerminalThread = null;
+        }
         _acceptedLifecycleFloors.Remove(threadId);
         _remoteBackfillInFlight.Remove(threadId);
         _remoteUserSeen.Remove(threadId);
@@ -184,13 +196,20 @@ internal sealed class ChatResetState
             _pendingLocalSubmissions.Remove(threadId);
     }
 
-    internal void CompleteRun(string threadId, string? runId)
+    internal void CompleteRun(string threadId, string? runId, bool keepAcceptedFloor = false)
     {
         _pendingLocalSubmissions.Remove(threadId);
         if (!_acceptedLifecycleFloors.TryGetValue(
                 threadId,
                 out var floor))
         {
+            return;
+        }
+        if (keepAcceptedFloor)
+        {
+            // The settled run's trailing chat frames can still carry pre-reset timestamps.
+            if (string.Equals(floor.RunId, runId, StringComparison.Ordinal))
+                _acceptedLifecycleFloors[threadId] = floor with { Settled = true };
             return;
         }
         if (string.IsNullOrEmpty(runId) ||
@@ -229,7 +248,8 @@ internal sealed class ChatResetState
         long timestampMs,
         bool hasPendingLocalEcho,
         string? activeRunId = null,
-        string? runId = null)
+        string? runId = null,
+        bool useSettledFloor = false)
     {
         if (!string.IsNullOrWhiteSpace(runId) &&
             _ignoredRunIds.TryGetValue(threadId, out var ignoredRuns) &&
@@ -295,12 +315,19 @@ internal sealed class ChatResetState
         }
         if (!_awaitingUserMessage.Contains(threadId))
         {
+            var correlatedRunId = !string.IsNullOrWhiteSpace(runId) ? runId : activeRunId;
+            if (useSettledFloor &&
+                string.IsNullOrWhiteSpace(runId) &&
+                SettledFloorRunId(threadId) is { Length: > 0 } settledRun &&
+                IsTimestampAcceptedForRun(threadId, settledRun, timestampMs) &&
+                (string.IsNullOrEmpty(correlatedRunId) ||
+                 !IsTimestampAcceptedForRun(threadId, correlatedRunId, timestampMs)))
+            {
+                correlatedRunId = settledRun;
+            }
             var timestampAccepted = role == "user"
                 ? !IsPreResetTimestamp(threadId, timestampMs)
-                : IsTimestampAcceptedForRun(
-                    threadId,
-                    string.IsNullOrWhiteSpace(runId) ? activeRunId : runId,
-                    timestampMs);
+                : IsTimestampAcceptedForRun(threadId, correlatedRunId, timestampMs);
             return new(
                 !timestampAccepted,
                 null,
@@ -341,6 +368,11 @@ internal sealed class ChatResetState
         }
         return new(true, null, false, null);
     }
+
+    internal Func<string, bool>? IsRunRetired { get; set; }
+
+    private bool IsRetiredRun(string? runId) =>
+        runId is { Length: > 0 } && IsRunRetired?.Invoke(runId) == true;
 
     internal ChatResetAgentGate EvaluateAgentEvent(
         AgentEventInfo evt,
@@ -384,6 +416,9 @@ internal sealed class ChatResetState
                 evt,
                 _lifecycleStartSequence + 1))
         {
+            if (IsRetiredRun(evt.RunId))
+                return new(true, false, null);
+            StageOpenedTerminal(threadId, TerminalForRun(threadId, evt.RunId));
             OpenGate(threadId, evt);
             return new(false, false, evt);
         }
@@ -396,12 +431,18 @@ internal sealed class ChatResetState
             {
                 BufferLifecycleStart(threadId, evt);
             }
+            else if (ChatEventMapper.IsTerminalRunEvent(evt))
+            {
+                RememberResetTerminal(threadId, evt);
+            }
             Logger.Debug(
                 $"[ResetGate] Pre-cutoff agent event thread='{threadId}' stream='{evt.Stream}' runPresent={!string.IsNullOrEmpty(evt.RunId)} localProof={hasLocalProof} buffered={IsResetLifecycleCandidate(evt) && hasLocalProof} timestampDeltaMs={TimestampDeltaFromCutoff(threadId, eventTimestamp)}");
             return new(true, false, null);
         }
         if (IsResetLifecycleCandidate(evt))
             BufferLifecycleStart(threadId, evt);
+        else if (ChatEventMapper.IsTerminalRunEvent(evt))
+            RememberResetTerminal(threadId, evt);
         return new(true, false, null);
     }
 
@@ -487,6 +528,12 @@ internal sealed class ChatResetState
             string.Equals(floor.RunId, runId, StringComparison.Ordinal) &&
             eventTimestampMs >= floor.TimestampMs;
     }
+
+    // A settled run is no longer active. Only an assistant final may borrow this floor.
+    internal string? SettledFloorRunId(string threadId) =>
+        _acceptedLifecycleFloors.TryGetValue(threadId, out var floor) && floor.Settled
+            ? floor.RunId
+            : null;
 
     private void LowerAcceptedLifecycleFloor(
         string threadId,
@@ -680,7 +727,8 @@ internal sealed class ChatResetState
         }
         pending.Add(new PendingLifecycleStart(
             evt,
-            ++_lifecycleStartSequence));
+            ++_lifecycleStartSequence,
+            TerminalForRun(threadId, evt.RunId)));
         if (pending.Count > 8)
             pending.RemoveRange(0, pending.Count - 8);
     }
@@ -708,6 +756,7 @@ internal sealed class ChatResetState
                     var candidate = pending[index];
                     if (candidate.Sequence > localSubmission.StartSequence &&
                         !string.IsNullOrEmpty(candidate.Event.RunId) &&
+                        !IsRetiredRun(candidate.Event.RunId) &&
                         acceptedRuns.Contains(candidate.Event.RunId))
                     {
                         selectedIndex = index;
@@ -721,7 +770,8 @@ internal sealed class ChatResetState
                 for (var index = pending.Count - 1; index >= 0; index--)
                 {
                     if (pending[index].Sequence >
-                        localSubmission.StartSequence)
+                        localSubmission.StartSequence &&
+                        !IsRetiredRun(pending[index].Event.RunId))
                     {
                         selectedIndex = index;
                         break;
@@ -734,6 +784,7 @@ internal sealed class ChatResetState
 
             var selected = pending[selectedIndex];
             pending.RemoveAt(selectedIndex);
+            StageOpenedTerminal(threadId, selected.Terminal);
             OpenGate(
                 threadId,
                 selected.Event,
@@ -744,6 +795,8 @@ internal sealed class ChatResetState
         for (var index = 0; index < pending.Count; index++)
         {
             var start = pending[index];
+            if (IsRetiredRun(start.Event.RunId))
+                continue;
             if (acceptedRunId is not null)
             {
                 if (!string.Equals(
@@ -762,6 +815,7 @@ internal sealed class ChatResetState
                 continue;
             }
             pending.RemoveAt(index);
+            StageOpenedTerminal(threadId, start.Terminal);
             OpenGate(
                 threadId,
                 start.Event,
@@ -820,6 +874,7 @@ internal sealed class ChatResetState
         _localSendWithoutRunStartSequences.Remove(threadId);
         _localEchoSequences.Remove(threadId);
         _pendingLifecycleStarts.Remove(threadId);
+        _pendingTerminals.Remove(threadId);
         if (acceptedEchoTimestampMs is null)
         {
             acceptedEchoTimestampMs =
@@ -854,6 +909,80 @@ internal sealed class ChatResetState
             if (accepted.Count == 0)
                 _acceptedRunIds.Remove(threadId);
         }
+    }
+
+    internal AgentEventInfo? TakeOpenedTerminal(string threadId, string? runId)
+    {
+        if (!string.Equals(_openedTerminalThread, threadId, StringComparison.Ordinal))
+            return null;
+        var terminal = _openedTerminal;
+        _openedTerminal = null;
+        _openedTerminalThread = null;
+        // Only the run that opened the gate may settle; anything else is stale.
+        return !string.IsNullOrEmpty(runId) &&
+               string.Equals(terminal?.RunId, runId, StringComparison.Ordinal)
+            ? terminal
+            : null;
+    }
+
+    private void RememberResetTerminal(string threadId, AgentEventInfo evt)
+    {
+        if (string.IsNullOrEmpty(evt.RunId))
+            return;
+        if (!_pendingTerminals.TryGetValue(threadId, out var terminals))
+        {
+            terminals = [];
+            _pendingTerminals[threadId] = terminals;
+        }
+        // Like a live run, the first terminal settles it and later ones are ignored.
+        if (terminals.Exists(item =>
+                string.Equals(item.RunId, evt.RunId, StringComparison.Ordinal)))
+        {
+            return;
+        }
+        terminals.Add(evt);
+        if (terminals.Count > 8)
+            terminals.RemoveRange(0, terminals.Count - 8);
+        if (!_pendingLifecycleStarts.TryGetValue(threadId, out var pending))
+            return;
+        for (var index = 0; index < pending.Count; index++)
+        {
+            if (pending[index].Terminal is not null ||
+                !string.Equals(
+                    pending[index].Event.RunId,
+                    evt.RunId,
+                    StringComparison.Ordinal))
+            {
+                continue;
+            }
+            pending[index] = pending[index] with { Terminal = evt };
+        }
+    }
+
+    private AgentEventInfo? TerminalForRun(string threadId, string? runId)
+    {
+        if (string.IsNullOrEmpty(runId) ||
+            !_pendingTerminals.TryGetValue(threadId, out var terminals))
+        {
+            return null;
+        }
+        return terminals.Find(item =>
+            string.Equals(item.RunId, runId, StringComparison.Ordinal));
+    }
+
+    private void StageOpenedTerminal(string threadId, AgentEventInfo? terminal)
+    {
+        if (terminal is null)
+        {
+            if (string.Equals(_openedTerminalThread, threadId, StringComparison.Ordinal))
+            {
+                _openedTerminal = null;
+                _openedTerminalThread = null;
+            }
+            return;
+        }
+        _openedTerminal = terminal;
+        _openedTerminalThread = threadId;
     }
 
     private static bool IsResetLifecycleCandidate(

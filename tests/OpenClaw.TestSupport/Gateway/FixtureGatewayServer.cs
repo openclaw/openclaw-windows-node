@@ -403,6 +403,26 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
         }
     }
 
+    public string[] ChatRunIds(string sessionKey) => _scenario.ChatRunIds(sessionKey);
+
+    public Task PublishChatUserAsync(string sessionKey, string text, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        return PublishEventAsync(new
+        {
+            type = "event",
+            @event = "chat",
+            payload = new
+            {
+                sessionKey,
+                state = "final",
+                ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                message = new { role = "user", content = new[] { new { type = "text", text } } }
+            }
+        }, cancellationToken);
+    }
+
     public Task PublishChatRunEventAsync(string sessionKey, string runId, string stream, object data,
         CancellationToken cancellationToken = default) =>
         PublishChatRunEventAsync("agent", sessionKey, runId, stream, data, cancellationToken);
@@ -458,6 +478,94 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             type = "event", @event = "chat",
             payload = new { sessionKey, runId, state = "final", message = new { role = "assistant", content = text } }
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Publishes one agent frame at a caller-chosen timestamp. The run does not have to be a chat.send receipt.
+    /// </summary>
+    public Task PublishTimestampedAgentAsync(string sessionKey, string runId, string stream, object data,
+        long timestampMs, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(runId);
+        if (stream is not ("lifecycle" or "assistant" or "tool" or "item"))
+            throw new ArgumentException("Expected a lifecycle, assistant, tool or item stream.", nameof(stream));
+        ArgumentNullException.ThrowIfNull(data);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timestampMs);
+        return PublishEventAsync(new
+        {
+            type = "event", @event = "agent",
+            payload = new
+            {
+                sessionKey, runId, stream, data,
+                seq = Interlocked.Increment(ref _chatEventSequence),
+                ts = timestampMs
+            }
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Publishes one chat frame at a caller-chosen timestamp. A null run id omits the field.
+    /// </summary>
+    public Task PublishTimestampedChatAsync(string sessionKey, string role, string text, string state,
+        long timestampMs, string? runId = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        if (state is not ("final" or "error" or "aborted" or "delta"))
+            throw new ArgumentException("Expected a chat state.", nameof(state));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timestampMs);
+        var payload = new Dictionary<string, object?>
+        {
+            ["sessionKey"] = sessionKey,
+            ["state"] = state,
+            ["ts"] = timestampMs,
+            ["message"] = new Dictionary<string, object?>
+            {
+                ["role"] = role,
+                ["content"] = role == "assistant" ? text : (object)new[] { new { type = "text", text } }
+            }
+        };
+        if (!string.IsNullOrWhiteSpace(runId))
+            payload["runId"] = runId;
+        return PublishEventAsync(new { type = "event", @event = "chat", payload }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Publishes a session.message whose run id is only in message metadata.
+    /// </summary>
+    public Task PublishTimestampedTranscriptAsync(string sessionKey, string role, string text, long timestampMs,
+        string persistedRunId, string sessionId, string? messageId = null, int? messageSeq = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        ArgumentException.ThrowIfNullOrWhiteSpace(persistedRunId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timestampMs);
+        var metadata = new Dictionary<string, object?> { ["runId"] = persistedRunId };
+        if (!string.IsNullOrWhiteSpace(messageId))
+            metadata["id"] = messageId;
+        if (messageSeq is not null)
+            metadata["seq"] = messageSeq;
+        var message = new Dictionary<string, object?>
+        {
+            ["role"] = role,
+            ["content"] = role == "assistant" ? text : (object)new[] { new { type = "text", text } },
+            ["__openclaw"] = metadata
+        };
+        var payload = new Dictionary<string, object?>
+        {
+            ["sessionKey"] = sessionKey,
+            ["ts"] = timestampMs,
+            ["sessionId"] = sessionId,
+            ["message"] = message
+        };
+        if (role != "assistant")
+            payload["state"] = "final";
+        return PublishEventAsync(new { type = "event", @event = "session.message", payload }, cancellationToken);
     }
 
     /// <summary>Publishes the producer's optional terminal content and authoritative display-tail override.</summary>

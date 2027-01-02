@@ -30,6 +30,7 @@ internal sealed class ChatConversationState
     {
         _status = status;
         _presentation = new ChatPresentationState(lastChatState, seedModels);
+        _reset.IsRunRetired = runId => _lifecycle.IsRetiredCancelledRun(runId);
     }
 
     internal bool IsResponseSuppressed
@@ -553,7 +554,7 @@ internal sealed class ChatConversationState
                 return null;
             }
 
-            _lifecycle.StartRun(threadId, runId, _history.ResolveSessionId(threadId));
+            _lifecycle.StartRun(threadId, runId, _history.ResolveSessionId(threadId), startedAtMs ?? 0);
             ApplyEventLocked(threadId, new ChatThinkingEvent("", runId), BuildLiveMetaLocked(threadId, startedAtMs));
             if (startedAtMs is > 0 and <= 253402300799999)
             {
@@ -1451,7 +1452,7 @@ internal sealed class ChatConversationState
                 {
                     bindAcceptedRun = true;
                     _queue.TrackRun(threadId, acceptedRunId!, request.Id);
-                    AddResetAcceptedRunIdLocked(threadId, acceptedRunId!);
+                    AddResetAcceptedRunIdLocked(threadId, acceptedRunId!, context);
                     if (PromoteQueuedMessageLocked(threadId, request.Id))
                         acceptedSnapshot = BuildSnapshotLocked(context);
                     else
@@ -1477,7 +1478,8 @@ internal sealed class ChatConversationState
                         openedLifecycle =
                             AddResetAcceptedRunIdLocked(
                                 threadId,
-                                acceptedRunId);
+                                acceptedRunId,
+                                context);
                     }
                     requeuedSnapshot = BuildSnapshotLocked(context);
                     scheduleQueueDrain = true;
@@ -1495,7 +1497,8 @@ internal sealed class ChatConversationState
                 openedLifecycle =
                     AddResetAcceptedRunIdLocked(
                         threadId,
-                        acceptedRunId);
+                        acceptedRunId,
+                        context);
                 var runAlreadyStarted =
                     _lifecycle.HasRunStartedAfter(
                         threadId,
@@ -1527,9 +1530,13 @@ internal sealed class ChatConversationState
                             dispatch.ResetVersion,
                             dispatch.StartedLifecycleSequence,
                             request.Id),
-                        allowRemoteTurn: false);
-                if (PromoteQueuedMessageLocked(threadId, request.Id))
+                        allowRemoteTurn: false,
+                        context);
+                var completedRunId = openedLifecycle?.CompletedRunId;
+                if (PromoteQueuedMessageLocked(threadId, request.Id, completedRunId: completedRunId))
                     acceptedSnapshot = BuildSnapshotLocked(context);
+                if (completedRunId is not null)
+                    scheduleQueueDrain = true;
             }
             else if (PromoteQueuedMessageLocked(threadId, request.Id))
             {
@@ -2353,6 +2360,12 @@ internal sealed class ChatConversationState
             _lifecycle.TryGetActiveRun(
                 threadId,
                 out var activeRunId);
+            var savedReplyRunId = role == "assistant"
+                ? SavedReplyForCurrentSessionLocked(threadId, message)
+                : null;
+            var admissionRunId = message.RunId is { Length: > 0 }
+                ? message.RunId
+                : savedReplyRunId;
             if (role == "assistant" && !message.IsTerminal &&
                 (IsTerminalRunDuringNewerTurnLocked(threadId, message.RunId) ||
                  !message.IsTranscriptSnapshot && _lifecycle.HasChatTerminal(threadId, message.RunId)))
@@ -2370,13 +2383,16 @@ internal sealed class ChatConversationState
                         attachmentCorrelationSignature,
                         hasMediaEnvelope),
                     activeRunId,
-                    message.RunId);
+                    admissionRunId,
+                    useSettledFloor: role == "assistant" &&
+                        (message.IsFinal || savedReplyRunId is not null));
             var openedLifecycle =
                 ApplyBufferedLifecycleOpenLocked(
                     threadId,
                     resetGate.OpenedLifecycleStart,
                     allowRemoteTurn:
-                        resetGate.ConsumeEchoText is null);
+                        resetGate.ConsumeEchoText is null,
+                    context);
             if (resetGate.Drop)
             {
                 ChatDataSnapshot? snapshot = null;
@@ -2400,7 +2416,8 @@ internal sealed class ChatConversationState
                     if (ReconcileQueuedMessageEchoLocked(
                             threadId,
                             queuedMessageId,
-                            confirmed))
+                            confirmed,
+                            openedLifecycle?.CompletedRunId))
                     {
                         snapshot = BuildSnapshotLocked(context);
                     }
@@ -2474,7 +2491,8 @@ internal sealed class ChatConversationState
         ChatProjectionContext context,
         IReadOnlyList<ChatAttachmentPresentation>? attachments = null,
         string attachmentCorrelationSignature = "",
-        bool hasMediaEnvelope = false)
+        bool hasMediaEnvelope = false,
+        string? settledRunId = null)
     {
         var threadId = message.SessionKey!;
         lock (_gate)
@@ -2499,14 +2517,69 @@ internal sealed class ChatConversationState
                 return new(true, BuildSnapshotLocked(context));
             }
 
+            var turnWasActive = GetOrCreateTimelineLocked(threadId).TurnActive;
             var remoteSnapshot = ApplyProjectedRemoteUserMessageLocked(
                 threadId,
                 userText,
                 attachmentCorrelationSignature,
                 metadata,
                 context);
+            if (EndTurnReopenedBySettledRemoteUserLocked(
+                    threadId,
+                    turnWasActive,
+                    settledRunId,
+                    ProducerRunId(message)))
+            {
+                remoteSnapshot = BuildSnapshotLocked(context);
+            }
             return new(false, remoteSnapshot);
         }
+    }
+
+    private static string? ProducerRunId(ChatMessageInfo message) =>
+        message.RunId is { Length: > 0 } runId ? runId : message.Presentation?.RunId;
+
+    private string? SavedReplyForCurrentSessionLocked(string threadId, ChatMessageInfo message)
+    {
+        if (SavedReplyRunId(message) is not { Length: > 0 } runId)
+            return null;
+        var currentSessionId = _history.ResolveSessionId(threadId);
+        if (message.TranscriptSessionId is { Length: > 0 } sessionId)
+        {
+            if (currentSessionId is { Length: > 0 } &&
+                !string.Equals(sessionId, currentSessionId, StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+        else if (currentSessionId is { Length: > 0 })
+        {
+            return null;
+        }
+        return runId;
+    }
+
+    // A remote user row can arrive after the reset gate already settled its run.
+    // Close that reopened turn only when the row names the settled run. A missing
+    // id can belong to a newer prompt, and a lifecycle end for the old run must
+    // not finish that newer turn.
+    private bool EndTurnReopenedBySettledRemoteUserLocked(
+        string threadId,
+        bool turnWasActive,
+        string? settledRunId,
+        string? userRunId)
+    {
+        if (string.IsNullOrEmpty(settledRunId) ||
+            string.IsNullOrEmpty(userRunId) ||
+            !string.Equals(userRunId, settledRunId, StringComparison.Ordinal) ||
+            turnWasActive ||
+            _lifecycle.HasActiveRun(threadId) ||
+            !GetOrCreateTimelineLocked(threadId).TurnActive)
+        {
+            return false;
+        }
+        ApplyEventLocked(threadId, new ChatTurnEndEvent(), metadata: null);
+        return true;
     }
 
     // Applies an incoming user message from another client (not a local
@@ -2742,11 +2815,59 @@ internal sealed class ChatConversationState
                 previousTerminal != terminalState)
                 return new(false, true, null, activeRunId, null, false);
             var completesTurn = isTerminal && previousTerminal is null;
-            var backgroundFinal = isTerminal && !string.IsNullOrWhiteSpace(message.RunId) &&
-                (activeRunId is not null && !string.Equals(activeRunId, message.RunId, StringComparison.Ordinal) ||
-                 IsTerminalRunDuringNewerTurnLocked(threadId, message.RunId));
-            if (isTerminal && !string.IsNullOrWhiteSpace(message.RunId) &&
+            var attributedRunId = message.RunId is { Length: > 0 } envelopeRunId
+                ? envelopeRunId
+                : SavedReplyForCurrentSessionLocked(threadId, message);
+            var backgroundFinal = isTerminal && !string.IsNullOrWhiteSpace(attributedRunId) &&
+                (activeRunId is not null && !string.Equals(activeRunId, attributedRunId, StringComparison.Ordinal) ||
+                 IsTerminalRunDuringNewerTurnLocked(threadId, attributedRunId));
+            // A hello final can arrive after the queued follow-up starts. Its timestamp
+            // is still before that run, so it must not clear the follow-up.
+            if (!backgroundFinal &&
+                isTerminal &&
+                string.IsNullOrWhiteSpace(attributedRunId) &&
+                activeRunId is not null &&
+                GetOrCreateTimelineLocked(threadId).TurnActive &&
+                message.Ts is long lateTimestamp &&
+                _lifecycle.ActiveRunStartedAfter(threadId, lateTimestamp) &&
+                _reset.SettledFloorRunId(threadId) is { Length: > 0 } settledRun &&
+                !string.Equals(settledRun, activeRunId, StringComparison.Ordinal) &&
+                _lifecycle.IsTerminalRun(threadId, settledRun))
+            {
+                backgroundFinal = true;
+                attributedRunId = settledRun;
+            }
+            // A trailing reply with no run id can still name the settled run by its
+            // timestamp floor. It must not settle a newer turn that has no lifecycle
+            // start yet. Keep the text and leave that turn active.
+            if (!backgroundFinal &&
+                isTerminal &&
+                string.IsNullOrWhiteSpace(message.RunId) &&
+                activeRunId is null &&
+                GetOrCreateTimelineLocked(threadId) is { TurnActive: true } openTurn &&
+                message.Ts is long finalTimestamp &&
+                _reset.SettledFloorRunId(threadId) is { Length: > 0 } settledBeforeStart &&
+                _lifecycle.IsTerminalRun(threadId, settledBeforeStart) &&
+                (_reset.IsPreResetTimestamp(threadId, finalTimestamp) ||
+                 openTurn.TurnStartedAt is { } followUpStarted &&
+                 finalTimestamp < followUpStarted.ToUnixTimeMilliseconds()))
+            {
+                backgroundFinal = true;
+                attributedRunId = settledBeforeStart;
+            }
+            if (!backgroundFinal &&
+                message.IsTranscriptSnapshot &&
+                !message.IsFinal &&
+                attributedRunId is { Length: > 0 } savedRun &&
+                IsTerminalRunDuringNewerTurnLocked(threadId, savedRun) &&
+                (assistantText.Length > 0 || assistantContent is not null ||
+                 message.ContentParts.Any(part => part.Kind is ChatMessageContentPartKind.Tool or ChatMessageContentPartKind.Reasoning)))
+            {
+                backgroundFinal = true;
+            }
+            if (isTerminal && !string.IsNullOrWhiteSpace(attributedRunId) &&
                 IsTerminalAssistantRetransmitLocked(message, assistantText, assistantContent,
+                    attributedRunId,
                     includeCompleted: previousTerminal is not null))
                 return new(false, true, null, activeRunId, null, false);
             // Identityless media-only frames bypass text classification after
@@ -2811,10 +2932,29 @@ internal sealed class ChatConversationState
             }
             if (backgroundFinal)
             {
-                if (!message.IsFinal || assistantText.Length == 0 && assistantContent is null)
+                if (assistantText.Length == 0 && assistantContent is null)
                     return new(false, true, null, activeRunId, null, false);
-                metadata = metadata with { BackgroundFinalRunId = message.RunId };
-                ApplyEventLocked(threadId, new ChatBackgroundFinalEvent(assistantText), metadata);
+                if (!message.IsFinal && !message.IsTranscriptSnapshot)
+                    return new(false, true, null, activeRunId, null, false);
+                if (assistantText.Length > 0 &&
+                    TranscriptReplyAlreadyVisibleLocked(
+                        threadId, attributedRunId, assistantText, assistantContent, message))
+                    return new(false, true, BuildSnapshotLocked(context), activeRunId, null, false);
+                metadata = metadata with { BackgroundFinalRunId = attributedRunId };
+                if (message.ContentParts.Any(part =>
+                        part.Kind is ChatMessageContentPartKind.Tool or ChatMessageContentPartKind.Reasoning))
+                {
+                    ApplySettledRowsBeforeFrontierLocked(threadId, () =>
+                    {
+                        if (assistantText.Length > 0)
+                            ApplyEventLocked(threadId, new ChatBackgroundFinalEvent(assistantText), metadata);
+                        ApplySettledTranscriptRowsLocked(message, metadata);
+                    });
+                }
+                else
+                {
+                    ApplyEventLocked(threadId, new ChatBackgroundFinalEvent(assistantText), metadata);
+                }
                 return new(false, true, BuildSnapshotLocked(context), activeRunId, null, false);
             }
 
@@ -2879,6 +3019,76 @@ internal sealed class ChatConversationState
             entry.Tone == ChatTone.Error &&
             string.Equals(entry.Text, shown, StringComparison.Ordinal) &&
             metadata.GetValueOrDefault(entry.Id)?.LiveRunId == runId);
+    }
+
+    private void ApplySettledRowsBeforeFrontierLocked(string threadId, Action apply)
+    {
+        var before = GetOrCreateTimelineLocked(threadId);
+        var knownIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in before.Entries)
+            knownIds.Add(entry.Id);
+        _timelines[threadId] = before with { ActiveAssistantId = null };
+        apply();
+        var after = GetOrCreateTimelineLocked(threadId);
+        var kept = after.Entries.RemoveAll(entry => !knownIds.Contains(entry.Id));
+        var added = after.Entries.RemoveAll(entry => knownIds.Contains(entry.Id));
+        var insertAt = before.ActiveAssistantId is { } parkedId
+            ? kept.FindIndex(entry => entry.Id == parkedId)
+            : -1;
+        _timelines[threadId] = after with
+        {
+            Entries = insertAt >= 0 ? kept.InsertRange(insertAt, added) : after.Entries,
+            ActiveAssistantId = before.ActiveAssistantId,
+            ActiveReasoningId = before.ActiveReasoningId,
+            ReasoningStream = before.ReasoningStream,
+            ActiveToolCallId = before.ActiveToolCallId,
+            ActiveToolCalls = before.ActiveToolCalls,
+            PendingToolPresentations = before.PendingToolPresentations,
+            PendingToolOutcomes = before.PendingToolOutcomes,
+            TerminalToolCorrelations = before.TerminalToolCorrelations,
+            ToolLegacyTurn = before.ToolLegacyTurn,
+            TurnActive = before.TurnActive,
+            TurnStartedAt = before.TurnStartedAt,
+            TurnEndedAt = before.TurnEndedAt,
+            TurnGeneration = before.TurnGeneration,
+            ReconcilableAssistantId = before.ReconcilableAssistantId,
+            ProgressText = before.ProgressText,
+            ProgressRetryAtMs = before.ProgressRetryAtMs,
+            RunUsage = before.RunUsage,
+        };
+    }
+
+    private void ApplySettledTranscriptRowsLocked(ChatMessageInfo message, ChatEntryMetadata metadata)
+    {
+        var threadId = message.SessionKey;
+        foreach (var part in ChatHistoryReplayProjection.Project([message]).OrderBy(part => part.IsReasoning))
+        {
+            if (part.IsReasoning && part.Text.Length > 0)
+            {
+                ApplyEventLocked(threadId,
+                    new ChatReasoningEvent(
+                        ChatContentFormatting.TruncateForChatEntry(part.Text),
+                        part.Presentation,
+                        AttachToAssistant: true,
+                        ActivatesTurn: false),
+                    metadata with { Presentation = part.Presentation });
+                ApplyEventLocked(threadId, new ChatReasoningEndEvent(), null);
+                continue;
+            }
+            foreach (var tool in part.ToolContent)
+            {
+                foreach (var toolEvent in ChatEventMapper.MapContentTool(
+                    tool,
+                    message.Presentation.RunId ?? message.RunId ?? metadata.TranscriptRunId,
+                    _history.ResolveSessionId(threadId)))
+                {
+                    ApplyEventLocked(
+                        threadId,
+                        ChatContentFormatting.TruncateChatEvent(toolEvent),
+                        metadata with { Presentation = part.Presentation });
+                }
+            }
+        }
     }
 
     private void ApplyAssistantContentLocked(
@@ -2968,10 +3178,62 @@ internal sealed class ChatConversationState
         }
     }
 
+    private bool TranscriptReplyAlreadyVisibleLocked(
+        string threadId,
+        string? runId,
+        string text,
+        ChatAssistantContentPresentation? content,
+        ChatMessageInfo message)
+    {
+        if (string.IsNullOrEmpty(runId) ||
+            !_timelines.TryGetValue(threadId, out var timeline) ||
+            !_entryMeta.TryGetValue(threadId, out var metadata))
+            return false;
+        foreach (var entry in timeline.Entries)
+        {
+            if (entry.Kind != ChatTimelineItemKind.Assistant ||
+                entry.Text != text ||
+                !metadata.TryGetValue(entry.Id, out var existing) ||
+                (existing.TranscriptRunId != runId && existing.BackgroundFinalRunId != runId) ||
+                !SameReplyIdentity(existing, message) ||
+                !ChatAssistantContentProjector.HasSameMedia(existing.AssistantContent, content))
+            {
+                continue;
+            }
+            if (string.IsNullOrEmpty(existing.GatewayMessageId) &&
+                message.OpenClawId is { Length: > 0 } savedId)
+            {
+                metadata[entry.Id] = existing with
+                {
+                    GatewayMessageId = savedId,
+                    OpenClawSeq = message.OpenClawSeq ?? existing.OpenClawSeq,
+                };
+            }
+            else if (existing.OpenClawSeq is null && message.OpenClawSeq is { } savedSeq)
+            {
+                metadata[entry.Id] = existing with { OpenClawSeq = savedSeq };
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static bool SameReplyIdentity(ChatEntryMetadata existing, ChatMessageInfo incoming)
+    {
+        if (incoming.OpenClawId is { Length: > 0 } incomingId &&
+            existing.GatewayMessageId is { Length: > 0 } existingId &&
+            !string.Equals(incomingId, existingId, StringComparison.Ordinal))
+            return false;
+        return incoming.OpenClawSeq is not { } incomingSeq ||
+            existing.OpenClawSeq is not { } existingSeq ||
+            incomingSeq == existingSeq;
+    }
+
     private bool IsTerminalAssistantRetransmitLocked(
         ChatMessageInfo message,
         string text,
         ChatAssistantContentPresentation? content,
+        string runId,
         bool includeCompleted)
     {
         if (!string.IsNullOrEmpty(message.OpenClawId) || message.OpenClawSeq is not null ||
@@ -2982,9 +3244,8 @@ internal sealed class ChatConversationState
         return timeline.Entries.Any(entry =>
             entry.Kind == ChatTimelineItemKind.Assistant && entry.Text == text &&
             metadata.TryGetValue(entry.Id, out var existing) &&
-            (entry.IsBackgroundFinal && existing.BackgroundFinalRunId == message.RunId &&
-                 string.IsNullOrEmpty(existing.GatewayMessageId) && existing.OpenClawSeq is null ||
-             includeCompleted && existing.LiveRunId == message.RunId &&
+            (entry.IsBackgroundFinal && existing.BackgroundFinalRunId == runId ||
+             includeCompleted && existing.LiveRunId == runId &&
                  (entry.Presentation ?? existing.Presentation) is not { Phase: "commentary" } and not { StopReason: "toolUse" }) &&
             ChatAssistantContentProjector.HasSameMedia(existing.AssistantContent, content));
     }
@@ -3014,9 +3275,11 @@ internal sealed class ChatConversationState
     {
         lock (_gate)
         {
-            var gate = GateAgentEventLocked(evt, threadId);
+            var gate = GateAgentEventLocked(evt, threadId, context);
             if (!gate.Process)
             {
+                // A rejected opening start must not leave its retained terminal for a later run.
+                _reset.TakeOpenedTerminal(threadId, runId: null);
                 return new(
                     Process: false,
                     gate.ReloadHistory,
@@ -3101,17 +3364,20 @@ internal sealed class ChatConversationState
                 }
             }
 
+            var retained = ApplyOpenedResetTerminalLocked(threadId, evt.RunId, context);
+            if (retained?.Snapshot is { } settledSnapshot)
+                snapshots.Add(settledSnapshot);
             return new(
                 Process: true,
                 ReloadHistory: false,
                 run.DroppedTerminalReason,
                 run.DeferredAbortRunId,
                 run.DeferredAbortCount,
-                run.CompletedRunId,
-                run.CompletionPhase,
+                retained?.CompletedRunId ?? run.CompletedRunId,
+                retained?.CompletionPhase ?? run.CompletionPhase,
                 run.FetchRemoteUser,
                 run.AllowRemoteTurn,
-                run.WasAborted,
+                retained?.WasAborted ?? run.WasAborted,
                 suppressed,
                 mapped,
                 toolMetadata,
@@ -3224,7 +3490,8 @@ internal sealed class ChatConversationState
 
     private ChatAgentEventGate GateAgentEventLocked(
         AgentEventInfo evt,
-        string threadId)
+        string threadId,
+        ChatProjectionContext context)
     {
         var resetGate = _reset.EvaluateAgentEvent(evt, threadId);
         ChatOpenedLifecycleTransition? openedLifecycle = null;
@@ -3240,7 +3507,8 @@ internal sealed class ChatConversationState
             openedLifecycle = ApplyBufferedLifecycleOpenLocked(
                 threadId,
                 resetGate.OpenedLifecycleStart,
-                allowRemoteTurn: false);
+                allowRemoteTurn: false,
+                context);
         }
         if (resetGate.Drop)
         {
@@ -3299,7 +3567,8 @@ internal sealed class ChatConversationState
     private ChatRunTransition UpdateRunTrackingLocked(
         AgentEventInfo evt,
         string threadId,
-        ChatProjectionContext context)
+        ChatProjectionContext context,
+        bool keepResetRunFloor = false)
     {
         string? deferredAbortRunId = null;
         var deferredAbortCount = 0;
@@ -3326,7 +3595,11 @@ internal sealed class ChatConversationState
                         !_lifecycle.HasPendingAbort(threadId);
                     if (!string.IsNullOrEmpty(evt.RunId))
                     {
-                        _lifecycle.StartRun(threadId, evt.RunId, _history.ResolveSessionId(threadId));
+                        _lifecycle.StartRun(
+                            threadId,
+                            evt.RunId,
+                            _history.ResolveSessionId(threadId),
+                            ChatEventMapper.ProducerTimestampMs(evt.Ts) ?? 0);
                         fetchRemoteUser = !_queue.IsLocallyInitiated(threadId);
                         var pendingCount =
                             _lifecycle.TakePendingAbortCount(threadId);
@@ -3347,7 +3620,7 @@ internal sealed class ChatConversationState
                     _lifecycle.RecordLifecycleOutcome(threadId, evt.RunId, phase);
                     completionPhase = phase;
                     wasAborted = _lifecycle.IsRunAborted(evt.RunId);
-                    _reset.CompleteRun(threadId, evt.RunId);
+                    _reset.CompleteRun(threadId, evt.RunId, keepResetRunFloor);
                     _lifecycle.RemoveAbortedRun(evt.RunId);
                     _lifecycle.RemoveActiveRun(threadId);
                     _lifecycle.ClearThreadSuppression(threadId);
@@ -3376,7 +3649,7 @@ internal sealed class ChatConversationState
                     _lifecycle.RecordLifecycleOutcome(threadId, evt.RunId, phase == "error" ? "error" : "end");
                     completionPhase = phase == "done" ? "end" : "error";
                     wasAborted = _lifecycle.IsRunAborted(evt.RunId);
-                    _reset.CompleteRun(threadId, evt.RunId);
+                    _reset.CompleteRun(threadId, evt.RunId, keepResetRunFloor);
                     if (!string.IsNullOrWhiteSpace(evt.RunId))
                     {
                         _lifecycle.RemoveAbortedRun(evt.RunId);
@@ -3444,7 +3717,8 @@ internal sealed class ChatConversationState
         GatewayMediaMessageProjectionResult projection,
         IReadOnlyList<ChatAttachmentPresentation> attachments,
         bool openResetGate,
-        ChatProjectionContext context)
+        ChatProjectionContext context,
+        string? settledRunId = null)
     {
         lock (_gate)
         {
@@ -3458,7 +3732,8 @@ internal sealed class ChatConversationState
                 ? ApplyBufferedLifecycleOpenLocked(
                     threadId,
                     _reset.RecordRemoteUser(threadId),
-                    allowRemoteTurn: true)
+                    allowRemoteTurn: true,
+                    context)
                 : null;
             var metadata = BuildLiveMetaLocked(
                 threadId,
@@ -3466,6 +3741,7 @@ internal sealed class ChatConversationState
                 message.OpenClawId,
                 message.OpenClawSeq,
                 attachments: attachments);
+            var turnWasActive = GetOrCreateTimelineLocked(threadId).TurnActive;
             var snapshot = ApplyProjectedRemoteUserMessageLocked(
                 threadId,
                 ChatContentFormatting.TruncateForChatEntry(
@@ -3477,6 +3753,16 @@ internal sealed class ChatConversationState
                     attachments),
                 metadata,
                 context);
+            if (EndTurnReopenedBySettledRemoteUserLocked(
+                    threadId,
+                    turnWasActive,
+                    openedLifecycle?.CompletionPhase is not null
+                        ? openedLifecycle.CompletedRunId
+                        : settledRunId,
+                    ProducerRunId(message)))
+            {
+                snapshot = BuildSnapshotLocked(context);
+            }
             if (snapshot is null && openedLifecycle is null)
                 return null;
             return new(
@@ -3726,9 +4012,10 @@ internal sealed class ChatConversationState
     private bool ReconcileQueuedMessageEchoLocked(
         string threadId,
         string messageId,
-        ChatEntryMetadata confirmed)
+        ChatEntryMetadata confirmed,
+        string? completedRunId = null)
     {
-        if (PromoteQueuedMessageLocked(threadId, messageId, confirmed))
+        if (PromoteQueuedMessageLocked(threadId, messageId, confirmed, completedRunId))
             return true;
         if (!HasGatewayIdentity(confirmed) ||
             !_entryMeta.TryGetValue(threadId, out var metadata))
@@ -4067,23 +4354,35 @@ internal sealed class ChatConversationState
 
     private ChatOpenedLifecycleTransition? AddResetAcceptedRunIdLocked(
         string threadId,
-        string runId)
+        string runId,
+        ChatProjectionContext context)
     {
         return ApplyBufferedLifecycleOpenLocked(
             threadId,
             _reset.AddAcceptedRun(threadId, runId),
-            allowRemoteTurn: false);
+            allowRemoteTurn: false,
+            context);
     }
 
     private ChatOpenedLifecycleTransition? ApplyBufferedLifecycleOpenLocked(
         string threadId,
         AgentEventInfo? lifecycleStart,
-        bool allowRemoteTurn)
+        bool allowRemoteTurn,
+        ChatProjectionContext context)
     {
         if (string.IsNullOrEmpty(lifecycleStart?.RunId))
             return null;
+        if (_lifecycle.IsRetiredCancelledRun(lifecycleStart.RunId))
+        {
+            _reset.TakeOpenedTerminal(threadId, lifecycleStart.RunId);
+            return null;
+        }
 
-        _lifecycle.StartRun(threadId, lifecycleStart.RunId, _history.ResolveSessionId(threadId));
+        _lifecycle.StartRun(
+            threadId,
+            lifecycleStart.RunId,
+            _history.ResolveSessionId(threadId),
+            ChatEventMapper.ProducerTimestampMs(lifecycleStart.Ts) ?? 0);
         var deferredAbortCount =
             _lifecycle.TakePendingAbortCount(threadId);
         string? deferredAbortRunId = null;
@@ -4094,11 +4393,15 @@ internal sealed class ChatConversationState
                 threadId,
                 deferredAbortRunId);
         }
+        var retained = ApplyOpenedResetTerminalLocked(threadId, lifecycleStart.RunId, context);
         return new(
             lifecycleStart,
             allowRemoteTurn && deferredAbortCount == 0,
             deferredAbortRunId,
-            deferredAbortCount);
+            deferredAbortCount,
+            retained?.CompletedRunId,
+            retained?.CompletionPhase,
+            retained?.Snapshot);
     }
 
     private void ApplyOpenedResetLifecycleStartLocked(
@@ -4106,7 +4409,34 @@ internal sealed class ChatConversationState
         AgentEventInfo? lifecycleStart)
     {
         if (!string.IsNullOrEmpty(lifecycleStart?.RunId))
-            _lifecycle.StartRun(threadId, lifecycleStart.RunId, _history.ResolveSessionId(threadId));
+            _lifecycle.StartRun(
+                threadId,
+                lifecycleStart.RunId,
+                _history.ResolveSessionId(threadId),
+                ChatEventMapper.ProducerTimestampMs(lifecycleStart.Ts) ?? 0);
+    }
+
+    private ChatRunTransition? ApplyOpenedResetTerminalLocked(
+        string threadId,
+        string? runId,
+        ChatProjectionContext context)
+    {
+        var terminal = _reset.TakeOpenedTerminal(threadId, runId);
+        if (terminal is null || !ChatEventMapper.IsTerminalRunEvent(terminal))
+            return null;
+
+        // The run settles before its trailing chat frames arrive, so keep its reset floor.
+        var settled = UpdateRunTrackingLocked(terminal, threadId, context, keepResetRunFloor: true);
+        var mapped = ChatEventMapper.Map(terminal).Event;
+        if (mapped is not null)
+        {
+            var timestampMs = ChatEventMapper.ProducerTimestampMs(terminal.Ts) ?? 0;
+            ApplyEventLocked(
+                threadId,
+                ChatContentFormatting.TruncateChatEvent(mapped),
+                BuildLiveMetaLocked(threadId, timestampMs) with { LiveRunId = terminal.RunId });
+        }
+        return settled with { Snapshot = BuildSnapshotLocked(context) };
     }
 
     private ChatDataSnapshot BuildSnapshotLocked(ChatProjectionContext context) =>
