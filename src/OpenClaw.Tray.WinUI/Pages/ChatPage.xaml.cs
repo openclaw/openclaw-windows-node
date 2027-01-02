@@ -1231,6 +1231,8 @@ public sealed partial class ChatPage : Page
             if (_sessionRemoved || generation != _surfaceGeneration)
                 return;
             _webViewInitialized = true;
+            GatewayChatHelper.HandleExternalLinks(
+                WebView.CoreWebView2, () => _chatUrl, ChatMarkdownLinkActions.OpenDeferredExternallyAsync);
 
             _navCompletedHandler = (s, e) =>
             {

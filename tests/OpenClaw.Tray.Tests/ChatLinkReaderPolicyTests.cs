@@ -79,6 +79,62 @@ public sealed class ChatLinkReaderPolicyTests
     public void BrowserNavigationPolicy_RejectsOtherSchemesAndCredentials(string address) =>
         Assert.False(ChatBrowserNavigationPolicy.IsAllowed(new Uri(address)));
 
+    private const string WebChatUrl = "https://gateway.example/?token=synthetic";
+
+    [Theory]
+    [InlineData("https://gateway.example/chat?session=main", "https://link.example/page?q=1#top")]
+    [InlineData("https://GATEWAY.example:443/", "http://link.example/page")]
+    public void WebChatLink_AcceptsHttpLinksFromTheGatewayPage(string source, string url) =>
+        Assert.Equal(new Uri(url), ChatBrowserNavigationPolicy.WebChatLink(source, WebChatUrl, OpenLink(url)));
+
+    [Theory]
+    [InlineData("https://foreign.example/")]
+    [InlineData("https://gateway.example.foreign.example/")]
+    [InlineData("http://gateway.example/")]
+    [InlineData("https://gateway.example:8443/")]
+    [InlineData("about:blank")]
+    [InlineData("")]
+    public void WebChatLink_RefusesOtherOrigins(string source) =>
+        Assert.Null(ChatBrowserNavigationPolicy.WebChatLink(source, WebChatUrl, OpenLink("https://link.example/")));
+
+    [Fact]
+    public void WebChatLink_MatchesAnInternationalGatewayHostWithTheBrowsersSpelling() =>
+        Assert.NotNull(ChatBrowserNavigationPolicy.WebChatLink(
+            "https://xn--bcher-kva.example/chat", "https://bücher.example/chat", OpenLink("https://link.example/")));
+
+    [Fact]
+    public void WebChatLink_RefusesEveryPageWithoutACurrentGateway() =>
+        Assert.Null(ChatBrowserNavigationPolicy.WebChatLink(WebChatUrl, null, OpenLink("https://link.example/")));
+
+    [Theory]
+    [InlineData("mailto:user@link.example")]
+    [InlineData("tel:+15550100")]
+    [InlineData("file:///C:/Windows/System32/calc.exe")]
+    [InlineData("ms-settings:privacy")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("https://user@link.example/")]
+    [InlineData("/relative")]
+    public void WebChatLink_RefusesLinksTheUrlCheckRejects(string url) =>
+        Assert.Null(ChatBrowserNavigationPolicy.WebChatLink(WebChatUrl, WebChatUrl, OpenLink(url)));
+
+    [Fact]
+    public void WebChatLink_RefusesOversizedLinks() =>
+        Assert.Null(ChatBrowserNavigationPolicy.WebChatLink(
+            WebChatUrl, WebChatUrl, OpenLink("https://link.example/" + new string('a', 8192))));
+
+    [Theory]
+    [InlineData("""{"type":"start-update","url":"https://link.example/","target":"external"}""")]
+    [InlineData("""{"type":"open-link","url":"https://link.example/","target":"inline"}""")]
+    [InlineData("""{"type":"open-link","url":["https://link.example/"],"target":"external"}""")]
+    [InlineData("""{"type":"open-link","target":"external"}""")]
+    [InlineData("\"https://link.example/\"")]
+    [InlineData("null")]
+    public void WebChatLink_RefusesOtherMessages(string json) =>
+        Assert.Null(ChatBrowserNavigationPolicy.WebChatLink(WebChatUrl, WebChatUrl, json));
+
+    private static string OpenLink(string url) =>
+        JsonSerializer.Serialize(new { type = "open-link", url, target = "external" });
+
     [Fact]
     public void BrowserTabKey_IgnoresOnlyTheFragment()
     {

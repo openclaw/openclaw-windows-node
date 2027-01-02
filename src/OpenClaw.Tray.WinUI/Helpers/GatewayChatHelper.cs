@@ -1,5 +1,8 @@
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.Web.WebView2.Core;
 using OpenClaw.Shared;
+using OpenClawTray.Chat;
+using OpenClawTray.Services;
 
 namespace OpenClawTray.Helpers;
 
@@ -11,6 +14,21 @@ public static class GatewayChatHelper
 {
     private static readonly string s_userDataFolder = Path.Combine(
         AppIdentity.ResolveLocalDataDirectory(), "WebView2");
+
+    private const string LinkBridgeScript = """
+        if (window === window.top) {
+          window.webkit ??= {};
+          window.webkit.messageHandlers ??= {};
+          window.webkit.messageHandlers.openclawLink = {
+            postMessage(message) {
+              // Throwing tells the Gateway page to leave the click to WebView2.
+              if (message?.target !== "external" || !/^https?:/i.test(message.url))
+                throw new TypeError("Unsupported link");
+              window.chrome.webview.postMessage(message);
+            }
+          };
+        }
+        """;
 
     /// <summary>
     /// Build the HTTP(S) chat URL from a WebSocket gateway URL.
@@ -41,5 +59,16 @@ public static class GatewayChatHelper
         webView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
         webView.CoreWebView2.Settings.IsPasswordAutosaveEnabled = false;
         webView.CoreWebView2.Settings.IsGeneralAutofillEnabled = false;
+        await webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(LinkBridgeScript);
     }
+
+    /// <summary>Launches links the current Gateway page asks to open outside OpenClaw.</summary>
+    internal static void HandleExternalLinks(CoreWebView2 core, Func<string?> chatUrl, Func<Uri, Task> launch) =>
+        core.WebMessageReceived += (sender, args) =>
+        {
+            if (ChatBrowserNavigationPolicy.WebChatLink(args.Source, chatUrl(), args.WebMessageAsJson) is { } uri)
+                _ = launch(uri);
+            else
+                Logger.Warn("Web chat link request refused.");
+        };
 }
