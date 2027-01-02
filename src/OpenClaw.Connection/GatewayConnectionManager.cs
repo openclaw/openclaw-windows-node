@@ -2678,7 +2678,7 @@ public sealed class GatewayConnectionManager :
                             outcome = new(
                                 SetupCodeOutcome.ConnectionFailed,
                                 "The shared-token connection was stopped or replaced.",
-                                GatewayCommitted: false);
+                                GatewayCommitted: alreadyAccepted);
                         }
                         else
                             outcome = await admissionWait.ConfigureAwait(false);
@@ -3194,11 +3194,8 @@ public sealed class GatewayConnectionManager :
         else
         {
             var index = records.FindIndex(record => record.Id == candidate.Id);
-            records[index] = restoredCandidate with
-            {
-                FriendlyName = sourceCandidate.FriendlyName,
-                OperatorAuthentication = sourceCandidate.OperatorAuthentication
-            };
+            records[index] = RestoreFieldsOwnedByPendingAttempts(
+                sourceCandidate, restoredCandidate, pendingAttemptWrites);
         }
 
         if (rollbackBaselineRowId is not null &&
