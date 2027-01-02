@@ -8317,8 +8317,11 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         await provider.DisposeAsync();
     }
 
-    [Fact]
-    public async Task SessionResetCompletion_LateFailureOfAStoppedRunDoesNotEndTheNextTurn()
+    // Chat forgets an unconfirmed message 30 seconds after it was sent.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SessionResetCompletion_LateFailureOfAStoppedRunDoesNotEndTheNextTurn(bool sentOverThirtySecondsAgo)
     {
         var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
         await provider.LoadAsync();
@@ -8326,6 +8329,8 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         bridge.SendResults.Enqueue(new ChatSendResult { RunId = "stopped-run", Status = "started" });
         await provider.SendMessageAsync("main", "first");
         await provider.StopResponseAsync("main");
+        if (sentOverThirtySecondsAgo)
+            AgePendingSubmission();
         bridge.SendResults.Enqueue(new ChatSendResult { RunId = "next-run", Status = "started" });
         await provider.SendMessageAsync("main", "second");
 
@@ -8337,6 +8342,15 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.True(timeline.TurnActive);
         Assert.DoesNotContain(timeline.Entries, entry => entry.Text == "late failure");
         await provider.DisposeAsync();
+
+        void AgePendingSubmission()
+        {
+            const System.Reflection.BindingFlags field = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var reset = typeof(ChatConversationState).GetField("_reset", field)!.GetValue(GetConversationState(provider));
+            var pending = (System.Collections.IDictionary)typeof(ChatResetState).GetField("_pendingLocalSubmissions", field)!.GetValue(reset)!;
+            var submission = Assert.Single(((System.Collections.IEnumerable)pending["main"]!).Cast<object>());
+            submission.GetType().GetProperty("SubmittedAt")!.SetValue(submission, DateTimeOffset.UtcNow.AddSeconds(-31));
+        }
     }
 
     [Fact]
