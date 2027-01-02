@@ -37,6 +37,7 @@ public sealed class GatewayConnectionManager :
     internal const string SharedTokenHandshakeTimeoutEnvironmentVariable =
         "OPENCLAW_SHARED_TOKEN_HANDSHAKE_TIMEOUT_MS";
     private const int DefaultSharedTokenHandshakeTimeoutMilliseconds = 15_000;
+    private static readonly TimeSpan SharedTokenResultDeliveryMargin = TimeSpan.FromMilliseconds(500);
     private const string SettingsConflictKeepsRestoredCredentialsDetail =
         " Saved settings could not be updated. The rejected credentials were not restored.";
     private const string SettingsCleanupFailedDetail =
@@ -2663,7 +2664,7 @@ public sealed class GatewayConnectionManager :
                         var handshakeLeft = timeout - _credentialHandoffTimeProvider.GetElapsedTime(observationStart.Value);
                         if (callerDeadlineUtc is not { } deadline)
                             return handshakeLeft < TimeSpan.Zero ? TimeSpan.Zero : handshakeLeft;
-                        var callerLeft = deadline - _credentialHandoffTimeProvider.GetUtcNow();
+                        var callerLeft = deadline - _credentialHandoffTimeProvider.GetUtcNow() - SharedTokenResultDeliveryMargin;
                         var left = handshakeLeft < callerLeft ? handshakeLeft : callerLeft;
                         return left < TimeSpan.Zero ? TimeSpan.Zero : left;
                     }
@@ -2883,7 +2884,7 @@ public sealed class GatewayConnectionManager :
                     if (!Directory.Exists(identityDir))
                         Directory.CreateDirectory(identityDir);
 
-                    if (timeout > TimeSpan.FromMilliseconds(DefaultSharedTokenHandshakeTimeoutMilliseconds))
+                    if (!lifecycleLeaseDisposed)
                     {
                         lifecycleLease.Dispose();
                         lifecycleLeaseDisposed = true;

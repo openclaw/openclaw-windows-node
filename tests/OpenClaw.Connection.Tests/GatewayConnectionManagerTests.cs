@@ -3994,6 +3994,30 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_StopCanRunDuringTheDefaultHandshake()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://old.example", "staged-token");
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        using var stop = await _manager.BeginManualGatewayLifecycleOperationAsync()
+            .WaitAsync(TimeSpan.FromSeconds(2)); // test-timing-exception: Stop must not wait out the handshake
+        Assert.NotNull(stop);
+        _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+        await attempt.WaitAsync(StepTimeout);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_CallerDeadlineReturnsTheSavedCandidate()
     {
         _registry.AddOrUpdate(new GatewayRecord
@@ -4145,27 +4169,21 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task ConnectWithSharedTokenAsync_QueuedCallCanOutlastHandshakeBudgetBeforeSaving()
+    public async Task ConnectWithSharedTokenAsync_SecondCallCanStartDuringObservationAndStillRollsBack()
     {
-        var clock = new ManualTimeProvider();
-        var scheduled = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
-        clock.TimerScheduled += delay => scheduled.TrySetResult(delay);
-        using var manager = new GatewayConnectionManager(
-            _resolver, _factory, _registry, NullLogger.Instance, credentialHandoffTimeProvider: clock);
         _resolver.OperatorCredential = new GatewayCredential(
             "pending", false, CredentialResolver.SourceSharedGatewayToken);
-        var first = manager.ConnectWithSharedTokenAsync("wss://slow-1.example", "token-1");
-        var budget = await scheduled.Task.WaitAsync(StepTimeout);
-        var second = manager.ConnectWithSharedTokenAsync("wss://slow-2.example", "token-2");
-        clock.Advance(budget);
-        await first.WaitAsync(StepTimeout);
-
-        await WaitUntilAsync(() => _registry.FindByUrl("wss://slow-2.example") is not null);
-        Assert.Equal("wss://slow-2.example", _registry.GetActive()?.Url);
+        var first = _manager.ConnectWithSharedTokenAsync("wss://slow-1.example", "token-1");
+        await WaitUntilAsync(() => _registry.FindByUrl("wss://slow-1.example") is not null);
+        var second = _manager.ConnectWithSharedTokenAsync("wss://slow-2.example", "token-2");
         await WaitUntilAsync(() => _factory.CreatedClients.Count >= 2);
-        _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
+        _factory.CreatedClients[^1].SimulateAuthFailed("gateway token mismatch");
         var secondResult = await second.WaitAsync(StepTimeout);
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, secondResult.Outcome);
         Assert.False(secondResult.GatewayCommitted);
+        Assert.Null(_registry.FindByUrl("wss://slow-2.example"));
+        _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+        await first.WaitAsync(StepTimeout);
     }
 
     [Fact]
