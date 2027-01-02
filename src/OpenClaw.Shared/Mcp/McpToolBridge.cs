@@ -24,6 +24,8 @@ public class McpToolBridge
     private const int MaxPendingCancellations = 1_024;
     private const int MaxRecentCompletions = 1_024;
 
+    public const string GatewayMcpCommand = "mcp.tools.call.v1";
+
     private readonly Func<IReadOnlyList<INodeCapability>> _capabilityProvider;
     private readonly IOpenClawLogger _logger;
     private readonly string _serverName;
@@ -270,6 +272,7 @@ public class McpToolBridge
         {
             foreach (var cmd in cap.Commands)
             {
+                if (string.Equals(cmd, GatewayMcpCommand, StringComparison.OrdinalIgnoreCase)) continue;
                 tools.Add(new
                 {
                     name = cmd,
@@ -520,7 +523,7 @@ public class McpToolBridge
         INodeCapability? capability = null;
         foreach (var c in caps)
         {
-            if (!c.CanHandle(name)) continue;
+            if (string.Equals(name, GatewayMcpCommand, StringComparison.OrdinalIgnoreCase) || !c.CanHandle(name)) continue;
             capability = c;
             break;
         }

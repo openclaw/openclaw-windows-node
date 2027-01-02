@@ -1,9 +1,11 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using OpenClaw.Shared;
+using OpenClaw.Shared.Mcp;
 using OpenClaw.TestSupport;
 using OpenClaw.WinNode.Cli;
 
@@ -40,6 +42,35 @@ public class AuthTokenTests : IDisposable
 
     private static (StringWriter Out, StringWriter Err) Buffers()
         => (new StringWriter(), new StringWriter());
+
+    [Fact]
+    public async Task AuthenticatedLocalClientCannotDiscoverOrCallGatewayMcp()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        var bridge = new McpToolBridge(() => [new MixedCapability()]);
+        await using var server = new McpHttpServer(bridge, port, NullLogger.Instance, "fixture-token");
+        server.Start();
+        var env = SandboxEnv("fixture-token");
+        var (output, error) = Buffers();
+        Assert.Equal(0, await CliRunner.RunAsync(["--list-tools", "--mcp-url", server.Endpoint], output, error, env));
+        Assert.Contains("fixture.status", output.ToString());
+        Assert.DoesNotContain("mcp.tools.call.v1", output.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, await CliRunner.RunAsync(
+            ["--command", "MCP.tools.call.v1", "--mcp-url", server.Endpoint], output, error, env));
+        Assert.Contains("Unknown tool: MCP.tools.call.v1", error.ToString());
+    }
+
+    private sealed class MixedCapability() : NodeCapabilityBase(NullLogger.Instance)
+    {
+        public override string Category => "fixture";
+        public override IReadOnlyList<string> Commands => ["fixture.status", "mcp.tools.call.v1"];
+        public override bool CanHandle(string command) => Commands.Contains(command, StringComparer.OrdinalIgnoreCase);
+        public override Task<NodeInvokeResponse> ExecuteAsync(NodeInvokeRequest request) =>
+            Task.FromResult(Success());
+    }
 
     [Fact]
     public async Task No_token_anywhere_sends_no_authorization_header()

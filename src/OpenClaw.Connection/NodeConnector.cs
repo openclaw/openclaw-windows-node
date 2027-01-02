@@ -104,6 +104,19 @@ public sealed class NodeConnector : INodeConnector, INodeConnectorTelemetryEvent
             identityPath,
             nodeLogger,
             bootstrapToken: credential.IsBootstrapToken ? credential.Token : null);
+        try
+        {
+            if (NodeMcpSettings.Read(identityPath, gatewayUrl, client.FullDeviceId) is { } settings)
+            {
+                var mcp = new NodeMcpCapability(settings);
+                client.RegisterCapability(mcp);
+                client.PublishPluginToolsAsync = mcp.PublishAsync;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+        {
+            _logger.Warn("[NodeConnector] Invalid node-mcp.json; node MCP client disabled.");
+        }
         client.HandshakeAuthorizationAsync = HandshakeAuthorizationAsync;
         client.ReconnectAuthorizationAsync = ReconnectAuthorizationAsync;
 

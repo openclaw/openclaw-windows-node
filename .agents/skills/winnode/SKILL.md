@@ -953,6 +953,9 @@ Pass this as the `jsonl` value (a single JSON string with `\n` between messages)
    or partial command output before pasting it elsewhere.
 
 ## What's NOT exposed
+- `mcp.tools.call.v1` is Gateway-only. A local MCP token does not establish
+  the paired Gateway's current tool permissions. Even with sharing enabled,
+  `--list-tools` omits the command and a direct call returns `Unknown tool`.
 - Pairing / device approval (gateway concept; doesn't apply locally).
 - `chat.send`, `sessions.list`, `usage.list`, `node.list` - these belong to the
   operator-side `OpenClaw.Cli.exe`, not `winnode.exe`.
