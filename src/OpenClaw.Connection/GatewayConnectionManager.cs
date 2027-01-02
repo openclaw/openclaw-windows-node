@@ -150,6 +150,7 @@ public sealed class GatewayConnectionManager :
     private readonly object _manualSwitchGate = new();
     private TaskCompletionSource? _activeSwitchWait;
     private int _switchesWaitingForLease;
+    private TaskCompletionSource<bool>? _pendingSwitchOutcome;
     private GatewayRegistrySnapshot? _unadmittedSharedTokenBaseline;
     private string? _unadmittedSharedTokenCandidateId;
     private string? _unadmittedSharedTokenRecoveryGatewayId;
@@ -1980,6 +1981,9 @@ public sealed class GatewayConnectionManager :
     public async Task SwitchGatewayAsync(string gatewayId)
     {
         ThrowIfDisposed();
+        var switchOutcome = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_manualSwitchGate)
+            _pendingSwitchOutcome = switchOutcome;
         Interlocked.Increment(ref _switchesWaitingForLease);
         SignalManualSwitch();
         try
@@ -1992,6 +1996,7 @@ public sealed class GatewayConnectionManager :
             {
                 _logger.Warn($"[ConnMgr] Cannot switch gateway — record {gatewayId} not found");
                 _diagnostics.Record("state", "Switch gateway failed", $"Gateway record not found: {gatewayId}");
+                switchOutcome.TrySetResult(false);
                 return;
             }
 
@@ -2008,8 +2013,11 @@ public sealed class GatewayConnectionManager :
                 _registry.SetActive(previousActiveId);
                 _logger.Warn($"[ConnMgr] Failed to persist active gateway switch: {ex.Message}");
                 _diagnostics.Record("state", "Switch gateway failed", $"Could not persist active gateway: {ex.Message}");
+                switchOutcome.TrySetResult(false);
                 throw;
             }
+
+            switchOutcome.TrySetResult(true);
 
             await DisconnectCoreAsync();
             // Stop tunnel when switching gateways — the new one may not need it.
@@ -2033,7 +2041,13 @@ public sealed class GatewayConnectionManager :
         }
         finally
         {
+            switchOutcome.TrySetResult(false);
             Interlocked.Decrement(ref _switchesWaitingForLease);
+            lock (_manualSwitchGate)
+            {
+                if (_pendingSwitchOutcome == switchOutcome)
+                    _pendingSwitchOutcome = null;
+            }
         }
     }
 
@@ -2674,11 +2688,34 @@ public sealed class GatewayConnectionManager :
                         }
                         if (finished != admissionWait && !admissionWait.IsCompleted)
                         {
-                            switchPreempted = true;
-                            outcome = new(
-                                SetupCodeOutcome.ConnectionFailed,
-                                "The shared-token connection was stopped or replaced.",
-                                GatewayCommitted: true);
+                            if (!lifecycleLeaseDisposed)
+                            {
+                                lifecycleLease.Dispose();
+                                lifecycleLeaseDisposed = true;
+                            }
+                            Task<bool>? switchOutcome;
+                            lock (_manualSwitchGate)
+                                switchOutcome = _pendingSwitchOutcome?.Task;
+                            var switchSaved = switchOutcome is not null &&
+                                await switchOutcome.ConfigureAwait(false);
+                            if (!switchSaved)
+                            {
+                                if (lifecycleLeaseDisposed)
+                                {
+                                    lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(cancellation)
+                                        .ConfigureAwait(false);
+                                    lifecycleLeaseDisposed = false;
+                                }
+                                outcome = await admissionWait.ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                switchPreempted = true;
+                                outcome = new(
+                                    SetupCodeOutcome.ConnectionFailed,
+                                    "The shared-token connection was stopped or replaced.",
+                                    GatewayCommitted: true);
+                            }
                         }
                         else
                             outcome = await admissionWait.ConfigureAwait(false);
