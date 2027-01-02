@@ -4131,7 +4131,7 @@ public class GatewayConnectionManagerTests : IDisposable
             handlerEntered.TrySetResult();
             await releaseHandler.Task.ConfigureAwait(false);
         };
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(2);
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(8);
         var attempt = _manager.ConnectWithSharedTokenAsync(
             "wss://old.example",
             "rejected-token",
@@ -4145,22 +4145,58 @@ public class GatewayConnectionManagerTests : IDisposable
                 _factory.CreatedClients[0].DialFirstCalls >= 1);
             _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
             await handlerEntered.Task.WaitAsync(StepTimeout);
-            var pastDeadline = deadline - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(250);
-            if (pastDeadline < TimeSpan.Zero)
-                pastDeadline = TimeSpan.Zero;
-            await Task.Delay(pastDeadline); // test-timing-exception: the authentication handler stays held until the caller deadline has passed
-            Assert.False(attempt.IsCompleted);
-            releaseHandler.TrySetResult();
             var result = await attempt.WaitAsync(StepTimeout);
+            Assert.True(DateTimeOffset.UtcNow < deadline);
             Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
             Assert.False(result.GatewayCommitted);
-            Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
-            Assert.Null(_registry.GetById("gw-a")?.SharedGatewayToken);
+            Assert.True(result.SelectionCleanupSettled);
+            Assert.Equal("rejected-token", _registry.GetById("gw-a")?.SharedGatewayToken);
+            releaseHandler.TrySetResult();
+            await WaitUntilAsync(() =>
+                _registry.GetById("gw-a")?.SharedGatewayToken is null &&
+                _registry.GetById("gw-a")?.BootstrapToken == "boot-a");
         }
         finally
         {
             releaseHandler.TrySetResult();
         }
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_RollbackWaitsUntilTheLifecycleLeaseIsFree()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://old.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: null);
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        using (var dashboard = await _manager.BeginManualGatewayLifecycleOperationAsync())
+        {
+            _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+            await Task.Delay(TimeSpan.FromMilliseconds(300)); // test-timing-exception: restore must not replace the profile while Dashboard holds the lifecycle lease
+            Assert.False(attempt.IsCompleted);
+            Assert.Equal("rejected-token", _registry.GetById("gw-a")?.SharedGatewayToken);
+            dashboard.Dispose();
+        }
+
+        var result = await attempt.WaitAsync(StepTimeout);
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
+        Assert.Null(_registry.GetById("gw-a")?.SharedGatewayToken);
     }
 
     [Fact]

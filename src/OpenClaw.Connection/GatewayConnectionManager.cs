@@ -896,7 +896,7 @@ public sealed class GatewayConnectionManager :
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
                 var handlerDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                PublishSharedTokenAuthReceipt(gen, handlerDone);
+                PublishSharedTokenAuthReceipt(gen, handlerDone, msg);
                 _ = FinishSharedTokenAuthenticationAsync();
                 async Task FinishSharedTokenAuthenticationAsync()
                 {
@@ -1913,6 +1913,21 @@ public sealed class GatewayConnectionManager :
     /// host-side terminate could otherwise kill the manual op's freshly booted VM). Also marks a manual
     /// holder so the monitor additionally suppresses starting new repairs. Dispose releases the lease.
     /// </summary>
+    private int _callersWaitingForTransitionLock;
+
+    private async Task WaitForTransitionLockAsync(CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref _callersWaitingForTransitionLock);
+        try
+        {
+            await _transitionSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _callersWaitingForTransitionLock);
+        }
+    }
+
     public async Task<IDisposable> BeginManualGatewayLifecycleOperationAsync(CancellationToken cancellationToken = default)
     {
         await _gatewayLifecycleLease.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -1990,7 +2005,7 @@ public sealed class GatewayConnectionManager :
         try
         {
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
-        await _transitionSemaphore.WaitAsync();
+        await WaitForTransitionLockAsync().ConfigureAwait(false);
         try
         {
             if (_registry.GetById(gatewayId) == null)
@@ -2068,7 +2083,7 @@ public sealed class GatewayConnectionManager :
             return new SetupCodeResult(SetupCodeOutcome.InvalidUrl, "Invalid gateway URL");
 
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
-        await _transitionSemaphore.WaitAsync();
+        await WaitForTransitionLockAsync().ConfigureAwait(false);
         try
         {
             var existing = _registry.FindByUrl(gatewayUrl);
@@ -2188,7 +2203,7 @@ public sealed class GatewayConnectionManager :
             var transitionLockHeld = false;
             try
             {
-                await _transitionSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await WaitForTransitionLockAsync(cancellationToken).ConfigureAwait(false);
                 transitionLockHeld = true;
                 var live = _registry.GetSnapshot();
                 var previous = live;
@@ -2836,12 +2851,36 @@ public sealed class GatewayConnectionManager :
                             _transitionSemaphore.Release();
                             transitionLockHeld = false;
                         }
+                        var mismatchPastCallerBudget = false;
                         try
                         {
-                            if (pendingHandler is not null)
-                                await pendingHandler.ConfigureAwait(false);
+                            if (pendingHandler is not null &&
+                                callerDeadlineUtc is not null &&
+                                InWindowSharedTokenMismatch(generation, observationStartedAt, timeout))
+                            {
+                                var handlerBudget = RemainingObservation();
+                                var settledInBudget = false;
+                                if (handlerBudget > TimeSpan.Zero)
+                                {
+                                    using var handlerCancel = new CancellationTokenSource();
+                                    var handlerDelay = Task.Delay(handlerBudget, handlerCancel.Token);
+                                    if (await Task.WhenAny(pendingHandler, handlerDelay).ConfigureAwait(false) == pendingHandler)
+                                    {
+                                        handlerCancel.Cancel();
+                                        await pendingHandler.ConfigureAwait(false);
+                                        settledInBudget = true;
+                                    }
+                                }
 
-                            if (admission.Task.IsCompletedSuccessfully)
+                                if (!settledInBudget)
+                                    mismatchPastCallerBudget = true;
+                            }
+                            else if (pendingHandler is not null)
+                            {
+                                await pendingHandler.ConfigureAwait(false);
+                            }
+
+                            if (!mismatchPastCallerBudget && admission.Task.IsCompletedSuccessfully)
                                 outcome = await admission.Task.ConfigureAwait(false);
                         }
                         catch (OperationCanceledException) when (admission.Task.IsCompletedSuccessfully)
@@ -2862,6 +2901,30 @@ public sealed class GatewayConnectionManager :
                                 if (await _transitionSemaphore.WaitAsync(relockWait).ConfigureAwait(false))
                                     transitionLockHeld = true;
                             }
+                        }
+
+                        if (mismatchPastCallerBudget && pendingHandler is not null)
+                        {
+                            ArmDeferredSharedTokenRestore(
+                                pendingHandler,
+                                admission,
+                                generation,
+                                observationStartedAt,
+                                timeout,
+                                record,
+                                previous,
+                                preWrite,
+                                committed,
+                                rollbackBaselineRowId,
+                                onGatewayCommitted,
+                                onNoActiveGateway,
+                                onRejectedSettingsCleared,
+                                sharedTokenAttemptEpoch);
+                            return new(
+                                SetupCodeOutcome.ConnectionFailed,
+                                "The shared token was rejected. The previous Gateway profile is being restored.",
+                                GatewayCommitted: false,
+                                SelectionCleanupSettled: true);
                         }
                     }
                     if (!transitionLockHeld && RollsBackRecordedRejection())
@@ -3014,6 +3077,20 @@ public sealed class GatewayConnectionManager :
                     {
                         lifecycleLease = acquired;
                         lifecycleLeaseDisposed = false;
+                    }
+                    else if (Volatile.Read(ref _callersWaitingForTransitionLock) == 0)
+                    {
+                        if (transitionLockHeld)
+                        {
+                            _transitionSemaphore.Release();
+                            transitionLockHeld = false;
+                        }
+
+                        lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(CancellationToken.None)
+                            .ConfigureAwait(false);
+                        lifecycleLeaseDisposed = false;
+                        await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
+                        transitionLockHeld = true;
                     }
                 }
                 var restoredId = previous.ActiveId;
@@ -3528,7 +3605,8 @@ public sealed class GatewayConnectionManager :
         Func<CancellationToken, Task>? onNoActiveGateway,
         Func<CancellationToken, Task>? onRejectedSettingsCleared,
         string failure,
-        long attemptEpoch)
+        long attemptEpoch,
+        IReadOnlyList<GatewayRecord>? pendingAttemptWrites = null)
     {
         SetupCodeResult Failed(string detail, bool active = false) =>
             new(SetupCodeOutcome.ConnectionFailed, failure + detail, candidate.Url, GatewayCommitted: active);
@@ -3538,7 +3616,8 @@ public sealed class GatewayConnectionManager :
         candidate = ApplyLearnedV2Signature(candidate, ref committed, ref previous, ref preWrite);
 
         var rollbackTarget = previous;
-        if (TryBuildSharedTokenPartialRollback(committed, committed, previous, preWrite, rollbackBaselineRowId, PendingAttemptRecords(), candidate, out var undone))
+        var pendingWrites = pendingAttemptWrites ?? PendingAttemptRecords();
+        if (TryBuildSharedTokenPartialRollback(committed, committed, previous, preWrite, rollbackBaselineRowId, pendingWrites, candidate, out var undone))
             rollbackTarget = undone;
         var expected = committed;
         try
@@ -4131,7 +4210,7 @@ public sealed class GatewayConnectionManager :
         return string.IsNullOrWhiteSpace(detail) ? UnverifiedListenerOwnershipMessage : detail;
     }
 
-    private void PublishSharedTokenAuthReceipt(long generation, TaskCompletionSource handlerDone)
+    private void PublishSharedTokenAuthReceipt(long generation, TaskCompletionSource handlerDone, string message)
     {
         lock (_operatorFailureLock)
         {
@@ -4140,7 +4219,80 @@ public sealed class GatewayConnectionManager :
             var receipt = AdmissionReceiptSlot(generation);
             receipt.Timestamp ??= _credentialHandoffTimeProvider.GetTimestamp();
             receipt.Handler = handlerDone;
+            receipt.SharedTokenMismatch = GatewayErrorClassifier.IsSharedGatewayTokenMismatch(message);
         }
+    }
+
+    private bool InWindowSharedTokenMismatch(long generation, long observationStart, TimeSpan timeout)
+    {
+        lock (_operatorFailureLock)
+        {
+            if (!_admissionReceipts.TryGetValue(generation, out var receipt) ||
+                !receipt.SharedTokenMismatch ||
+                receipt.Timestamp is not long stamp)
+                return false;
+            return _credentialHandoffTimeProvider.GetElapsedTime(observationStart, stamp) <= timeout;
+        }
+    }
+
+    private void ArmDeferredSharedTokenRestore(
+        Task handler,
+        TaskCompletionSource<SetupCodeResult> admission,
+        long generation,
+        long observationStart,
+        TimeSpan timeout,
+        GatewayRecord candidate,
+        GatewayRegistrySnapshot previous,
+        GatewayRegistrySnapshot preWrite,
+        GatewayRegistrySnapshot committed,
+        string? rollbackBaselineRowId,
+        Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted,
+        Func<CancellationToken, Task>? onNoActiveGateway,
+        Func<CancellationToken, Task>? onRejectedSettingsCleared,
+        long attemptEpoch)
+    {
+        var pending = PendingAttemptRecords();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await handler.ConfigureAwait(false);
+                if (!admission.Task.IsCompletedSuccessfully)
+                    return;
+                var recorded = await admission.Task.ConfigureAwait(false);
+                if (recorded.Outcome != SetupCodeOutcome.ConnectionFailed ||
+                    recorded.GatewayCommitted ||
+                    AdmissionFailureIsAfterObservation(generation, observationStart, timeout))
+                    return;
+
+                using var lease = await BeginManualGatewayLifecycleOperationAsync(CancellationToken.None)
+                    .ConfigureAwait(false);
+                await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    await RestoreSharedTokenCandidateAsync(
+                        candidate,
+                        previous,
+                        preWrite,
+                        committed,
+                        rollbackBaselineRowId,
+                        onGatewayCommitted,
+                        onNoActiveGateway,
+                        onRejectedSettingsCleared,
+                        recorded.ErrorMessage ?? "The shared token was rejected.",
+                        attemptEpoch,
+                        pending).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _transitionSemaphore.Release();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn($"[ConnMgr] Deferred shared-token restore failed: {ex.Message}");
+            }
+        });
     }
 
     private bool TryGetInWindowAuthHandler(
@@ -4228,6 +4380,7 @@ public sealed class GatewayConnectionManager :
         public long? Timestamp { get; set; }
         public long? SuccessTimestamp { get; set; }
         public TaskCompletionSource? Handler { get; set; }
+        public bool SharedTokenMismatch { get; set; }
     }
 
     private bool NewerConnectOwnsLifecycle()
