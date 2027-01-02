@@ -1,0 +1,74 @@
+name: Hanselman review
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] trusted main only; PR patches are data, never checked out or executed
+    types: [opened]
+    branches: [main]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  request:
+    if: >-
+      github.repository == 'openclaw/openclaw-windows-node' &&
+      ((github.event_name == 'pull_request_target' && github.event.pull_request.user.type == 'User') ||
+       (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+        github.event.issue.state == 'open' && github.event.comment.user.type == 'User' &&
+        github.event.comment.body == '/hanselman-review'))
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.request.outputs.number }}
+    steps:
+      - uses: actions/github-script@v9
+        id: request
+        with:
+          script: |
+            const { pull_request, issue, comment } = context.payload;
+            if (comment && comment.user.id !== issue.user.id) {
+              const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                ...context.repo, username: comment.user.login,
+              });
+              if (!["admin", "write", "maintain"].includes(data.permission)) return;
+            }
+            core.setOutput("number", (pull_request ?? issue).number);
+
+  review:
+    needs: request
+    if: needs.request.outputs.number != ''
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: hanselman-${{ needs.request.outputs.number }}
+      cancel-in-progress: true
+    runs-on: [openclaw-managed, windows, x64, azure]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Prepare isolated Copilot runtime
+        shell: pwsh
+        run: |
+          $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP (New-Guid))
+          "REVIEW_DIR=$($dir.FullName)" >> $env:GITHUB_ENV
+          npm install --prefix $dir.FullName --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk@2.0.16
+      - uses: actions/github-script@v9
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          PR_NUMBER: ${{ needs.request.outputs.number }}
+        with:
+          script: |
+            const review = require('./.github/scripts/hanselman-review.cjs');
+            await review({ github, core, repo: context.repo, number: Number(process.env.PR_NUMBER) });
+      - if: always() && env.REVIEW_DIR != ''
+        shell: pwsh
+        run: Remove-Item -Recurse -Force -LiteralPath $env:REVIEW_DIR
