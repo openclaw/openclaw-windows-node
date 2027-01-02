@@ -12,6 +12,7 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
 {
     private const string Link = "https://link.example/page";
     private const string Mail = "mailto:user@link.example";
+    private const string Phone = "tel:+15550100";
     private const string UserDataFolderVariable = "WEBVIEW2_USER_DATA_FOLDER";
     private const string TimeoutVariable = "OPENCLAW_UI_WEB_CHAT_TIMEOUT_SECONDS";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(
@@ -22,6 +23,7 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
         <!doctype html><style>a { position: absolute; left: 10px; width: 200px; height: 30px }</style>
         <a style="top: 10px" target="_blank" rel="noreferrer" href="https://link.example/page">web</a>
         <a style="top: 60px" href="mailto:user@link.example">mail</a>
+        <a style="top: 110px" href="tel:+15550100">phone</a>
         <script>
         const external = new URLSearchParams(location.search).get("external") === "on";
         const handler = window.webkit?.messageHandlers?.openclawLink;
@@ -48,6 +50,8 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
     [InlineData("off", 20, "window:" + Link)]
     [InlineData("on", 70, "scheme:" + Mail)]
     [InlineData("off", 70, "scheme:" + Mail)]
+    [InlineData("on", 120, "scheme:" + Phone)]
+    [InlineData("off", 120, "scheme:" + Phone)]
     public Task Click_LeavesOpenClawOnlyForWebLinksWithTheSettingOn(string external, int y, string expected) =>
         WithWebChatAsync(async (core, outcomes) =>
         {
@@ -86,7 +90,7 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
                   addEventListener("message", event => resolve(event.data));
                   const frame = document.createElement("iframe");
                   frame.src = "{{frame}}";
-                  frame.style = "position: absolute; top: 120px";
+                  frame.style = "position: absolute; top: 160px";
                   document.body.append(frame);
                 })
                 """));
@@ -114,8 +118,10 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
                 args.Handled = true;
                 outcomes.Writer.TryWrite("window:" + args.Uri);
             };
-            core.LaunchingExternalUriScheme += (_, args) =>
+            core.NavigationStarting += (_, args) =>
             {
+                if (args.Uri.StartsWith("http", StringComparison.Ordinal))
+                    return;
                 args.Cancel = true;
                 outcomes.Writer.TryWrite("scheme:" + args.Uri);
             };
