@@ -13,6 +13,7 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
     private const string Link = "https://link.example/page";
     private const string Mail = "mailto:user@link.example";
     private const string Phone = "tel:+15550100";
+    private const string Credentialed = "https://user@link.example/";
     private const string UserDataFolderVariable = "WEBVIEW2_USER_DATA_FOLDER";
     private const string TimeoutVariable = "OPENCLAW_UI_WEB_CHAT_TIMEOUT_SECONDS";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(
@@ -24,6 +25,8 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
         <a style="top: 10px" target="_blank" rel="noreferrer" href="https://link.example/page">web</a>
         <a style="top: 60px" href="mailto:user@link.example">mail</a>
         <a style="top: 110px" href="tel:+15550100">phone</a>
+        <a style="top: 160px" target="_blank" href="https://user@link.example/">link with a user name</a>
+        <div id="row"><a style="top: 210px" target="_blank" href="https://link.example/page">link in a row with its own menu</a></div>
         <script>
         const external = new URLSearchParams(location.search).get("external") === "on";
         const handler = window.webkit?.messageHandlers?.openclawLink;
@@ -35,12 +38,23 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
           const url = event.target.closest("a")?.href;
           if (url && (external || !url.startsWith("http")) && post(url)) event.preventDefault();
         });
+        if (handler) document.addEventListener("contextmenu", event => {
+          if (event.defaultPrevented || !event.target.closest("a")?.href.startsWith("http")) return;
+          event.preventDefault();
+          event.stopPropagation();
+          window.chrome.webview.postMessage({ menu: "bridge" });
+        }, true);
+        row.addEventListener("contextmenu", event => {
+          if (event.defaultPrevented) return;
+          event.preventDefault();
+          window.chrome.webview.postMessage({ menu: "row" });
+        });
         </script>
         """;
 
     private const string FramePage = """
         <!doctype html><script>
-        window.chrome.webview.postMessage({ type: "open-link", url: "https://link.example/frame", target: "external" });
+        window.chrome.webview.postMessage("https://link.example/frame");
         parent.postMessage(typeof window.webkit?.messageHandlers?.openclawLink, "*");
         </script>
         """;
@@ -52,6 +66,7 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
     [InlineData("off", 70, "scheme:" + Mail)]
     [InlineData("on", 120, "scheme:" + Phone)]
     [InlineData("off", 120, "scheme:" + Phone)]
+    [InlineData("on", 170, "window:" + Credentialed)]
     public Task Click_LeavesOpenClawOnlyForWebLinksWithTheSettingOn(string external, int y, string expected) =>
         WithWebChatAsync(async (core, outcomes) =>
         {
@@ -59,6 +74,20 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
             await ClickAsync(core, y);
             Assert.Equal(expected, await outcomes.ReadAsync().AsTask().WaitAsync(Timeout));
             await core.ExecuteScriptAsync("0");
+            Assert.False(outcomes.TryRead(out var extra), extra);
+        });
+
+    [Theory]
+    [InlineData("on", 20, "webview menu")]
+    [InlineData("off", 20, "webview menu")]
+    [InlineData("on", 220, """{"menu":"row"}""")]
+    [InlineData("off", 220, """{"menu":"row"}""")]
+    public Task RightClick_KeepsTheMenuShownWithoutTheBridge(string external, int y, string expected) =>
+        WithWebChatAsync(async (core, outcomes) =>
+        {
+            await NavigateAsync(core, $"https://gateway.example/index.html?external={external}");
+            await ClickAsync(core, y, "right");
+            Assert.Equal(expected, await outcomes.ReadAsync().AsTask().WaitAsync(Timeout));
             Assert.False(outcomes.TryRead(out var extra), extra);
         });
 
@@ -73,7 +102,7 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
             var received = new TaskCompletionSource();
             core.WebMessageReceived += (_, _) => received.TrySetResult();
             await core.ExecuteScriptAsync(
-                $$"""window.chrome.webview.postMessage({ type: "open-link", url: "{{url}}", target: "external" })""");
+                $"window.chrome.webview.postMessage('{url}')");
             await received.Task.WaitAsync(Timeout);
             Assert.False(outcomes.TryRead(out var launched), launched);
         });
@@ -90,7 +119,7 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
                   addEventListener("message", event => resolve(event.data));
                   const frame = document.createElement("iframe");
                   frame.src = "{{frame}}";
-                  frame.style = "position: absolute; top: 160px";
+                  frame.style = "position: absolute; top: 260px";
                   document.body.append(frame);
                 })
                 """));
@@ -124,6 +153,16 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
                     return;
                 args.Cancel = true;
                 outcomes.Writer.TryWrite("scheme:" + args.Uri);
+            };
+            core.ContextMenuRequested += (_, args) =>
+            {
+                args.Handled = true;
+                outcomes.Writer.TryWrite("webview menu");
+            };
+            core.WebMessageReceived += (_, args) =>
+            {
+                if (args.WebMessageAsJson.StartsWith('{'))
+                    outcomes.Writer.TryWrite(args.WebMessageAsJson);
             };
             GatewayChatHelper.HandleExternalLinks(core, () => "https://gateway.example/?token=synthetic", uri =>
             {
@@ -160,16 +199,16 @@ public sealed class GatewayWebChatLinkTests(UIThreadFixture ui)
         return document.RootElement.GetProperty("result").GetProperty("value").GetString();
     }
 
-    private static async Task ClickAsync(CoreWebView2 core, int y)
+    private static async Task ClickAsync(CoreWebView2 core, int y, string button = "left")
     {
         // Chromium discards input sent before a page's first paint.
         Assert.Equal("painted", await EvaluateAsync(core, """
             new Promise(resolve => new PerformanceObserver(() => resolve("painted"))
               .observe({ type: "paint", buffered: true }))
             """));
-        foreach (var (type, buttons) in new[] { ("mousePressed", 1), ("mouseReleased", 0) })
+        foreach (var (type, buttons) in new[] { ("mousePressed", button == "left" ? 1 : 2), ("mouseReleased", 0) })
             await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
-                $$"""{"type":"{{type}}","x":40,"y":{{y}},"button":"left","buttons":{{buttons}},"clickCount":1}""")
+                $$"""{"type":"{{type}}","x":40,"y":{{y}},"button":"{{button}}","buttons":{{buttons}},"clickCount":1}""")
                 .AsTask().WaitAsync(Timeout);
     }
 }

@@ -17,16 +17,21 @@ public static class GatewayChatHelper
 
     private const string LinkBridgeScript = """
         if (window === window.top) {
-          window.webkit ??= {};
-          window.webkit.messageHandlers ??= {};
+          (window.webkit ??= {}).messageHandlers ??= {};
           window.webkit.messageHandlers.openclawLink = {
             postMessage(message) {
-              // Throwing tells the Gateway page to leave the click to WebView2.
-              if (message?.target !== "external" || !/^https?:/i.test(message.url))
+              // Throwing leaves the click to WebView2. Do that for every link Companion would refuse.
+              const url = new URL(message.url);
+              if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > 8192)
                 throw new TypeError("Unsupported link");
-              window.chrome.webview.postMessage(message);
+              window.chrome.webview.postMessage(url.href);
             }
           };
+          addEventListener("contextmenu", event => {
+            // Only the page's bridge link menu reads this on document. Skipping it keeps WebView2's menu and the page's others.
+            Object.defineProperty(event, "defaultPrevented", { value: true, configurable: true });
+            document.documentElement.addEventListener("contextmenu", () => delete event.defaultPrevented, { capture: true, once: true });
+          }, true);
         }
         """;
 
@@ -66,7 +71,9 @@ public static class GatewayChatHelper
     internal static void HandleExternalLinks(CoreWebView2 core, Func<string?> chatUrl, Func<Uri, Task> launch) =>
         core.WebMessageReceived += (sender, args) =>
         {
-            if (ChatBrowserNavigationPolicy.WebChatLink(args.Source, chatUrl(), args.WebMessageAsJson) is { } uri)
+            // The page also posts objects here, such as "ready". Only the bridge posts a string.
+            if (!args.WebMessageAsJson.StartsWith('"')) return;
+            if (ChatBrowserNavigationPolicy.WebChatLink(args.Source, chatUrl(), args.TryGetWebMessageAsString()) is { } uri)
                 _ = launch(uri);
             else
                 Logger.Warn("Web chat link request refused.");

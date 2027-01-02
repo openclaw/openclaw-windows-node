@@ -57,8 +57,7 @@ public sealed partial class GatewayFixtureUiTests
         {
             run.Gateway.WebChatDocument = """
                 <!doctype html><link rel="icon" href="data:,"><script>
-                window.webkit.messageHandlers.openclawLink.postMessage(
-                  { type: "open-link", url: "https://user@link.example/", target: "external" });
+                window.chrome.webview.postMessage("https://user@link.example/");
                 </script>
                 """;
             await run.InvokeAsync("app.navigate", new { page = "chat" });

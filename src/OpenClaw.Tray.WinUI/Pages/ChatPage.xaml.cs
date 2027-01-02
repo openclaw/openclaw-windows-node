@@ -1232,7 +1232,7 @@ public sealed partial class ChatPage : Page
                 return;
             _webViewInitialized = true;
             GatewayChatHelper.HandleExternalLinks(
-                WebView.CoreWebView2, () => _chatUrl, ChatMarkdownLinkActions.OpenDeferredExternallyAsync);
+                WebView.CoreWebView2, () => _pageActive ? _chatUrl : null, ChatMarkdownLinkActions.OpenDeferredExternallyAsync);
 
             _navCompletedHandler = (s, e) =>
             {
