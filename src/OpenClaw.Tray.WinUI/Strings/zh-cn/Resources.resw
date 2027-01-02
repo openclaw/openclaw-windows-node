@@ -349,6 +349,15 @@
 
 {0}</value>
   </data>
+  <data name="Update_Title_DownloadTimedOut" xml:space="preserve">
+    <value>更新下载已超时</value>
+  </data>
+  <data name="Update_Message_DownloadTimedOut" xml:space="preserve">
+    <value>下载已停止，因为没有收到新数据。请先关闭此提示，再选择{0}重试。</value>
+  </data>
+  <data name="Update_Message_ResponseHeaderTimedOut" xml:space="preserve">
+    <value>更新服务器在下载开始前没有响应。请先关闭此提示，再选择{0}重试。</value>
+  </data>
   <data name="Update_Title_Skipped" xml:space="preserve">
     <value>已跳过更新检查</value>
   </data>

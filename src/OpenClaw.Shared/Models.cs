@@ -1145,6 +1145,8 @@ public class UpdateCommandCenterInfo
 {
     public const string AvailableStatus = "Available";
     public const string SkippedByUserDetail = "skipped by user";
+    public const string DownloadTimedOutDetail = "download timed out";
+    public const string ResponseHeaderTimedOutDetail = "response headers timed out";
 
     /// <summary>A newer release is known and the user has not chosen to skip it.</summary>
     public bool IsUpdateAvailable =>

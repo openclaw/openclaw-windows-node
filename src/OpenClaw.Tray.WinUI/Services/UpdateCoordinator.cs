@@ -317,7 +317,66 @@ internal sealed class UpdateCoordinator(
                     _settings.SkippedUpdateTag = string.Empty;
                     _settings.Save();
                 }
-                var installed = await DownloadAndInstallUpdateAsync(updater);
+                bool installed;
+                try
+                {
+                    installed = await DownloadAndInstallUpdateAsync(updater);
+                }
+                catch (UpdateDownloadHeaderTimedOutException)
+                {
+                    Logger.Warn("Update download response headers timed out.");
+                    appState.UpdateInfo = new UpdateCommandCenterInfo
+                    {
+                        Status = "Failed",
+                        CurrentVersion = AppVersionInfo.Version,
+                        LatestVersion = releaseTag,
+                        CheckedAt = DateTime.UtcNow,
+                        Detail = UpdateCommandCenterInfo.ResponseHeaderTimedOutDetail
+                    };
+                    try
+                    {
+                        await new UpdateDownloadTimeoutDialog("Update_Message_ResponseHeaderTimedOut").ShowAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn($"[Update] Download timeout notice could not be shown: {ex.Message}");
+                    }
+                    return true;
+                }
+                catch (UpdateDownloadInactivityCanceledException)
+                {
+                    Logger.Warn("Update download inactivity deadline expired.");
+                    appState.UpdateInfo = new UpdateCommandCenterInfo
+                    {
+                        Status = "Failed",
+                        CurrentVersion = AppVersionInfo.Version,
+                        LatestVersion = releaseTag,
+                        CheckedAt = DateTime.UtcNow,
+                        Detail = UpdateCommandCenterInfo.DownloadTimedOutDetail
+                    };
+                    try
+                    {
+                        await new UpdateDownloadTimeoutDialog().ShowAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn($"[Update] Download timeout notice could not be shown: {ex.Message}");
+                    }
+                    return true;
+                }
+                catch (OperationCanceledException)
+                {
+                    Logger.Info("Update download canceled.");
+                    appState.UpdateInfo = new UpdateCommandCenterInfo
+                    {
+                        Status = UpdateCommandCenterInfo.AvailableStatus,
+                        CurrentVersion = AppVersionInfo.Version,
+                        LatestVersion = releaseTag,
+                        CheckedAt = DateTime.UtcNow,
+                        Detail = "download canceled"
+                    };
+                    return true;
+                }
                 if (!installed && _updaterLoader.Failure is null)
                 {
                     appState.UpdateInfo = new UpdateCommandCenterInfo
@@ -468,6 +527,18 @@ internal sealed class UpdateCoordinator(
                             LocalizationHelper.Format("Update_Message_UpToDate", info.CurrentVersion));
                         break;
                     case "Failed":
+                        if (string.Equals(
+                                info.Detail,
+                                UpdateCommandCenterInfo.DownloadTimedOutDetail,
+                                StringComparison.Ordinal) ||
+                            string.Equals(
+                                info.Detail,
+                                UpdateCommandCenterInfo.ResponseHeaderTimedOutDetail,
+                                StringComparison.Ordinal))
+                        {
+                            break;
+                        }
+
                         // Format string ends with "\n\n{0}"; an empty Detail
                         // would leave a dangling blank line. Trim only the
                         // newline characters we added, never arbitrary
@@ -576,12 +647,47 @@ internal sealed class UpdateCoordinator(
     private async Task<bool> DownloadAndInstallUpdateAsync(IUpdateBackend updater)
     {
         DownloadProgressDialog? progressDialog = null;
+        using var downloadDeadline = UpdateDownloadDeadline.Start();
+        using var windowClosed = new CancellationTokenSource();
+        using var downloadCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            downloadDeadline.Token, windowClosed.Token);
+        void CancelBecauseWindowClosed(object? sender, EventArgs args)
+        {
+            try { windowClosed.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
         try
         {
             progressDialog = new DownloadProgressDialog();
+            progressDialog.Closed += CancelBecauseWindowClosed;
             progressDialog.ShowAsync(); // Fire and forget
 
-            return await updater.DownloadAndInstallAsync(() => TryCloseProgressDialog(progressDialog));
+            var attempt = await UpdateDownloadCancellation.FinishAsync(
+                updater.DownloadAndInstallAsync(
+                    () => TryCloseProgressDialog(progressDialog),
+                    downloadCancellation.Token,
+                    downloadDeadline.ReportDownloadedBytes),
+                downloadCancellation.Token);
+            if (attempt.ResponseHeaderTimedOut)
+                throw new UpdateDownloadHeaderTimedOutException();
+            if (!attempt.Installed)
+                TryCloseProgressDialog(progressDialog);
+            return attempt.Installed;
+        }
+        catch (UpdateDownloadHeaderTimedOutException)
+        {
+            TryCloseProgressDialog(progressDialog);
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            var closedByUser = windowClosed.IsCancellationRequested;
+            TryCloseProgressDialog(progressDialog);
+            if (UpdateDownloadCancellation.StoppedForInactivity(
+                    closedByUser, downloadDeadline.Token.IsCancellationRequested))
+                throw new UpdateDownloadInactivityCanceledException();
+            throw;
         }
         catch (Exception ex) when (UpdateBackendLoader.IsDependencyFailure(ex))
         {
@@ -594,6 +700,11 @@ internal sealed class UpdateCoordinator(
             Logger.Error($"Update failed: {ex.Message}");
             TryCloseProgressDialog(progressDialog);
             return false;
+        }
+        finally
+        {
+            if (progressDialog is not null)
+                progressDialog.Closed -= CancelBecauseWindowClosed;
         }
     }
 

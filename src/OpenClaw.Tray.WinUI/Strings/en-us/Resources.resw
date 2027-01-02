@@ -376,6 +376,15 @@
 
 {0}</value>
   </data>
+  <data name="Update_Title_DownloadTimedOut" xml:space="preserve">
+    <value>Update download timed out</value>
+  </data>
+  <data name="Update_Message_DownloadTimedOut" xml:space="preserve">
+    <value>The download stopped because no new data arrived. Close this notice, then choose {0} to try again.</value>
+  </data>
+  <data name="Update_Message_ResponseHeaderTimedOut" xml:space="preserve">
+    <value>The update server did not answer before the download started. Close this notice, then choose {0} to try again.</value>
+  </data>
   <data name="Update_Title_Skipped" xml:space="preserve">
     <value>Update check skipped</value>
   </data>

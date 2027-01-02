@@ -349,6 +349,15 @@
 
 {0}</value>
   </data>
+  <data name="Update_Title_DownloadTimedOut" xml:space="preserve">
+    <value>Le téléchargement de la mise à jour a expiré</value>
+  </data>
+  <data name="Update_Message_DownloadTimedOut" xml:space="preserve">
+    <value>Le téléchargement s'est arrêté car aucune nouvelle donnée n'est arrivée. Fermez cet avis, puis choisissez {0} pour réessayer.</value>
+  </data>
+  <data name="Update_Message_ResponseHeaderTimedOut" xml:space="preserve">
+    <value>Le serveur de mise à jour n'a pas répondu avant le début du téléchargement. Fermez cet avis, puis choisissez {0} pour réessayer.</value>
+  </data>
   <data name="Update_Title_Skipped" xml:space="preserve">
     <value>Vérification ignorée</value>
   </data>
