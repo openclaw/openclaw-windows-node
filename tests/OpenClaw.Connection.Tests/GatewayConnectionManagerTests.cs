@@ -6523,6 +6523,57 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_OtherUrlRetryKeepsTheEditedCredential()
+    {
+        var editedTunnel = new SshTunnelConfig("user", "edited-host", 22, 18792);
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a",
+            SshTunnel = new SshTunnelConfig("user", "tunnel-host", 22, 18791)
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        _manager.SharedTokenHandshakeTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+        try
+        {
+            var first = _manager.ConnectWithSharedTokenAsync("wss://old.example", "first-token", sshTunnel: null);
+            await WaitUntilAsync(() =>
+                _factory.CreatedClients.Count == 1 &&
+                _factory.CreatedClients[0].DialFirstCalls >= 1);
+            var edited = _registry.GetById("gw-a")! with
+            {
+                SharedGatewayToken = "user-token",
+                SshTunnel = editedTunnel
+            };
+            _registry.AddOrUpdate(edited);
+            _registry.Save();
+            var second = _manager.ConnectWithSharedTokenAsync(
+                "wss://other.example",
+                "user-token",
+                sshTunnel: null);
+            await WaitUntilAsync(() => _factory.CreatedClients.Count == 2);
+            _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
+            var secondResult = await second.WaitAsync(StepTimeout);
+            Assert.Equal(SetupCodeOutcome.ConnectionFailed, secondResult.Outcome);
+            var saved = _registry.GetById("gw-a");
+            Assert.Equal("user-token", saved?.SharedGatewayToken);
+            Assert.Equal(editedTunnel, saved?.SshTunnel);
+            Assert.Equal("boot-a", saved?.BootstrapToken);
+            Assert.Null(_registry.FindByUrl("wss://other.example"));
+            _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+            await first.WaitAsync(StepTimeout);
+        }
+        finally
+        {
+            _manager.SharedTokenHandshakeTimeout = null;
+        }
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_AdmissionDuringSettingsKeepsTheAdmittedGateway()
     {
         _registry.AddOrUpdate(new GatewayRecord
@@ -6577,12 +6628,8 @@ public class GatewayConnectionManagerTests : IDisposable
             Assert.Equal(admitted?.Id, _registry.ActiveGatewayId);
             Assert.Equal("admitted-token", admitted?.SharedGatewayToken);
             Assert.Null(_registry.FindByUrl("wss://later.example"));
-            if (_manager.CurrentSnapshot.OperatorState != RoleConnectionState.Connected &&
-                _factory.CreatedClients.Count > clientsBeforeRollback)
-                _factory.CreatedClients[^1].SimulateHandshake();
-            await WaitUntilAsync(() =>
-                _manager.CurrentSnapshot.OperatorState == RoleConnectionState.Connected &&
-                _manager.CurrentSnapshot.GatewayId == admitted!.Id);
+            Assert.Equal(RoleConnectionState.Connected, _manager.CurrentSnapshot.OperatorState);
+            Assert.Equal(admitted?.Id, _manager.CurrentSnapshot.GatewayId);
             _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
             await first.WaitAsync(StepTimeout);
         }
@@ -6644,6 +6691,7 @@ public class GatewayConnectionManagerTests : IDisposable
                 });
             var secondResult = await second.WaitAsync(StepTimeout);
             Assert.Equal(SetupCodeOutcome.ConnectionFailed, secondResult.Outcome);
+            Assert.False(secondResult.GatewayCommitted);
             Assert.Contains("Saved settings could not follow the saved gateway.", secondResult.ErrorMessage, StringComparison.Ordinal);
             Assert.Equal("gw-disk", _registry.ActiveGatewayId);
             Assert.Equal("gw-disk", followed?.Id);
@@ -6708,7 +6756,7 @@ public class GatewayConnectionManagerTests : IDisposable
                 });
             var secondResult = await second.WaitAsync(StepTimeout);
             Assert.Equal(SetupCodeOutcome.ConnectionFailed, secondResult.Outcome);
-            Assert.True(secondResult.GatewayCommitted);
+            Assert.False(secondResult.GatewayCommitted);
             Assert.True(cleared);
             Assert.False(restoredRemovedProfile);
             Assert.Null(_registry.ActiveGatewayId);
