@@ -939,8 +939,7 @@ public sealed class GatewayConnectionManager :
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
                 _ = HandleHandshakeSucceededAsync(gen);
-                if (string.Equals(subscribedGatewayId, _unadmittedSharedTokenCandidateId, StringComparison.Ordinal))
-                    _unadmittedSharedTokenAdmitted = true;
+                MarkUnadmittedSharedTokenAdmission(subscribedGatewayId);
                 admission?.TrySetResult(new(SetupCodeOutcome.Success, GatewayCommitted: true));
                 ObserveBackgroundFault(
                     ReconcileGatewayUpdateAsync(lifecycle.DataClient, gen, subscribedGatewayId, operatorOperationCancellation),
@@ -961,6 +960,7 @@ public sealed class GatewayConnectionManager :
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
                 _ = HandlePairingRequiredAsync(requestId, gen);
+                MarkUnadmittedSharedTokenAdmission(subscribedGatewayId);
                 admission?.TrySetResult(new(SetupCodeOutcome.Success, GatewayCommitted: true));
             };
             lifecycle.DataClient.NodePairListUpdated += (s, list) =>
@@ -2289,13 +2289,25 @@ public sealed class GatewayConnectionManager :
                     _logger.Warn($"[ConnMgr] Failed to persist shared-token gateway update: {ex.Message}");
                     if (inheritsUnadmitted)
                     {
+                        var restoredPriorSelection = false;
                         try
                         {
-                            _registry.ReplaceSnapshotAndSave(committed, preWrite);
+                            var saved = _registry.ReplaceSnapshotAndSave(committed, preWrite);
+                            restoredPriorSelection = string.Equals(
+                                saved.ActiveId, preWrite.ActiveId, StringComparison.Ordinal);
                         }
                         catch (Exception rollbackError)
                         {
                             _logger.Warn($"[ConnMgr] Shared-token settings failure could not restore the pending gateway: {rollbackError.Message}");
+                            restoredPriorSelection = string.Equals(
+                                _registry.GetSnapshot().ActiveId, preWrite.ActiveId, StringComparison.Ordinal);
+                        }
+                        if (!restoredPriorSelection)
+                        {
+                            return new SetupCodeResult(
+                                SetupCodeOutcome.ConnectionFailed,
+                                ex.Message,
+                                GatewayCommitted: true);
                         }
                         _unadmittedSharedTokenBaseline = ownedBaseline;
                         _unadmittedSharedTokenCandidateId = ownedCandidateId;
@@ -2948,12 +2960,15 @@ public sealed class GatewayConnectionManager :
     {
         if (!string.Equals(candidateId, rollbackBaselineRowId, StringComparison.Ordinal))
             return preWriteCandidate ?? previousCandidate;
-        if (previousCandidate is null || preWriteCandidate is null)
-            return previousCandidate ?? preWriteCandidate;
+        if (previousCandidate is null)
+            return null;
+        if (preWriteCandidate is null)
+            return previousCandidate;
         return preWriteCandidate with
         {
             SharedGatewayToken = previousCandidate.SharedGatewayToken,
             BootstrapToken = previousCandidate.BootstrapToken,
+            SshTunnel = previousCandidate.SshTunnel,
         };
     }
 
@@ -4398,6 +4413,12 @@ public sealed class GatewayConnectionManager :
         }
 
         return enabled;
+    }
+
+    private void MarkUnadmittedSharedTokenAdmission(string gatewayId)
+    {
+        if (string.Equals(gatewayId, _unadmittedSharedTokenCandidateId, StringComparison.Ordinal))
+            _unadmittedSharedTokenAdmitted = true;
     }
 
     private bool IsCurrentGatewayAttempt(long expectedGeneration, string expectedGatewayId) =>
