@@ -148,7 +148,7 @@ public sealed class GatewayConnectionManager :
     private long _unadmittedSharedTokenEpoch;
     private bool _sharedTokenAttemptInheritsUnadmittedBaseline;
     private bool _unadmittedSharedTokenAdmitted;
-    private GatewayRecord? _unadmittedAttemptWrite;
+    private readonly List<GatewayRecord> _pendingAttemptWrites = new();
     private long _sharedTokenOperatorEpoch;
     private string? _sharedTokenOperatorGatewayId;
     private bool _priorSharedTokenOperatorAdmitted;
@@ -2278,7 +2278,6 @@ public sealed class GatewayConnectionManager :
                 var ownedRecoveryGatewayId = _unadmittedSharedTokenRecoveryGatewayId;
                 var ownedRecoveryState = _unadmittedSharedTokenRecoveryState;
                 var ownedAdmitted = _unadmittedSharedTokenAdmitted;
-                var publishInherits = inheritsUnadmitted;
                 BeforeSharedTokenCandidatePublish?.Invoke();
                 var committed = _registry.SaveActiveCandidate(live, record, cancellationToken, callerDeadlineUtc);
                 if (inheritsUnadmitted && _unadmittedSharedTokenAdmitted)
@@ -2300,8 +2299,7 @@ public sealed class GatewayConnectionManager :
                     _unadmittedSharedTokenRecoveryGatewayId = restoreLiveGatewayId;
                     _unadmittedSharedTokenRecoveryState = observedState;
                 }
-                if (!publishInherits)
-                    _unadmittedAttemptWrite = record;
+                _pendingAttemptWrites.Add(record);
                 sharedTokenAttemptEpoch = ++_unadmittedSharedTokenEpoch;
                 _unadmittedSharedTokenAdmitted = false;
 
@@ -2313,6 +2311,13 @@ public sealed class GatewayConnectionManager :
                     rollbackBaselineRowId = null;
                     inheritsUnadmitted = false;
                     _unadmittedSharedTokenBaseline = preWrite;
+                    previousActiveId = previous.ActiveId;
+                    previousState = CurrentSnapshot.OperatorState;
+                    restoreLiveGatewayId = _activeGatewayRecordId == previousActiveId && OperatorClient is not null &&
+                        previousState is RoleConnectionState.Connected or RoleConnectionState.Connecting or RoleConnectionState.PairingRequired
+                        ? previousActiveId : null;
+                    _unadmittedSharedTokenRecoveryGatewayId = restoreLiveGatewayId;
+                    _unadmittedSharedTokenRecoveryState = previousState;
                     _priorSharedTokenOperatorAdmitted = false;
                 }
 
@@ -2371,6 +2376,9 @@ public sealed class GatewayConnectionManager :
                         {
                             if (winner is not null && onGatewayCommitted is not null)
                                 await onGatewayCommitted(winner, CancellationToken.None).ConfigureAwait(false);
+                            else if (winner is null && (preWrite.Records.Count > 0 || preWrite.ActiveId is not null) &&
+                                     onRejectedSettingsCleared is not null)
+                                await onRejectedSettingsCleared(CancellationToken.None).ConfigureAwait(false);
                             else if (winner is null && onNoActiveGateway is not null)
                                 await onNoActiveGateway(CancellationToken.None).ConfigureAwait(false);
                         }
@@ -2434,7 +2442,7 @@ public sealed class GatewayConnectionManager :
                                 record, ref committedForCleanup, ref previousForCleanup, ref preWriteForCleanup);
                             if (!TryBuildSharedTokenPartialRollback(
                                     liveNow, committedForCleanup, previousForCleanup, preWriteForCleanup,
-                                    rollbackBaselineRowId, _unadmittedAttemptWrite, candidateForCleanup, out var cleaned))
+                                    rollbackBaselineRowId, _pendingAttemptWrites, candidateForCleanup, out var cleaned))
                                 return;
                             _registry.ReplaceSnapshotAndSave(liveNow, cleaned);
                         }
@@ -2819,7 +2827,7 @@ public sealed class GatewayConnectionManager :
                     _unadmittedSharedTokenRecoveryGatewayId = null;
                     _unadmittedSharedTokenRecoveryState = null;
                     _unadmittedSharedTokenAdmitted = false;
-                    _unadmittedAttemptWrite = null;
+                    _pendingAttemptWrites.Clear();
                     _priorSharedTokenOperatorAdmitted = false;
                 }
                 if (!lifecycleLeaseDisposed)
@@ -2900,7 +2908,7 @@ public sealed class GatewayConnectionManager :
         async Task<(SetupCodeResult Result, bool Restored)?> ApplyAsync(GatewayRegistrySnapshot source)
         {
             if (GatewayRegistry.HasSameSetupAuthority(source, committed) ||
-                !TryBuildSharedTokenPartialRollback(source, committed, previous, preWrite, rollbackBaselineRowId, _unadmittedAttemptWrite, candidate, out var rolledBack))
+                !TryBuildSharedTokenPartialRollback(source, committed, previous, preWrite, rollbackBaselineRowId, _pendingAttemptWrites, candidate, out var rolledBack))
                 return null;
 
             try
@@ -2951,7 +2959,7 @@ public sealed class GatewayConnectionManager :
             return null;
         }
 
-        if (!TryBuildSharedTokenPartialRollback(disk, committed, previous, preWrite, rollbackBaselineRowId, _unadmittedAttemptWrite, candidate, out _))
+        if (!TryBuildSharedTokenPartialRollback(disk, committed, previous, preWrite, rollbackBaselineRowId, _pendingAttemptWrites, candidate, out _))
             return null;
 
         try
@@ -2972,7 +2980,7 @@ public sealed class GatewayConnectionManager :
         GatewayRegistrySnapshot previous,
         GatewayRegistrySnapshot preWrite,
         string? rollbackBaselineRowId,
-        GatewayRecord? pendingAttemptWrite,
+        IReadOnlyList<GatewayRecord> pendingAttemptWrites,
         GatewayRecord candidate,
         out GatewayRegistrySnapshot rolledBack)
     {
@@ -2986,7 +2994,7 @@ public sealed class GatewayConnectionManager :
         var previousCandidate = previous.Records.FirstOrDefault(record => record.Id == candidate.Id);
         var preWriteCandidate = preWrite.Records.FirstOrDefault(record => record.Id == candidate.Id);
         var restoredCandidate = RestoreSharedTokenCandidateRow(
-            candidate.Id, rollbackBaselineRowId, previousCandidate, preWriteCandidate);
+            candidate.Id, rollbackBaselineRowId, previousCandidate, preWriteCandidate, pendingAttemptWrites);
         if (restoredCandidate is null)
             records.RemoveAll(record => record.Id == candidate.Id);
         else
@@ -3000,17 +3008,9 @@ public sealed class GatewayConnectionManager :
         {
             var ownedIndex = records.FindIndex(record => record.Id == rollbackBaselineRowId);
             var baselineRow = previous.Records.FirstOrDefault(record => record.Id == rollbackBaselineRowId);
-            if (ownedIndex >= 0 && baselineRow is not null && pendingAttemptWrite is not null)
-            {
-                var current = records[ownedIndex];
-                if (current.SharedGatewayToken == pendingAttemptWrite.SharedGatewayToken)
-                    current = current with { SharedGatewayToken = baselineRow.SharedGatewayToken };
-                if (current.BootstrapToken == pendingAttemptWrite.BootstrapToken)
-                    current = current with { BootstrapToken = baselineRow.BootstrapToken };
-                if (current.SshTunnel == pendingAttemptWrite.SshTunnel)
-                    current = current with { SshTunnel = baselineRow.SshTunnel };
-                records[ownedIndex] = current;
-            }
+            if (ownedIndex >= 0 && baselineRow is not null)
+                records[ownedIndex] = RestoreFieldsOwnedByPendingAttempts(
+                    records[ownedIndex], baselineRow, pendingAttemptWrites);
         }
 
         var candidateStillActive = string.Equals(source.ActiveId, candidate.Id, StringComparison.Ordinal);
@@ -3052,7 +3052,8 @@ public sealed class GatewayConnectionManager :
         string candidateId,
         string? rollbackBaselineRowId,
         GatewayRecord? previousCandidate,
-        GatewayRecord? preWriteCandidate)
+        GatewayRecord? preWriteCandidate,
+        IReadOnlyList<GatewayRecord> pendingAttemptWrites)
     {
         if (!string.Equals(candidateId, rollbackBaselineRowId, StringComparison.Ordinal))
             return preWriteCandidate ?? previousCandidate;
@@ -3060,12 +3061,21 @@ public sealed class GatewayConnectionManager :
             return null;
         if (preWriteCandidate is null)
             return previousCandidate;
-        return preWriteCandidate with
-        {
-            SharedGatewayToken = previousCandidate.SharedGatewayToken,
-            BootstrapToken = previousCandidate.BootstrapToken,
-            SshTunnel = previousCandidate.SshTunnel,
-        };
+        return RestoreFieldsOwnedByPendingAttempts(preWriteCandidate, previousCandidate, pendingAttemptWrites);
+    }
+
+    private static GatewayRecord RestoreFieldsOwnedByPendingAttempts(
+        GatewayRecord current,
+        GatewayRecord baseline,
+        IReadOnlyList<GatewayRecord> pendingAttemptWrites)
+    {
+        if (pendingAttemptWrites.Any(write => write.SharedGatewayToken == current.SharedGatewayToken))
+            current = current with { SharedGatewayToken = baseline.SharedGatewayToken };
+        if (pendingAttemptWrites.Any(write => write.BootstrapToken == current.BootstrapToken))
+            current = current with { BootstrapToken = baseline.BootstrapToken };
+        if (pendingAttemptWrites.Any(write => write.SshTunnel == current.SshTunnel))
+            current = current with { SshTunnel = baseline.SshTunnel };
+        return current;
     }
 
     private static bool SameGatewayRecord(GatewayRecord left, GatewayRecord right) =>
@@ -3158,7 +3168,7 @@ public sealed class GatewayConnectionManager :
         candidate = ApplyLearnedV2Signature(candidate, ref committed, ref previous, ref preWrite);
 
         var rollbackTarget = previous;
-        if (TryBuildSharedTokenPartialRollback(committed, committed, previous, preWrite, rollbackBaselineRowId, _unadmittedAttemptWrite, candidate, out var undone))
+        if (TryBuildSharedTokenPartialRollback(committed, committed, previous, preWrite, rollbackBaselineRowId, _pendingAttemptWrites, candidate, out var undone))
             rollbackTarget = undone;
         var expected = committed;
         try

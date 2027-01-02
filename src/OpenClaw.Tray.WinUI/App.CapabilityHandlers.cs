@@ -364,8 +364,9 @@ public partial class App
                 callerDeadlineUtc: callerDeadlineUtc,
                 onRejectedSettingsCleared: _ =>
                 {
-                    if (candidateSettings is { } expected)
-                        _gatewayDirectConnectService.ClearRejectedAttemptSettings(expected);
+                    var expected = candidateSettings ?? writeGuard;
+                    if (expected is { } current)
+                        _gatewayDirectConnectService.ClearRejectedAttemptSettings(current);
                     return Task.CompletedTask;
                 });
             var current = _connectionManager.CurrentSnapshot;
