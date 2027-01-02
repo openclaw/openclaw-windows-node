@@ -3994,6 +3994,62 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_CallerDeadlineReturnsTheSavedCandidate()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://old.example",
+            "saved-token",
+            sshTunnel: null,
+            onGatewayCommitted: null,
+            callerDeadlineUtc: DateTimeOffset.UtcNow.AddSeconds(1));
+        var result = await attempt.WaitAsync(TimeSpan.FromSeconds(3)); // test-timing-exception: the caller deadline must return before the handshake window
+        Assert.Equal(SetupCodeOutcome.Success, result.Outcome);
+        Assert.True(result.GatewayCommitted);
+        Assert.Equal("saved-token", _registry.GetById("gw-a")?.SharedGatewayToken);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_SecondSwitchProceedsAfterAFailedSwitch()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-switch",
+            Url = "wss://switch.example",
+            BootstrapToken = "boot-switch"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://old.example", "staged-token");
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        await _manager.SwitchGatewayAsync("missing-gateway");
+        await _manager.SwitchGatewayAsync("gw-switch").WaitAsync(TimeSpan.FromSeconds(2)); // test-timing-exception: the next switch must not wait out the handshake window
+        var result = await attempt.WaitAsync(StepTimeout);
+        Assert.True(result.GatewayCommitted);
+        Assert.Equal("gw-switch", _registry.ActiveGatewayId);
+        Assert.Equal("staged-token", _registry.GetById("gw-a")?.SharedGatewayToken);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_FailedSwitchStillRollsBackATokenMismatch()
     {
         _registry.AddOrUpdate(new GatewayRecord

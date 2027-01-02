@@ -2658,7 +2658,16 @@ public sealed class GatewayConnectionManager :
                     // A successful shared-token prevalidation does not replace the live handshake.
                     // Keep watching this client for protocol and listener failures inside the same budget.
                     observationStart ??= _credentialHandoffTimeProvider.GetTimestamp();
-                    var remaining = timeout - _credentialHandoffTimeProvider.GetElapsedTime(observationStart.Value);
+                    TimeSpan RemainingObservation()
+                    {
+                        var handshakeLeft = timeout - _credentialHandoffTimeProvider.GetElapsedTime(observationStart.Value);
+                        if (callerDeadlineUtc is not { } deadline)
+                            return handshakeLeft < TimeSpan.Zero ? TimeSpan.Zero : handshakeLeft;
+                        var callerLeft = deadline - _credentialHandoffTimeProvider.GetUtcNow();
+                        var left = handshakeLeft < callerLeft ? handshakeLeft : callerLeft;
+                        return left < TimeSpan.Zero ? TimeSpan.Zero : left;
+                    }
+                    var remaining = RemainingObservation();
                     if (remaining <= TimeSpan.Zero)
                         return await FinishIfRemoved(new(SetupCodeOutcome.Success, GatewayCommitted: true)).ConfigureAwait(false);
 
@@ -2674,20 +2683,34 @@ public sealed class GatewayConnectionManager :
                     var switchPreempted = false;
                     try
                     {
-                        var admissionWait = admission.Task.WaitAsync(
-                            remaining, _credentialHandoffTimeProvider, cancellation);
-                        var switchWait = BeginSwitchObservation();
-                        Task finished;
-                        try
+                        while (true)
                         {
-                            finished = await Task.WhenAny(admissionWait, switchWait).ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            EndSwitchObservation(switchWait);
-                        }
-                        if (finished != admissionWait && !admissionWait.IsCompleted)
-                        {
+                            remaining = RemainingObservation();
+                            if (remaining <= TimeSpan.Zero)
+                            {
+                                timedOut = true;
+                                outcome = new(SetupCodeOutcome.Success, GatewayCommitted: true);
+                                break;
+                            }
+
+                            var admissionWait = admission.Task.WaitAsync(
+                                remaining, _credentialHandoffTimeProvider, cancellation);
+                            var switchWait = BeginSwitchObservation();
+                            Task finished;
+                            try
+                            {
+                                finished = await Task.WhenAny(admissionWait, switchWait).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                EndSwitchObservation(switchWait);
+                            }
+                            if (finished == admissionWait || admissionWait.IsCompleted)
+                            {
+                                outcome = await admissionWait.ConfigureAwait(false);
+                                break;
+                            }
+
                             if (!lifecycleLeaseDisposed)
                             {
                                 lifecycleLease.Dispose();
@@ -2698,27 +2721,16 @@ public sealed class GatewayConnectionManager :
                                 switchOutcome = _pendingSwitchOutcome?.Task;
                             var switchSaved = switchOutcome is not null &&
                                 await switchOutcome.ConfigureAwait(false);
-                            if (!switchSaved)
-                            {
-                                if (lifecycleLeaseDisposed)
-                                {
-                                    lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(cancellation)
-                                        .ConfigureAwait(false);
-                                    lifecycleLeaseDisposed = false;
-                                }
-                                outcome = await admissionWait.ConfigureAwait(false);
-                            }
-                            else
+                            if (switchSaved)
                             {
                                 switchPreempted = true;
                                 outcome = new(
                                     SetupCodeOutcome.ConnectionFailed,
                                     "The shared-token connection was stopped or replaced.",
                                     GatewayCommitted: true);
+                                break;
                             }
                         }
-                        else
-                            outcome = await admissionWait.ConfigureAwait(false);
                     }
                     catch (TimeoutException)
                     {
