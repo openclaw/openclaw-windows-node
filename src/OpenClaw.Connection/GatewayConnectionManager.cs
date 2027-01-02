@@ -39,6 +39,8 @@ public sealed class GatewayConnectionManager :
     private const int DefaultSharedTokenHandshakeTimeoutMilliseconds = 15_000;
     private const string SettingsConflictKeepsRestoredCredentialsDetail =
         " Saved settings could not be updated. The rejected credentials were not restored.";
+    private const string SettingsCleanupFailedDetail =
+        " Saved settings could not be cleared. Open Connection settings and remove the old address.";
     private const string UnverifiedListenerOwnershipMessage =
         "Managed local gateway port is owned by a different or unverified process";
     private const string UnverifiedGatewayAnswerMessage =
@@ -83,6 +85,8 @@ public sealed class GatewayConnectionManager :
     private readonly TimeSpan _credentialHandoffTimeout;
     private readonly TimeProvider _credentialHandoffTimeProvider;
     internal Func<string, string, string, CancellationToken, Task<SetupCodeResult>>? SharedTokenValidator { get; set; }
+    internal TimeSpan SharedTokenValidationBudget { get; set; } = TimeSpan.FromSeconds(15);
+    internal Func<Task>? SharedTokenObservationReacquire { get; set; }
 
     public bool StartRuntimeWithCommittedSettings { get; private set; } = true;
 
@@ -2168,7 +2172,15 @@ public sealed class GatewayConnectionManager :
                         isolatedValidationTunnel?.OwnershipGeneration,
                         cancellationToken);
                     if (validation.Outcome != SetupCodeOutcome.Success)
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            return new SetupCodeResult(
+                                SetupCodeOutcome.ConnectionFailed,
+                                "The shared-token connection was cancelled before it saved a gateway.");
+                        }
                         return validation;
+                    }
                 }
 
                 var record = ((existing ?? new GatewayRecord { Id = recordId }) with
@@ -2312,6 +2324,8 @@ public sealed class GatewayConnectionManager :
                     }
                     finally
                     {
+                        if (SharedTokenObservationReacquire is not null)
+                            await SharedTokenObservationReacquire().ConfigureAwait(false);
                         await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
                         transitionLockHeld = true;
                     }
@@ -2360,9 +2374,18 @@ public sealed class GatewayConnectionManager :
                                 (recorded.GatewayCommitted || keepAcceptedReplacement))
                             {
                                 newerOwner = true;
-                                return recorded.GatewayCommitted
+                                var settingsDetail = await ReconcileStoppedSharedTokenAttemptSettingsAsync(
+                                    record,
+                                    previous,
+                                    onGatewayCommitted,
+                                    onNoActiveGateway,
+                                    onRejectedSettingsCleared).ConfigureAwait(false);
+                                var returned = recorded.GatewayCommitted
                                     ? recorded
                                     : recorded with { GatewayCommitted = true };
+                                if (settingsDetail is not null)
+                                    returned = returned with { ErrorMessage = (returned.ErrorMessage ?? "") + settingsDetail };
+                                return returned;
                             }
 
                             if (recorded.Outcome == SetupCodeOutcome.ConnectionFailed &&
@@ -2396,17 +2419,20 @@ public sealed class GatewayConnectionManager :
                 }
                 catch (Exception ex) when (ex is OperationCanceledException || _disposed || !transitionLockHeld)
                 {
+                    var stoppedMessage = "The shared-token connection was stopped or replaced.";
                     if (ex is OperationCanceledException && !_disposed && transitionLockHeld && gatewayCommitted)
                     {
-                        await ReconcileStoppedSharedTokenAttemptSettingsAsync(
+                        var settingsDetail = await ReconcileStoppedSharedTokenAttemptSettingsAsync(
                             record,
                             previous,
                             onGatewayCommitted,
                             onNoActiveGateway,
                             onRejectedSettingsCleared).ConfigureAwait(false);
+                        if (settingsDetail is not null)
+                            stoppedMessage += settingsDetail;
                     }
 
-                    return new(SetupCodeOutcome.ConnectionFailed, "The shared-token connection was stopped or replaced.",
+                    return new(SetupCodeOutcome.ConnectionFailed, stoppedMessage,
                         gatewayUrl, IsActiveCandidate(record, _registry.GetSnapshot()));
                 }
                 catch (Exception ex)
@@ -2667,7 +2693,7 @@ public sealed class GatewayConnectionManager :
         snapshot.ActiveId == candidate.Id &&
         snapshot.Records.Any(r => (r with { LastConnected = null }) == (candidate with { LastConnected = null }));
 
-    private async Task ReconcileStoppedSharedTokenAttemptSettingsAsync(
+    private async Task<string?> ReconcileStoppedSharedTokenAttemptSettingsAsync(
         GatewayRecord candidate,
         GatewayRegistrySnapshot previous,
         Func<GatewayRecord, CancellationToken, Task>? onGatewayCommitted,
@@ -2675,7 +2701,7 @@ public sealed class GatewayConnectionManager :
         Func<CancellationToken, Task>? onRejectedSettingsCleared)
     {
         if (IsActiveCandidate(candidate, _registry.GetSnapshot()))
-            return;
+            return null;
 
         try
         {
@@ -2685,22 +2711,24 @@ public sealed class GatewayConnectionManager :
             {
                 if (onGatewayCommitted is not null)
                     await onGatewayCommitted(active, CancellationToken.None).ConfigureAwait(false);
-                return;
+                return null;
             }
 
             if (previous.ActiveId is not null)
             {
                 if (onRejectedSettingsCleared is not null)
                     await onRejectedSettingsCleared(CancellationToken.None).ConfigureAwait(false);
-                return;
+                return null;
             }
 
             if (onNoActiveGateway is not null)
                 await onNoActiveGateway(CancellationToken.None).ConfigureAwait(false);
+            return null;
         }
         catch (Exception settingsError)
         {
             _logger.Warn($"[ConnMgr] Failed to reconcile shared-token settings after stop: {settingsError.Message}");
+            return SettingsCleanupFailedDetail;
         }
     }
 
@@ -2884,9 +2912,9 @@ public sealed class GatewayConnectionManager :
 
         try
         {
+            await client.ConnectAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            budget.CancelAfter(TimeSpan.FromSeconds(15));
-            await client.ConnectAsync().WaitAsync(budget.Token).ConfigureAwait(false);
+            budget.CancelAfter(SharedTokenValidationBudget);
             return await completion.Task.WaitAsync(budget.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

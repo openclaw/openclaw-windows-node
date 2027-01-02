@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using OpenClaw.Shared;
@@ -4493,6 +4496,279 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, followUpResult.Outcome);
         Assert.False(followUpResult.GatewayCommitted);
         Assert.Contains("gateway token mismatch", followUpResult.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_ProtocolMismatchAfterRemoveKeepsTheDiagnosis()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a",
+            SshTunnel = new SshTunnelConfig("user", "tunnel-host", 22, 18791)
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        var cleared = false;
+        var restoredPreviousSettings = false;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _manager.SharedTokenObservationReacquire = async () =>
+        {
+            entered.TrySetResult();
+            await release.Task;
+        };
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://new.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: null,
+            onNoActiveGateway: _ =>
+            {
+                restoredPreviousSettings = true;
+                return Task.CompletedTask;
+            },
+            onRejectedSettingsCleared: _ =>
+            {
+                cleared = true;
+                return Task.CompletedTask;
+            });
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        var client = _factory.CreatedClients[0];
+        client.SimulateProtocolCompatibility(GatewayProtocolCompatibility.FromGatewayExpectation(5, 3));
+        client.SimulateConnectionFailure(GatewayErrorKind.ProtocolMismatch);
+        await entered.Task.WaitAsync(StepTimeout);
+        var replacementId = _registry.ActiveGatewayId;
+        Assert.NotNull(replacementId);
+        _registry.Remove(replacementId);
+        _registry.SetActive(null);
+        _registry.Save();
+        var disconnect = _manager.DisconnectByUserAsync();
+        await disconnect.WaitAsync(StepTimeout);
+        release.TrySetResult();
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.ProtocolMismatch, result.ErrorKind);
+        Assert.Contains("protocol", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.True(cleared);
+        Assert.False(restoredPreviousSettings);
+        Assert.Null(_registry.ActiveGatewayId);
+        Assert.NotNull(_registry.GetById("gw-a")?.SshTunnel);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_SettingsCleanupFailureReportsTheOldAddress()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a",
+            SshTunnel = new SshTunnelConfig("user", "tunnel-host", 22, 18791)
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync(
+            "wss://new.example",
+            "rejected-token",
+            sshTunnel: null,
+            onGatewayCommitted: null,
+            onRejectedSettingsCleared: _ => throw new IOException("settings.json could not be written"));
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        var replacementId = _registry.ActiveGatewayId;
+        Assert.NotNull(replacementId);
+        _registry.Remove(replacementId);
+        _registry.SetActive(null);
+        _registry.Save();
+        await _manager.DisconnectByUserAsync().WaitAsync(StepTimeout);
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Contains("stopped or replaced", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("could not be cleared", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Connection settings", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.False(result.GatewayCommitted);
+        Assert.Null(_registry.ActiveGatewayId);
+        Assert.NotNull(_registry.GetById("gw-a")?.SshTunnel);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_CallerCancelDuringGracefulCloseReleasesTheConnection()
+    {
+        using var server = new CloseWithholdingWebSocketServer();
+        var url = $"ws://127.0.0.1:{server.Port}";
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-1",
+            Url = url,
+            SharedGatewayToken = "old-shared"
+        });
+        _registry.SetActive("gw-1");
+        _registry.Save();
+        var identity = new DeviceIdentity(_registry.GetIdentityDirectory("gw-1"));
+        identity.Initialize();
+        identity.StoreDeviceTokenForRole("operator", "device-token");
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        await using var manager = new GatewayConnectionManager(
+            _resolver, _factory, _registry, NullLogger.Instance)
+        {
+            SharedTokenValidationBudget = TimeSpan.FromMilliseconds(200)
+        };
+        using var cancellation = new CancellationTokenSource();
+        var attempt = manager.ConnectWithSharedTokenAsync(
+            url,
+            "accepted-token",
+            sshTunnel: null,
+            onGatewayCommitted: null,
+            cancellationToken: cancellation.Token);
+        await server.UpgradeCompleted.WaitAsync(StepTimeout);
+        await server.CloseFrameReceived.WaitAsync(StepTimeout);
+        cancellation.Cancel();
+        await server.PeerDisconnected.WaitAsync(StepTimeout);
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Contains("cancelled before it saved", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.False(manager.IsManualGatewayLifecycleInProgress);
+        var followUp = manager.ConnectWithSharedTokenAsync("wss://other.example", "later-token");
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+        var followUpResult = await followUp.WaitAsync(StepTimeout);
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, followUpResult.Outcome);
+        Assert.False(followUpResult.GatewayCommitted);
+        Assert.Contains("gateway token mismatch", followUpResult.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class CloseWithholdingWebSocketServer : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly TaskCompletionSource _upgraded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _closeFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Port { get; }
+        public Task UpgradeCompleted => _upgraded.Task;
+        public Task CloseFrameReceived => _closeFrame.Task;
+        public Task PeerDisconnected => _disconnected.Task;
+
+        public CloseWithholdingWebSocketServer()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = AcceptLoopAsync();
+        }
+
+        private async Task AcceptLoopAsync()
+        {
+            try
+            {
+                var tcp = await _listener.AcceptTcpClientAsync(_cts.Token);
+                _ = HandleAsync(tcp);
+            }
+            catch { /* torn down with the test */ }
+        }
+
+        private async Task HandleAsync(TcpClient tcp)
+        {
+            try
+            {
+                var stream = tcp.GetStream();
+                var buf = new byte[16384];
+                var sb = new StringBuilder();
+                while (!sb.ToString().Contains("\r\n\r\n"))
+                {
+                    var n = await stream.ReadAsync(buf, _cts.Token);
+                    if (n <= 0)
+                        return;
+                    sb.Append(Encoding.ASCII.GetString(buf, 0, n));
+                }
+                var key = sb.ToString().Split("\r\n")
+                    .FirstOrDefault(line => line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))
+                    ?.Split(':', 2)[1].Trim();
+                var accept = Convert.ToBase64String(SHA1.HashData(
+                    Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+                var response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+                    "Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(response), _cts.Token);
+                _upgraded.TrySetResult();
+                while (await ReadFrameAsync(stream))
+                {
+                }
+            }
+            catch { /* the peer abort ends the read */ }
+            finally
+            {
+                _disconnected.TrySetResult();
+                try { tcp.Dispose(); } catch { }
+            }
+        }
+
+        private async Task<bool> ReadFrameAsync(NetworkStream stream)
+        {
+            var header = new byte[2];
+            if (!await ReadExactAsync(stream, header))
+                return false;
+            var opcode = header[0] & 0x0F;
+            var masked = (header[1] & 0x80) != 0;
+            var length = header[1] & 0x7F;
+            if (length == 126)
+            {
+                var extended = new byte[2];
+                if (!await ReadExactAsync(stream, extended))
+                    return false;
+                length = (extended[0] << 8) | extended[1];
+            }
+            else if (length == 127)
+            {
+                return false;
+            }
+            if (masked && !await ReadExactAsync(stream, new byte[4]))
+                return false;
+            if (length > 0 && !await ReadExactAsync(stream, new byte[length]))
+                return false;
+            if (opcode == 8)
+                _closeFrame.TrySetResult();
+            return true;
+        }
+
+        private static async Task<bool> ReadExactAsync(NetworkStream stream, byte[] buffer)
+        {
+            var offset = 0;
+            while (offset < buffer.Length)
+            {
+                var read = await stream.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset));
+                if (read == 0)
+                    return false;
+                offset += read;
+            }
+            return true;
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            _listener.Stop();
+            _disconnected.TrySetResult();
+        }
     }
 
     [Fact]
