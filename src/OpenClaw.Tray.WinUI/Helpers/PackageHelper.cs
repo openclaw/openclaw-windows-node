@@ -14,6 +14,11 @@ internal static class PackageHelper
     /// </summary>
     public static bool IsPackaged => PackageVersion is not null;
 
+    /// <summary>Package identity alone does not establish Store servicing authority.</summary>
+    public static bool IsStoreSigned =>
+        IsPackaged && global::Windows.ApplicationModel.Package.Current.SignatureKind ==
+            global::Windows.ApplicationModel.PackageSignatureKind.Store;
+
     /// <summary>
     /// Returns the four-part Windows package identity version, or null when unpackaged.
     /// </summary>
