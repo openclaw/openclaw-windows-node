@@ -10,7 +10,8 @@ public sealed record SetupCodeResult(
     string? ErrorMessage = null,
     string? GatewayUrl = null,
     bool GatewayCommitted = false,
-    GatewayErrorKind ErrorKind = GatewayErrorKind.Unknown);
+    GatewayErrorKind ErrorKind = GatewayErrorKind.Unknown,
+    bool SelectionCleanupSettled = false);
 
 public enum SetupCodeOutcome
 {

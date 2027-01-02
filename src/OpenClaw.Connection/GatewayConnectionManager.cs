@@ -2096,11 +2096,13 @@ public sealed class GatewayConnectionManager :
             // Handshake observation keeps its own budget after the save.
             var timeout = ResolveSharedTokenHandshakeTimeout(
                 Environment.GetEnvironmentVariable(SharedTokenHandshakeTimeoutEnvironmentVariable));
-            using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(cancellationToken);
-            await _transitionSemaphore.WaitAsync(cancellationToken);
-            var transitionLockHeld = true;
+            var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync(cancellationToken);
+            var lifecycleLeaseDisposed = false;
+            var transitionLockHeld = false;
             try
             {
+                await _transitionSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                transitionLockHeld = true;
                 if (onAttemptStarted is not null)
                     await onAttemptStarted(CancellationToken.None).ConfigureAwait(false);
 
@@ -2284,10 +2286,11 @@ public sealed class GatewayConnectionManager :
                     await ConnectCoreAsync(id, admission: admission).ConfigureAwait(false);
                     if (_registry.GetById(id) is null)
                     {
-                        return await FinishIfRemoved(new SetupCodeResult(
+                        var removed = await FinishIfRemoved(new SetupCodeResult(
                             SetupCodeOutcome.ConnectionFailed,
                             "The gateway connection did not start.",
-                            GatewayCommitted: true)).ConfigureAwait(false);
+                            GatewayCommitted: false)).ConfigureAwait(false);
+                        return removed with { SelectionCleanupSettled = true };
                     }
                     if (_disposed)
                         throw new ObjectDisposedException(nameof(GatewayConnectionManager));
@@ -2495,8 +2498,13 @@ public sealed class GatewayConnectionManager :
                     if (!Directory.Exists(identityDir))
                         Directory.CreateDirectory(identityDir);
 
+                    if (timeout > TimeSpan.FromMilliseconds(DefaultSharedTokenHandshakeTimeoutMilliseconds))
+                    {
+                        lifecycleLease.Dispose();
+                        lifecycleLeaseDisposed = true;
+                    }
                     var outcome = await ConnectAndObserveAsync(recordId, existing is not null && hasDurableTokens);
-                    if (outcome.GatewayCommitted)
+                    if (outcome.GatewayCommitted || outcome.SelectionCleanupSettled)
                         return outcome with { GatewayUrl = gatewayUrl };
                     failure = outcome.ErrorMessage ?? "Gateway connection failed.";
                 }
@@ -2557,6 +2565,8 @@ public sealed class GatewayConnectionManager :
                     };
                     if (!newerOwner)
                         await DisconnectCoreAsync().ConfigureAwait(false);
+                    else
+                        EmitStateChanged();
                     if (restored && !newerOwner)
                     {
                         // Read this attempt's Stop before putting an older Stop flag back.
@@ -2595,6 +2605,11 @@ public sealed class GatewayConnectionManager :
             finally
             {
                 StartRuntimeWithCommittedSettings = true;
+                if (!lifecycleLeaseDisposed)
+                {
+                    lifecycleLease.Dispose();
+                    lifecycleLeaseDisposed = true;
+                }
                 if (isolatedValidationTunnel is not null)
                     await StopAndDisposeValidationTunnelAsync(isolatedValidationTunnel).ConfigureAwait(false);
 

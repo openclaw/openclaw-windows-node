@@ -5607,7 +5607,7 @@ public class GatewayConnectionManagerTests : IDisposable
         });
         _registry.SetActive("gw-a");
         _registry.Save();
-        var cleared = false;
+        var cleanups = 0;
         _resolver.OperatorCredential = new GatewayCredential(
             "pending", false, CredentialResolver.SourceSharedGatewayToken);
         var result = await _manager.ConnectWithSharedTokenAsync(
@@ -5623,12 +5623,14 @@ public class GatewayConnectionManagerTests : IDisposable
             },
             onRejectedSettingsCleared: _ =>
             {
-                cleared = true;
+                cleanups++;
                 return Task.CompletedTask;
             }).WaitAsync(StepTimeout);
 
         Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
-        Assert.True(cleared);
+        Assert.False(result.GatewayCommitted);
+        Assert.True(result.SelectionCleanupSettled);
+        Assert.Equal(1, cleanups);
         Assert.Null(_registry.ActiveGatewayId);
         Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
     }
@@ -5708,6 +5710,8 @@ public class GatewayConnectionManagerTests : IDisposable
         _registry.Save();
         _resolver.OperatorCredential = new GatewayCredential(
             "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        string? lastPublishedGatewayId = null;
+        manager.StateChanged += (_, snapshot) => lastPublishedGatewayId = snapshot.GatewayId;
         var attempt = manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
         await WaitUntilAsync(() =>
             _factory.CreatedClients.Count == 1 &&
@@ -5725,6 +5729,40 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal("gw-a", _registry.ActiveGatewayId);
         Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
         Assert.Null(manager.OperatorClient);
+        Assert.Equal("gw-a", lastPublishedGatewayId);
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_PendingHandshakeDoesNotBlockGatewaySwitch()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        Environment.SetEnvironmentVariable(
+            GatewayConnectionManager.SharedTokenHandshakeTimeoutEnvironmentVariable, "2147483647");
+        try
+        {
+            var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "pending-token");
+            await WaitUntilAsync(() =>
+                _factory.CreatedClients.Count == 1 &&
+                _factory.CreatedClients[0].DialFirstCalls >= 1);
+            await _manager.SwitchGatewayAsync("gw-a").WaitAsync(StepTimeout);
+            Assert.Equal("gw-a", _registry.ActiveGatewayId);
+            _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+            await attempt.WaitAsync(StepTimeout);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(
+                GatewayConnectionManager.SharedTokenHandshakeTimeoutEnvironmentVariable, null);
+        }
     }
 
     [Fact]
