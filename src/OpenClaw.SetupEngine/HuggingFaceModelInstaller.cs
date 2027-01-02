@@ -533,6 +533,10 @@ internal sealed partial class HuggingFaceModelInstaller : IHuggingFaceModelAcqui
                     $"The Hugging Face response declared {declaredLength} bytes; expected {artifact.SizeBytes} bytes.");
             }
 
+            // A web page is never the model, so keep the bytes already saved.
+            if (response.Content.Headers.ContentType?.MediaType == "text/html")
+                throw new HuggingFaceModelInstallException("The Hugging Face response was a web page, not the model.");
+
             resumeOffset = 0;
             partial.SetLength(0);
             hash.GetHashAndReset();

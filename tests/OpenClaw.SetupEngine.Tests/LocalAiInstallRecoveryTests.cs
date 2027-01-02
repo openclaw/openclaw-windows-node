@@ -106,6 +106,59 @@ public sealed class LocalAiInstallRecoveryTests
     }
 
     [Fact]
+    public async Task ModelInstall_WebPageWithoutALengthKeepsTheResumePoint()
+    {
+        using var temp = new TempDirectory();
+        byte[] modelBytes = "verified-model"u8.ToArray();
+        LocalModelInfo model = CreateModel(modelBytes);
+        LocalAiComponentIdentity component = TestComponent();
+        (string modelPath, string partialPath) = ResolveModelPaths(temp.Path, component, model);
+        Directory.CreateDirectory(Path.GetDirectoryName(partialPath)!);
+        await File.WriteAllBytesAsync(partialPath, modelBytes[..8]);
+        var offsets = new List<long?>();
+        bool blocked = true;
+        using var client = new HttpClient(new DelegateHandler(request =>
+        {
+            long? from = request.Headers.Range?.Ranges.Single().From;
+            offsets.Add(from);
+            if (blocked)
+            {
+                var page = new HttpResponseMessage(HttpStatusCode.OK) { Content = new UnknownLengthContent("<html>"u8.ToArray()) };
+                page.Content.Headers.ContentType = new MediaTypeHeaderValue("text/html") { CharSet = "utf-8" };
+                return page;
+            }
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = new ByteArrayContent(modelBytes[(int)from!..]),
+            };
+            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from.Value, modelBytes.Length - 1, modelBytes.Length);
+            return response;
+        }));
+
+        await Assert.ThrowsAsync<HuggingFaceModelInstallException>(() => CreateModelInstaller(client, temp.Path)
+            .InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None));
+        Assert.Equal(modelBytes[..8], await File.ReadAllBytesAsync(partialPath));
+
+        blocked = false;
+        await CreateModelInstaller(client, temp.Path)
+            .InstallAsync(temp.Path, component, model, progress: null, CancellationToken.None);
+        Assert.Equal(new long?[] { 8, 8 }, offsets);
+        Assert.Equal(modelBytes, await File.ReadAllBytesAsync(modelPath));
+    }
+
+    private sealed class UnknownLengthContent(byte[] body) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(body).AsTask();
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    [Fact]
     public async Task ModelInstall_InvalidRangePreservesPreexistingPartial()
     {
         using var temp = new TempDirectory();
