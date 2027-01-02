@@ -3838,6 +3838,36 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_DefaultWindowSwitchRestoresTheRejectedRow()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-switch",
+            Url = "wss://switch.example",
+            BootstrapToken = "boot-switch"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
+        await WaitUntilAsync(() => _registry.FindByUrl("wss://new.example") is not null);
+        await _manager.SwitchGatewayAsync("gw-switch").WaitAsync(StepTimeout);
+        var result = await attempt.WaitAsync(StepTimeout);
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-switch", _registry.ActiveGatewayId);
+        Assert.Null(_registry.FindByUrl("wss://new.example"));
+        Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_QueuedCallCanOutlastHandshakeBudgetBeforeSaving()
     {
         var clock = new ManualTimeProvider();

@@ -139,6 +139,8 @@ public sealed class GatewayConnectionManager :
     private long _pendingOperatorFailureGeneration;
     private GatewayErrorKind? _pendingOperatorFailureKind;
     private readonly Dictionary<long, AdmissionReceipt> _admissionReceipts = new();
+    private long _observedSharedTokenGeneration;
+    private TaskCompletionSource _manualSwitchPulse = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private GatewayRegistrySnapshot? _unadmittedSharedTokenBaseline;
     private string? _unadmittedSharedTokenCandidateId;
     private string? _unadmittedSharedTokenRecoveryGatewayId;
@@ -945,10 +947,10 @@ public sealed class GatewayConnectionManager :
             lifecycle.DataClient.HandshakeSucceeded += (s, e) =>
             {
                 if (!IsCurrentGatewayAttempt(gen, subscribedGatewayId)) return;
+                NoteAdmissionSuccess(gen);
                 _ = HandleHandshakeSucceededAsync(gen);
                 MarkUnadmittedSharedTokenAdmission(
                     subscribedGatewayId, sharedTokenOperatorEpoch, sharedTokenOperatorGatewayId, RoleConnectionState.Connected);
-                NoteAdmissionSuccess(gen);
                 admission?.TrySetResult(new(SetupCodeOutcome.Success, GatewayCommitted: true));
                 ObserveBackgroundFault(
                     ReconcileGatewayUpdateAsync(lifecycle.DataClient, gen, subscribedGatewayId, operatorOperationCancellation),
@@ -1939,9 +1941,20 @@ public sealed class GatewayConnectionManager :
         }
     }
 
+    private void SignalManualSwitch() => _manualSwitchPulse.TrySetResult();
+
+    private Task ConsumeManualSwitchPulse()
+    {
+        var pulse = _manualSwitchPulse;
+        if (pulse.Task.IsCompleted)
+            _manualSwitchPulse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return pulse.Task;
+    }
+
     public async Task SwitchGatewayAsync(string gatewayId)
     {
         ThrowIfDisposed();
+        SignalManualSwitch();
         using var lifecycleLease = await BeginManualGatewayLifecycleOperationAsync();
         await _transitionSemaphore.WaitAsync();
         try
@@ -2588,6 +2601,8 @@ public sealed class GatewayConnectionManager :
                         return await FinishIfRemoved(new(SetupCodeOutcome.Success, GatewayCommitted: true)).ConfigureAwait(false);
 
                     var generation = Interlocked.Read(ref _generation);
+                    lock (_operatorFailureLock)
+                        _observedSharedTokenGeneration = generation;
                     var cancellation = _operationCts.Token;
                     var observationStartedAt = observationStart.Value;
                     _transitionSemaphore.Release();
@@ -2595,10 +2610,22 @@ public sealed class GatewayConnectionManager :
                     SetupCodeResult outcome;
                     var timedOut = false;
                     var cancelled = false;
+                    var switchPreempted = false;
                     try
                     {
-                        outcome = await admission.Task.WaitAsync(
-                            remaining, _credentialHandoffTimeProvider, cancellation).ConfigureAwait(false);
+                        var admissionWait = admission.Task.WaitAsync(
+                            remaining, _credentialHandoffTimeProvider, cancellation);
+                        var finished = await Task.WhenAny(admissionWait, ConsumeManualSwitchPulse()).ConfigureAwait(false);
+                        if (finished != admissionWait && !admissionWait.IsCompleted)
+                        {
+                            switchPreempted = true;
+                            outcome = new(
+                                SetupCodeOutcome.ConnectionFailed,
+                                "The shared-token connection was stopped or replaced.",
+                                GatewayCommitted: false);
+                        }
+                        else
+                            outcome = await admissionWait.ConfigureAwait(false);
                     }
                     catch (TimeoutException)
                     {
@@ -2628,6 +2655,8 @@ public sealed class GatewayConnectionManager :
                         await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
                         transitionLockHeld = true;
                     }
+                    if (switchPreempted && !admission.Task.IsCompleted)
+                        return outcome;
                     if ((timedOut || cancelled) &&
                         !admission.Task.IsCompleted &&
                         TryGetInWindowAuthHandler(generation, observationStartedAt, timeout, out var pendingHandler))
@@ -2940,6 +2969,11 @@ public sealed class GatewayConnectionManager :
                 {
                     lifecycleLease.Dispose();
                     lifecycleLeaseDisposed = true;
+                }
+                lock (_operatorFailureLock)
+                {
+                    _admissionReceipts.Clear();
+                    _observedSharedTokenGeneration = 0;
                 }
                 if (isolatedValidationTunnel is not null)
                     await StopAndDisposeValidationTunnelAsync(isolatedValidationTunnel).ConfigureAwait(false);
@@ -3935,6 +3969,8 @@ public sealed class GatewayConnectionManager :
     {
         lock (_operatorFailureLock)
         {
+            if (_observedSharedTokenGeneration != generation)
+                return;
             var receipt = AdmissionReceiptSlot(generation);
             receipt.SuccessTimestamp ??= _credentialHandoffTimeProvider.GetTimestamp();
         }
