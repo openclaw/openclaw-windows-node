@@ -4002,12 +4002,15 @@ internal sealed class ChatConversationState
         // metadata explicitly.
         if (metadata.AssistantContent is not null && evt is not ChatBackgroundFinalEvent)
         {
+            // A saved reply can reconcile into a row above the newest one.
+            var savedId = (evt as ChatMessageEvent)?.Presentation?.MessageId;
+            var hasSavedRow = savedId is not null && next.Entries.Any(entry => entry.Presentation?.MessageId == savedId);
             for (var i = next.Entries.Count - 1; i >= 0; i--)
             {
                 var entry = next.Entries[i];
                 if (entry.Kind == ChatTimelineItemKind.User)
                     break;
-                if (entry.Kind != ChatTimelineItemKind.Assistant)
+                if (entry.Kind != ChatTimelineItemKind.Assistant || hasSavedRow && entry.Presentation?.MessageId != savedId)
                     continue;
 
                 if (beforeIds.Contains(entry.Id) &&

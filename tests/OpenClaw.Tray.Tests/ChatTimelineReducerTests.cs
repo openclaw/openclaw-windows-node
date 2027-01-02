@@ -101,6 +101,39 @@ public class ChatTimelineReducerTests
             state.Entries.Where(entry => entry.Kind == ChatTimelineItemKind.Assistant).Select(entry => entry.Text));
     }
 
+    [Theory]
+    [InlineData("Checking configuration.\n\nDone", true, "Done")]
+    [InlineData("Checking configuration.\n\nDone", false, "Done")]
+    [InlineData("Done.", false, "Done.")]
+    public void WholeRunText_UpdatesShortSavedReplyInsteadOfRepeatingIt(string text, bool streaming, string expected)
+    {
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatUserMessageEvent("check"));
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("Checking configuration.",
+            Presentation: new(RunId: "r", MessageId: "saved-progress")));
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("read", "read", ToolCallId: "t", RunId: "r"));
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("Done",
+            Presentation: new(RunId: "r", MessageId: "saved-final")));
+
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent(text, ReconcilePrevious: true,
+            IsStreaming: streaming, Presentation: new(RunId: "r")));
+
+        Assert.Equal(["Checking configuration.", expected],
+            state.Entries.Where(entry => entry.Kind == ChatTimelineItemKind.Assistant).Select(entry => entry.Text));
+    }
+
+    [Fact]
+    public void SavedFinalAnswer_DoesNotTakeOverCommentaryWithTheSameText()
+    {
+        var state = ChatTimelineReducer.Apply(ChatTimelineState.Initial(), new ChatMessageEvent("All good now.",
+            IsStreaming: true, Presentation: new(Phase: "commentary", RunId: "r")));
+        state = ChatTimelineReducer.Apply(state, new ChatToolStartEvent("read", "read", ToolCallId: "t", RunId: "r"));
+
+        state = ChatTimelineReducer.Apply(state, new ChatMessageEvent("All good now.",
+            Presentation: new(Phase: "final_answer", RunId: "r", MessageId: "saved-final")));
+
+        Assert.Equal(["commentary", null, "final_answer"], state.Entries.Select(entry => entry.Presentation?.Phase));
+    }
+
     [Fact]
     public void StreamRetirement_RemovesUnpersistedPreviewAcrossToolButKeepsSavedRow()
     {
