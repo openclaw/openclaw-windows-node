@@ -18,6 +18,7 @@ internal sealed class ChatConversationState
     private readonly ChatQueueState _queue = new();
     private readonly ChatLifecycleState _lifecycle = new();
     private readonly ChatResetState _reset = new();
+    private readonly Dictionary<string, (string RequestId, string? RunId)> _newestSends = new();
     private readonly Dictionary<string, ChatTimelineState> _timelines = new();
     private readonly Dictionary<string, Dictionary<string, ChatEntryMetadata>> _entryMeta = new();
     private ConnectionStatus _status;
@@ -1492,6 +1493,7 @@ internal sealed class ChatConversationState
             {
                 bindAcceptedRun = true;
                 _queue.TrackRun(threadId, acceptedRunId, request.Id);
+                if (_newestSends.GetValueOrDefault(threadId).RequestId == request.Id) _newestSends[threadId] = (request.Id, acceptedRunId);
                 openedLifecycle =
                     AddResetAcceptedRunIdLocked(
                         threadId,
@@ -1883,6 +1885,7 @@ internal sealed class ChatConversationState
     private void RegisterResetSubmissionLocked(
         ChatQueuedSendDispatch dispatch)
     {
+        _newestSends[dispatch.Request.ThreadId] = (dispatch.Request.Id, null);
         _reset.RegisterPendingLocalSubmission(
             dispatch.Request.ThreadId,
             dispatch.Request.Id,
@@ -2313,6 +2316,7 @@ internal sealed class ChatConversationState
             _entryMeta.Remove(threadId);
             _lifecycle.ClearThreadForReset(threadId);
             _queue.ClearThreadForReset(threadId);
+            _newestSends.Remove(threadId);
             foreach (var runId in submittedRunIds)
                 _reset.AddIgnoredRun(threadId, runId);
 
@@ -3242,7 +3246,7 @@ internal sealed class ChatConversationState
                 resetGate.OpenedLifecycleStart,
                 allowRemoteTurn: false);
         }
-        if (resetGate.Drop)
+        if (resetGate.Drop && !EndsNewestSendLocked(evt, threadId))
         {
             // Reset consumes the ignored run's terminal to reload history. Keep
             // fencing that run's chat frames, which can arrive after the terminal.
@@ -3284,6 +3288,11 @@ internal sealed class ChatConversationState
             null,
             openedLifecycle);
     }
+
+    // After a reset, a run that fails before it starts sends only its end. A stopped run's late end stays dropped.
+    private bool EndsNewestSendLocked(AgentEventInfo evt, string threadId) =>
+        ChatEventMapper.IsTerminalRunEvent(evt) && !_lifecycle.HasPendingAbort(threadId) &&
+        _newestSends.GetValueOrDefault(threadId).RunId is { } runId && runId == evt.RunId;
 
     private bool CanApplyTerminalUpdateLocked(AgentEventInfo evt, string threadId)
     {

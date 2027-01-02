@@ -8285,6 +8285,93 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             e.Kind == ChatTimelineItemKind.Assistant && e.Text == "fresh response");
     }
 
+    // A Gateway run that fails before it starts, for example while its provider cools down, sends an error
+    // and no start (observed on 2026.12.24).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SessionResetCompletion_RunThatFailsBeforeItStartsEndsTheTurn(bool echoArrivesFirst)
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        await provider.LoadAsync();
+        bridge.RaiseSessionCommandCompleted(new SessionCommandResult { Method = "sessions.reset", Ok = true, Key = "main" });
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "failed-run", Status = "started" });
+        await provider.SendMessageAsync("main", "hello");
+        Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        void Echo() => bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "user", Text = "hello", State = "final", Ts = now,
+        });
+        if (echoArrivesFirst)
+            Echo();
+        var error = MakeAgentEvent("lifecycle", """{"phase":"error","error":"The model provider rejected the key."}""", runId: "failed-run");
+        error.Ts = now;
+        bridge.RaiseAgent(error);
+        if (!echoArrivesFirst)
+            Echo();
+
+        var timeline = snapshots[^1].Timelines["main"];
+        Assert.False(timeline.TurnActive);
+        Assert.Equal(["hello", "The model provider rejected the key."], timeline.Entries.Select(entry => entry.Text));
+        await provider.DisposeAsync();
+    }
+
+    // Chat forgets an unconfirmed message 30 seconds after it was sent.
+    [Theory]
+    [InlineData(false, "before next send")]
+    [InlineData(false, "before next is accepted")]
+    [InlineData(false, "after next is accepted")]
+    [InlineData(true, "before next send")]
+    [InlineData(true, "before next is accepted")]
+    [InlineData(true, "after next is accepted")]
+    public async Task SessionResetCompletion_LateFailureOfAStoppedRunDoesNotEndTheNextTurn(
+        bool sentOverThirtySecondsAgo, string lateFailure)
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        await provider.LoadAsync();
+        bridge.RaiseSessionCommandCompleted(new SessionCommandResult { Method = "sessions.reset", Ok = true, Key = "main" });
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "stopped-run", Status = "started" });
+        await provider.SendMessageAsync("main", "first");
+        await provider.StopResponseAsync("main");
+        if (sentOverThirtySecondsAgo)
+            AgePendingSubmission();
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "next-run", Status = "started" });
+        if (lateFailure == "before next send")
+            Fail("stopped-run", "late failure");
+        if (lateFailure == "before next is accepted")
+            bridge.SendBehavior = (_, _, _) => { Fail("stopped-run", "late failure"); return Task.CompletedTask; };
+        await provider.SendMessageAsync("main", "second");
+        if (lateFailure == "after next is accepted")
+            Fail("stopped-run", "late failure");
+
+        var timeline = snapshots[^1].Timelines["main"];
+        Assert.True(timeline.TurnActive);
+        Assert.DoesNotContain(timeline.Entries, entry => entry.Text == "late failure");
+
+        Fail("next-run", "The model provider rejected the key.");
+        timeline = snapshots[^1].Timelines["main"];
+        Assert.False(timeline.TurnActive);
+        Assert.Equal("The model provider rejected the key.", timeline.Entries[^1].Text);
+        await provider.DisposeAsync();
+
+        void Fail(string runId, string error)
+        {
+            var evt = MakeAgentEvent("lifecycle", JsonSerializer.Serialize(new { phase = "error", error }), runId: runId);
+            evt.Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            bridge.RaiseAgent(evt);
+        }
+
+        void AgePendingSubmission()
+        {
+            const System.Reflection.BindingFlags field = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var reset = typeof(ChatConversationState).GetField("_reset", field)!.GetValue(GetConversationState(provider));
+            var pending = (System.Collections.IDictionary)typeof(ChatResetState).GetField("_pendingLocalSubmissions", field)!.GetValue(reset)!;
+            var submission = Assert.Single(((System.Collections.IEnumerable)pending["main"]!).Cast<object>());
+            submission.GetType().GetProperty("SubmittedAt")!.SetValue(submission, DateTimeOffset.UtcNow.AddSeconds(-31));
+        }
+    }
+
     [Fact]
     public async Task SessionResetCompletion_PreResetSendResultAfterResetDoesNotReopenGate()
     {
