@@ -1003,21 +1003,30 @@ public sealed class GatewayDirectConnectServiceTests : IDisposable
     }
 
     [Fact]
-    public void CaptureSharedTokenAttemptSettings_ReusesTheOriginalSnapshotWhileAPendingAttemptIsOpen()
+    public void CaptureSharedTokenAttemptSettings_SecondWriteUsesTheCurrentGuardAndRollbackRestoresTheOriginal()
     {
+        var first = AddPreviousGateway() with { Id = "gw-first", Url = "wss://first.example" };
+        _registry.AddOrUpdate(first);
+        _registry.SetActive(first.Id);
+        _registry.Save();
         var service = CreateService();
         _settings.GatewayUrl = "wss://before.example";
         _settings.UseSshTunnel = false;
         var original = service.CaptureSharedTokenAttemptSettings(inheritsPendingAttempt: false);
-        _settings.GatewayUrl = "wss://temporary.example";
+        var firstApplied = service.SynchronizeSettingsWithCommittedGateway(first, original, startRuntime: false);
 
-        var carried = service.CaptureSharedTokenAttemptSettings(inheritsPendingAttempt: true);
+        var second = first with { Id = "gw-second", Url = "wss://second.example" };
+        _registry.AddOrUpdate(second);
+        _registry.SetActive(second.Id);
+        _registry.Save();
+        var compensation = service.CaptureSharedTokenAttemptSettings(inheritsPendingAttempt: true);
+        var writeGuard = service.CaptureConnectionSettings();
 
-        Assert.Equal(original, carried);
-        Assert.Equal("wss://before.example", carried.GatewayUrl);
-        _settings.GatewayUrl = "wss://later.example";
-        var fresh = service.CaptureSharedTokenAttemptSettings(inheritsPendingAttempt: false);
-        Assert.Equal("wss://later.example", fresh.GatewayUrl);
+        Assert.Equal(original, compensation);
+        Assert.Equal(firstApplied, writeGuard);
+        var secondApplied = service.SynchronizeSettingsWithCommittedGateway(second, writeGuard, startRuntime: false);
+        service.RestoreConnectionSettings(compensation, secondApplied, startRuntime: false);
+        Assert.Equal("wss://before.example", _settings.PersistedGatewayUrl);
     }
 
     [Fact]

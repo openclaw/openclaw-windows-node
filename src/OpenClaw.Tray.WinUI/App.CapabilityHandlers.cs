@@ -328,7 +328,8 @@ public partial class App
             if (_gatewayDirectConnectService is null)
                 return new { outcome = "ConnectionFailed", error = "Gateway settings service is not initialized", connected = false };
 
-            GatewayDirectConnectService.ConnectionSettingsSnapshot? beforeSettings = null;
+            GatewayDirectConnectService.ConnectionSettingsSnapshot? compensationSettings = null;
+            GatewayDirectConnectService.ConnectionSettingsSnapshot? writeGuard = null;
             GatewayDirectConnectService.ConnectionSettingsSnapshot? candidateSettings = null;
             var result = await _connectionManager.ConnectWithSharedTokenAsync(
                 gatewayUrl,
@@ -338,19 +339,20 @@ public partial class App
                 {
                     candidateSettings = _gatewayDirectConnectService.SynchronizeSettingsWithCommittedGateway(
                         record,
-                        candidateSettings ?? beforeSettings,
+                        candidateSettings ?? writeGuard,
                         startRuntime: _connectionManager?.StartRuntimeWithCommittedSettings != false);
                     return Task.CompletedTask;
                 },
                 onAttemptStarted: _ =>
                 {
-                    beforeSettings = _gatewayDirectConnectService.CaptureSharedTokenAttemptSettings(
+                    compensationSettings = _gatewayDirectConnectService.CaptureSharedTokenAttemptSettings(
                         _connectionManager.SharedTokenAttemptInheritsUnadmittedBaseline);
+                    writeGuard = _gatewayDirectConnectService.CaptureConnectionSettings();
                     return Task.CompletedTask;
                 },
                 onNoActiveGateway: _ =>
                 {
-                    if (beforeSettings is { } snapshot && candidateSettings is { } expected)
+                    if (compensationSettings is { } snapshot && candidateSettings is { } expected)
                         _gatewayDirectConnectService.RestoreConnectionSettings(
                             snapshot,
                             expected,

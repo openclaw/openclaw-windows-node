@@ -5802,20 +5802,34 @@ public class GatewayConnectionManagerTests : IDisposable
             _registry.Save();
             var second = _manager.ConnectWithSharedTokenAsync("wss://second.example", "second-token");
             await WaitUntilAsync(() => _factory.CreatedClients.Count == 3);
+            var clientsBeforeSecondRollback = _factory.CreatedClients.Count;
             _factory.CreatedClients[2].SimulateAuthFailed("gateway token mismatch");
-            var secondResult = await second.WaitAsync(StepTimeout);
+            var finishingSecond = second;
+            var pumpSecondRecovery = Task.Run(async () =>
+            {
+                while (!finishingSecond.IsCompleted)
+                {
+                    if (_factory.CreatedClients.Count > clientsBeforeSecondRollback)
+                    {
+                        _factory.CreatedClients[^1].SimulateHandshake();
+                        return;
+                    }
+                    await Task.Delay(15); // test-timing-exception: handshake the recovery client after the rollback creates it
+                }
+            });
+            var secondResult = await finishingSecond.WaitAsync(StepTimeout);
+            await pumpSecondRecovery.WaitAsync(StepTimeout);
             Assert.Equal(SetupCodeOutcome.ConnectionFailed, secondResult.Outcome);
             Assert.Equal("gw-a", _registry.ActiveGatewayId);
             Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
             Assert.Null(_registry.GetById("gw-x"));
-            _factory.CreatedClients[^1].SimulateHandshake();
             await WaitUntilAsync(() =>
                 _manager.CurrentSnapshot.OperatorState == RoleConnectionState.Connected &&
                 _manager.CurrentSnapshot.GatewayId == "gw-a");
             var clientsBeforeFirstRollback = _factory.CreatedClients.Count;
             _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
             var finishingFirst = first;
-            var pumpRecovery = Task.Run(() =>
+            var pumpRecovery = Task.Run(async () =>
             {
                 while (!finishingFirst.IsCompleted)
                 {
@@ -5824,7 +5838,7 @@ public class GatewayConnectionManagerTests : IDisposable
                         _factory.CreatedClients[^1].SimulateHandshake();
                         return;
                     }
-                    Thread.Yield();
+                    await Task.Delay(15); // test-timing-exception: handshake the recovery client after the rollback creates it
                 }
             });
             await finishingFirst.WaitAsync(StepTimeout);
@@ -5918,6 +5932,151 @@ public class GatewayConnectionManagerTests : IDisposable
         Assert.Equal("gw-a", _registry.ActiveGatewayId);
         Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
         Assert.Null(_registry.FindByUrl("wss://new.example"));
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_EditedGatewayKeepsItsSignInModeAfterALaterRejection()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-b",
+            Url = "wss://other.example",
+            OperatorAuthentication = OperatorAuthenticationMode.PersonalTailscale
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        _manager.SharedTokenHandshakeTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+        try
+        {
+            var first = _manager.ConnectWithSharedTokenAsync("wss://first.example", "first-token");
+            await WaitUntilAsync(() =>
+                _factory.CreatedClients.Count == 1 &&
+                _factory.CreatedClients[0].DialFirstCalls >= 1);
+            var edited = _registry.GetById("gw-b")! with
+            {
+                OperatorAuthentication = OperatorAuthenticationMode.GatewayCredential
+            };
+            _registry.AddOrUpdate(edited);
+            _registry.Save();
+            var second = _manager.ConnectWithSharedTokenAsync("wss://other.example", "rejected-token");
+            await WaitUntilAsync(() => _factory.CreatedClients.Count == 2);
+            _factory.CreatedClients[1].SimulateAuthFailed("gateway token mismatch");
+            var secondResult = await second.WaitAsync(StepTimeout);
+            Assert.Equal(SetupCodeOutcome.ConnectionFailed, secondResult.Outcome);
+            Assert.Equal(
+                OperatorAuthenticationMode.GatewayCredential,
+                _registry.GetById("gw-b")?.OperatorAuthentication);
+            Assert.Null(_registry.GetById("gw-b")?.SharedGatewayToken);
+            Assert.Equal("gw-a", _registry.ActiveGatewayId);
+            _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+            await first.WaitAsync(StepTimeout);
+        }
+        finally
+        {
+            _manager.SharedTokenHandshakeTimeout = null;
+        }
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_SwitchDuringRejectionRemovesTheRejectedRow()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-switch",
+            Url = "wss://switch.example",
+            BootstrapToken = "boot-switch"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _manager.SharedTokenObservationReacquire = async () =>
+        {
+            entered.TrySetResult();
+            await release.Task;
+        };
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        _manager.SharedTokenHandshakeTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+        try
+        {
+            var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "rejected-token");
+            await WaitUntilAsync(() =>
+                _factory.CreatedClients.Count == 1 &&
+                _factory.CreatedClients[0].DialFirstCalls >= 1);
+            _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+            await entered.Task.WaitAsync(StepTimeout);
+            await _manager.SwitchGatewayAsync("gw-switch").WaitAsync(StepTimeout);
+            release.TrySetResult();
+
+            var result = await attempt.WaitAsync(StepTimeout);
+
+            Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+            Assert.Equal("gw-switch", _registry.ActiveGatewayId);
+            Assert.Equal("boot-switch", _registry.GetById("gw-switch")?.BootstrapToken);
+            Assert.Null(_registry.FindByUrl("wss://new.example"));
+            Assert.NotNull(_manager.OperatorClient);
+            Assert.Equal("gw-switch", _manager.CurrentSnapshot.GatewayId);
+        }
+        finally
+        {
+            _manager.SharedTokenHandshakeTimeout = null;
+        }
+    }
+
+    [Fact]
+    public async Task ConnectWithSharedTokenAsync_ProtocolMismatchAfterDeselectionKeepsTheCandidate()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _manager.SharedTokenObservationReacquire = async () =>
+        {
+            entered.TrySetResult();
+            await release.Task;
+        };
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://new.example", "shared-token");
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        var client = _factory.CreatedClients[0];
+        client.SimulateProtocolCompatibility(GatewayProtocolCompatibility.FromGatewayExpectation(5, 3));
+        client.SimulateConnectionFailure(GatewayErrorKind.ProtocolMismatch);
+        await entered.Task.WaitAsync(StepTimeout);
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        release.TrySetResult();
+
+        var result = await attempt.WaitAsync(StepTimeout);
+
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.Equal(GatewayErrorKind.ProtocolMismatch, result.ErrorKind);
+        Assert.True(result.GatewayCommitted);
+        Assert.NotNull(_registry.FindByUrl("wss://new.example"));
+        Assert.Equal("gw-a", _registry.ActiveGatewayId);
     }
 
     [Fact]
