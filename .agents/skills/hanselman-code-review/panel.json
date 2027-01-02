@@ -1,0 +1,12 @@
+[
+  {
+    "model": "claude-opus-5.5",
+    "reasoning_effort": "high",
+    "context_tier": "default"
+  },
+  {
+    "model": "gpt-6.3-astra",
+    "reasoning_effort": "high",
+    "context_tier": "long_context"
+  }
+]

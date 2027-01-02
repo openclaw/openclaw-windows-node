@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const skill = "hanselman-code-review";
+const panel = require("../../.agents/skills/hanselman-code-review/panel.json");
 
 // The same entry point is exercised without inference on pull requests.
 async function withCoordinator(token, run) {
@@ -111,6 +112,7 @@ module.exports = async function review({ github, core, repo, number, coordinate 
     });
     await session.send({ prompt: scope + "\n" +
       "Run the preloaded hanselman-code-review skill using the default two native rubber-duck reviewers. " +
+      "Trusted panel.json: " + JSON.stringify(panel) + "\n" +
       "The host supplies the complete text patch and checks revisions. This is a patch-only review. " +
       "Use in-memory findings instead of SQL. Do not edit or publish. Wait for both reviews and reconcile. " +
       "Return JSON only for the host to render: {complete:boolean,hasFindings:boolean,rows:array}. " +
@@ -124,7 +126,10 @@ module.exports = async function review({ github, core, repo, number, coordinate 
       throw new Error("Incomplete review. Expected two distinct, explicitly selected models without fallback.");
     const labels = pair.map(model => {
       const config = settings.get(model);
-      if (!config?.reasoningEffort) throw new Error("Missing native reviewer configuration.");
+      const expected = panel.find(entry => entry.model === model);
+      if (!expected || !config || config.reasoningEffort !== expected.reasoning_effort ||
+          (config.contextTier ?? "default") !== expected.context_tier)
+        throw new Error("Reviewer model, reasoning effort or context tier does not match the skill panel.");
       return cell(model + " (" + (config.contextTier ?? "default") + ", " + config.reasoningEffort + ")");
     });
     const result = JSON.parse(answer);

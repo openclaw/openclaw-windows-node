@@ -62,29 +62,16 @@ Launch `rubber-duck` agents via the app-native `task` tool in **background**
 mode with different models. No standalone model CLI is required. Use two agents
 by default, and add Agent 3 when running a three-model review.
 
-**Agent 1: Claude Opus 5.5**
+Use the two entries in [panel.json](panel.json) as the default task settings.
+When the host supplies that file in the request, use the supplied entries.
+For each entry, pass its model, reasoning effort and context tier unchanged:
 
 ```javascript
 task({
-  name: "opus-review",
+  ...reviewer,
+  name: reviewer.model + "-review",
   agent_type: "rubber-duck",
   mode: "background",
-  model: "claude-opus-5.5",
-  reasoning_effort: "high",
-  prompt: "<full context + code + review instructions>"
-})
-```
-
-**Agent 2: GPT-6.3 Astra**
-
-```javascript
-task({
-  name: "astra-review",
-  agent_type: "rubber-duck",
-  mode: "background",
-  model: "gpt-6.3-astra",
-  context_tier: "long_context",
-  reasoning_effort: "high",
   prompt: "<same context + code + review instructions>"
 })
 ```
@@ -216,9 +203,8 @@ For each issue, include:
 
 ## Model Selection
 
-The default pairing is **Claude Opus 5.5** (`claude-opus-5.5`) and
-**GPT-6.3 Astra** (`gpt-6.3-astra`, `context_tier: "long_context"`), both with
-`reasoning_effort: "high"`. When running a three-model review, add
+The [default panel](panel.json) owns both reviewers' model IDs, reasoning
+effort and context tiers. When running a three-model review, add
 **Gemini 4 Neon** (`gemini-4-neon`, `reasoning_effort: "high"`). Different
 model families provide independent perspectives on the same evidence.
 
