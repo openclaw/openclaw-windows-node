@@ -515,6 +515,7 @@ public sealed class PermissionsPageViewModelTests
         Assert.NotNull(await harness.RealExecStore.ReplaceAsync(current.Snapshot!.Hash, initial, origin: null));
 
         Assert.True(await harness.ViewModel.SetDefaultExecActionAsync("allow"));
+        Assert.True(File.Exists(harness.ExecApprovalsPath));
 
         var savedResult = await harness.RealExecStore.GetSnapshotReadOnlyAsync();
         var saved = savedResult.Snapshot!.File;
@@ -1255,7 +1256,7 @@ public sealed class PermissionsPageViewModelTests
 
         Assert.True(await harness.ViewModel.TryAddExecApprovalRuleAsync("**/git.exe"));
 
-        using var reopened = new ExecApprovalsStore(harness.Temp.Path, NullLogger.Instance);
+        using var reopened = new ExecApprovalsStore(harness.Temp.Path, NullLogger.Instance, stateDirOverride: harness.Temp.Path);
         var resolved = reopened.ResolveReadOnly("main");
         Assert.Equal(ExecSecurity.Deny, resolved.Defaults.Security);
         Assert.Equal(wildcardAsk, resolved.Defaults.Ask);
@@ -1306,7 +1307,7 @@ public sealed class PermissionsPageViewModelTests
 
         Assert.True(await harness.ViewModel.RemoveExecApprovalRuleAsync(wildcard));
 
-        using var reopened = new ExecApprovalsStore(harness.Temp.Path, NullLogger.Instance);
+        using var reopened = new ExecApprovalsStore(harness.Temp.Path, NullLogger.Instance, stateDirOverride: harness.Temp.Path);
         var saved = (await reopened.GetSnapshotReadOnlyAsync()).Snapshot!.File;
         Assert.Null(saved.Agents!["*"].Allowlist);
         Assert.Single(saved.Agents["main"].Allowlist!);
@@ -1422,7 +1423,6 @@ public sealed class PermissionsPageViewModelTests
             RuntimeSource = runtimeSource;
             ViewModel = viewModel;
             ExecApprovalsStore = execApprovalsStore;
-            ExecApprovalsPath = OpenClaw.Shared.ExecApprovals.ExecApprovalsStore.ResolveFilePath(temp.Path);
         }
 
         public TempDir Temp { get; }
@@ -1434,7 +1434,7 @@ public sealed class PermissionsPageViewModelTests
         public IPermissionsPageRuntimeSource RuntimeSource { get; }
         public PermissionsPageViewModel ViewModel { get; }
         public IExecApprovalsPresentationStore ExecApprovalsStore { get; }
-        public string ExecApprovalsPath { get; }
+        public string ExecApprovalsPath => Path.Combine(Temp.Path, "exec-approvals.json");
         public ExecApprovalsStore? RealExecStore => ExecApprovalsStore as ExecApprovalsStore;
         public RecordingExecApprovalsStore? RecordingExecStore => ExecApprovalsStore as RecordingExecApprovalsStore;
 
@@ -1447,7 +1447,7 @@ public sealed class PermissionsPageViewModelTests
             var settingsStore = new SettingsStore(settings, dispatcher);
             var runtimeHost = new FakePermissionsPageRuntimeHost();
             var runtimeSource = new PermissionsPageRuntimeSource(runtimeHost);
-            var execStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance);
+            var execStore = new ExecApprovalsStore(temp.Path, NullLogger.Instance, stateDirOverride: temp.Path);
             var viewModel = new PermissionsPageViewModel(settingsStore, execStore, commands, dispatcher, runtimeSource);
             return new PermissionsHarness(temp, settings, settingsStore, commands, dispatcher, runtimeHost, runtimeSource, viewModel, execStore);
         }

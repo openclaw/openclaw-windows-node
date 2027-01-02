@@ -67,7 +67,7 @@ public class ExecApprovalV2PipelineIntegrationTests : IDisposable
             },
             logger: log);
         return new ExecApprovalsCoordinator(
-            new ExecApprovalsStore(_dir, log),
+            new ExecApprovalsStore(_dir, log, stateDirOverride: _dir),
             AlwaysCanPresentEvaluator.Instance,
             handler,
             log);
@@ -246,7 +246,7 @@ public class ExecApprovalV2PipelineIntegrationTests : IDisposable
             "cmd.exe",
             result.Execution!.Argv[0],
             StringComparison.OrdinalIgnoreCase);
-        Assert.Empty(new ExecApprovalsStore(_dir, NullLogger.Instance)
+        Assert.Empty(new ExecApprovalsStore(_dir, NullLogger.Instance, stateDirOverride: _dir)
             .ResolveReadOnly("main").Allowlist);
     }
 }

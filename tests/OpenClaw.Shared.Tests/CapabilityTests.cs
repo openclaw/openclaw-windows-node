@@ -443,7 +443,7 @@ public class SystemCapabilityTests
         try
         {
             var cap = new SystemCapability(NullLogger.Instance);
-            cap.SetApprovalsStore(new ExecApprovalsStore(tempDir, NullLogger.Instance));
+            cap.SetApprovalsStore(new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir));
 
             var response = await cap.ExecuteAsync(new NodeInvokeRequest
             {
@@ -479,7 +479,7 @@ public class SystemCapabilityTests
         Directory.CreateDirectory(tempDir);
         try
         {
-            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
             var cap = new SystemCapability(NullLogger.Instance);
             cap.SetApprovalsStore(store);
             var before = await store.GetSnapshotAsync();
@@ -515,7 +515,7 @@ public class SystemCapabilityTests
         try
         {
             var cap = new SystemCapability(NullLogger.Instance);
-            cap.SetApprovalsStore(new ExecApprovalsStore(tempDir, NullLogger.Instance));
+            cap.SetApprovalsStore(new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir));
 
             var response = await cap.ExecuteAsync(new NodeInvokeRequest
             {
@@ -540,7 +540,7 @@ public class SystemCapabilityTests
         Directory.CreateDirectory(tempDir);
         try
         {
-            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
             var cap = new SystemCapability(NullLogger.Instance);
             cap.SetApprovalsStore(store);
             _ = await store.GetSnapshotAsync();
@@ -575,7 +575,7 @@ public class SystemCapabilityTests
         Directory.CreateDirectory(tempDir);
         try
         {
-            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
             var cap = new SystemCapability(NullLogger.Instance);
             cap.SetApprovalsStore(store);
             var before = await store.GetSnapshotAsync();
@@ -604,7 +604,7 @@ public class SystemCapabilityTests
         Directory.CreateDirectory(tempDir);
         try
         {
-            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
             var cap = new SystemCapability(NullLogger.Instance);
             cap.SetApprovalsStore(store);
             var before = await store.GetSnapshotAsync();
@@ -636,7 +636,7 @@ public class SystemCapabilityTests
         Directory.CreateDirectory(tempDir);
         try
         {
-            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
             Assert.True(await store.AddAllowlistEntryAsync(
                 "main",
                 @"C:\Program Files\Git\cmd\git.exe"));
@@ -668,7 +668,7 @@ public class SystemCapabilityTests
         Directory.CreateDirectory(tempDir);
         try
         {
-            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+            var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
             Assert.True(await store.AddAllowlistEntryAsync(
                 "main",
                 @"C:\Program Files\Git\cmd\git.exe"));
@@ -719,7 +719,7 @@ public class SystemCapabilityTests
             Directory.CreateDirectory(tempDir);
             try
             {
-                var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+                var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
                 var initial = await store.GetSnapshotAsync();
                 var current = V2File("**/where.exe");
                 SetPolicy(
@@ -766,7 +766,7 @@ public class SystemCapabilityTests
             Directory.CreateDirectory(tempDir);
             try
             {
-                var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+                var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
                 var initial = await store.GetSnapshotAsync();
                 var current = V2File("**/where.exe");
                 SetPolicy(
@@ -811,7 +811,7 @@ public class SystemCapabilityTests
                 Directory.CreateDirectory(tempDir);
                 try
                 {
-                    var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+                    var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
                     var initial = await store.GetSnapshotAsync();
                     var current = V2File("**/where.exe");
                     SetPolicy(
@@ -868,7 +868,7 @@ public class SystemCapabilityTests
                 Directory.CreateDirectory(tempDir);
                 try
                 {
-                    var store = new ExecApprovalsStore(tempDir, NullLogger.Instance);
+                    var store = new ExecApprovalsStore(tempDir, NullLogger.Instance, stateDirOverride: tempDir);
                     var before = await store.GetSnapshotAsync();
                     var policy = $"\"{field}\":{value}";
                     var fileJson = scope switch
