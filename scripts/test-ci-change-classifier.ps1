@@ -178,6 +178,18 @@ $cases = @(
         Required = @("core_tests")
     },
     @{
+        Scenario = "Shared Gateway fixture change"
+        Paths = @("tests/OpenClaw.TestSupport/Gateway/FixtureGatewayServer.cs")
+        Classification = "targeted"
+        Required = @("core_tests", "tray_tests", "ui_tests")
+    },
+    @{
+        Scenario = "Shared test helper change"
+        Paths = @("tests/OpenClaw.TestSupport/TempDirectory.cs")
+        Classification = "targeted"
+        Required = @("core_tests", "tray_tests")
+    },
+    @{
         Scenario = "UI test-only change"
         Paths = @("tests/OpenClaw.Tray.UITests/ReactorTests.cs")
         Classification = "targeted"

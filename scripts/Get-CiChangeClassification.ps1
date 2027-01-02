@@ -319,6 +319,9 @@ function Add-PathImpact {
 
     if ($Path.StartsWith("tests/OpenClaw.TestSupport/", [StringComparison]::OrdinalIgnoreCase)) {
         Add-Lanes -Impact $Impact -Core -Tray
+        if ($Path.StartsWith("tests/OpenClaw.TestSupport/Gateway/", [StringComparison]::OrdinalIgnoreCase)) {
+            Add-Lanes -Impact $Impact -Ui
+        }
         return $true
     }
 
