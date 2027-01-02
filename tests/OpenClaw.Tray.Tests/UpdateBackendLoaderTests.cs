@@ -78,8 +78,9 @@ public sealed class UpdateBackendLoaderTests
         Assert.True(result.UpdateFound);
         Assert.Equal("v2026.7.1-2", result.SelectedRelease?.TagName);
         Assert.Equal("Release notes", loaded!.GetChangelog());
-        Assert.True(await loaded.DownloadAndInstallAsync(() => backend.Events.Add("download-completed")));
-        Assert.Equal(["download", "download-completed", "install"], backend.Events);
+        Assert.True(await loaded.DownloadAndInstallAsync(
+            result.SelectedRelease!, () => backend.Events.Add("download-completed")));
+        Assert.Equal(["download v2026.7.1-2", "download-completed", "install"], backend.Events);
         Assert.Null(loader.Failure);
     }
 
@@ -193,9 +194,9 @@ public sealed class UpdateBackendLoaderTests
         public IEnumerable<UpdateReleaseCandidate> GetReleaseCandidates() =>
             throw new InvalidOperationException("Successful checks do not enumerate fallbacks.");
         public string GetChangelog() => "Release notes";
-        public Task<bool> DownloadAndInstallAsync(Action downloadCompleted)
+        public Task<bool> DownloadAndInstallAsync(UpdateReleaseCandidate release, Action downloadCompleted)
         {
-            Events.Add("download");
+            Events.Add($"download {release.TagName}");
             downloadCompleted();
             Events.Add("install");
             return Task.FromResult(true);

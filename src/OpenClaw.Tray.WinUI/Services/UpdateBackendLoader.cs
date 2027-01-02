@@ -7,7 +7,12 @@ namespace OpenClawTray.Services;
 internal interface IUpdateBackend : IUpdateCheckBoundary
 {
     string? GetChangelog();
-    Task<bool> DownloadAndInstallAsync(Action downloadCompleted);
+
+    /// <summary>
+    /// Downloads and installs exactly <paramref name="release"/>, a candidate this
+    /// backend returned, whatever a later check has selected since.
+    /// </summary>
+    Task<bool> DownloadAndInstallAsync(UpdateReleaseCandidate release, Action downloadCompleted);
 }
 
 /// <summary>
