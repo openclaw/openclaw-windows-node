@@ -87,6 +87,7 @@ public sealed class GatewayConnectionManager :
     internal Func<string, string, string, CancellationToken, Task<SetupCodeResult>>? SharedTokenValidator { get; set; }
     internal TimeSpan SharedTokenValidationBudget { get; set; } = TimeSpan.FromSeconds(15);
     internal TimeSpan? SharedTokenHandshakeTimeout { get; set; }
+    internal Action? BeforeSharedTokenCandidatePublish { get; set; }
     internal bool SharedTokenAttemptInheritsUnadmittedBaseline =>
         _sharedTokenAttemptInheritsUnadmittedBaseline;
     internal Func<Task>? SharedTokenObservationReacquire { get; set; }
@@ -2271,7 +2272,19 @@ public sealed class GatewayConnectionManager :
                 var ownedRecoveryGatewayId = _unadmittedSharedTokenRecoveryGatewayId;
                 var ownedRecoveryState = _unadmittedSharedTokenRecoveryState;
                 var ownedAdmitted = _unadmittedSharedTokenAdmitted;
+                BeforeSharedTokenCandidatePublish?.Invoke();
                 var committed = _registry.SaveActiveCandidate(live, record, cancellationToken, callerDeadlineUtc);
+                if (inheritsUnadmitted && _unadmittedSharedTokenAdmitted)
+                {
+                    inheritsUnadmitted = false;
+                    previous = preWrite;
+                    rollbackBaselineRowId = null;
+                    previousActiveId = previous.ActiveId;
+                    previousState = observedState;
+                    restoreLiveGatewayId = _activeGatewayRecordId == previousActiveId && OperatorClient is not null &&
+                        observedState is RoleConnectionState.Connected or RoleConnectionState.Connecting or RoleConnectionState.PairingRequired
+                        ? previousActiveId : null;
+                }
                 gatewayCommitted = true;
                 _unadmittedSharedTokenBaseline = previous;
                 _unadmittedSharedTokenCandidateId = recordId;
@@ -2303,7 +2316,15 @@ public sealed class GatewayConnectionManager :
                         catch (Exception rollbackError)
                         {
                             _logger.Warn($"[ConnMgr] Shared-token settings failure could not restore the pending gateway: {rollbackError.Message}");
-                            actual = _registry.GetSnapshot();
+                            try
+                            {
+                                actual = _registry.AdoptPersistedSnapshot(committed);
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                try { actual = _registry.CapturePersistedSnapshot(); }
+                                catch { actual = _registry.GetSnapshot(); }
+                            }
                         }
                         if (SameActiveGatewayRecord(actual, preWrite))
                         {
@@ -2323,16 +2344,18 @@ public sealed class GatewayConnectionManager :
                         var winner = actual.ActiveId is { } winnerId
                             ? actual.Records.FirstOrDefault(saved => saved.Id == winnerId)
                             : null;
-                        if (winner is not null && onGatewayCommitted is not null)
+                        var settingsDetail = "";
+                        try
                         {
-                            try
-                            {
+                            if (winner is not null && onGatewayCommitted is not null)
                                 await onGatewayCommitted(winner, CancellationToken.None).ConfigureAwait(false);
-                            }
-                            catch (Exception settingsError)
-                            {
-                                _logger.Warn($"[ConnMgr] Shared-token settings could not follow the saved gateway: {settingsError.Message}");
-                            }
+                            else if (winner is null && onNoActiveGateway is not null)
+                                await onNoActiveGateway(CancellationToken.None).ConfigureAwait(false);
+                        }
+                        catch (Exception settingsError)
+                        {
+                            _logger.Warn($"[ConnMgr] Shared-token settings could not follow the saved gateway: {settingsError.Message}");
+                            settingsDetail = " Saved settings could not follow the saved gateway.";
                         }
                         var priorRecord = preWrite.ActiveId is { } priorId
                             ? preWrite.Records.FirstOrDefault(saved => saved.Id == priorId)
@@ -2344,7 +2367,7 @@ public sealed class GatewayConnectionManager :
                             await DisconnectCoreAsync().ConfigureAwait(false);
                         return new SetupCodeResult(
                             SetupCodeOutcome.ConnectionFailed,
-                            ex.Message,
+                            ex.Message + settingsDetail,
                             GatewayCommitted: true);
                     }
 
@@ -2941,6 +2964,22 @@ public sealed class GatewayConnectionManager :
         {
             var index = records.FindIndex(record => record.Id == candidate.Id);
             records[index] = restoredCandidate;
+        }
+
+        if (rollbackBaselineRowId is not null &&
+            !string.Equals(rollbackBaselineRowId, candidate.Id, StringComparison.Ordinal))
+        {
+            var ownedIndex = records.FindIndex(record => record.Id == rollbackBaselineRowId);
+            var baselineRow = previous.Records.FirstOrDefault(record => record.Id == rollbackBaselineRowId);
+            if (ownedIndex >= 0 && baselineRow is not null)
+            {
+                records[ownedIndex] = records[ownedIndex] with
+                {
+                    SharedGatewayToken = baselineRow.SharedGatewayToken,
+                    BootstrapToken = baselineRow.BootstrapToken,
+                    SshTunnel = baselineRow.SshTunnel,
+                };
+            }
         }
 
         var candidateStillActive = string.Equals(source.ActiveId, candidate.Id, StringComparison.Ordinal);
