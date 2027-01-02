@@ -15,7 +15,7 @@ if (process.env.REVIEW_DIR) test("Copilot loads the complete trusted skill for t
   });
 });
 
-function fixture({ stale, fallback, malformed, publish = true } = {}) {
+function fixture({ stale, fallback, malformed } = {}) {
   const comments = [], summaries = [];
   const pr = { state: "open", head: { sha: "abc" }, base: { sha: "def" } };
   const summary = { addRaw(text) { summaries.push(text); return this; }, async write() {} };
@@ -42,16 +42,18 @@ function fixture({ stale, fallback, malformed, publish = true } = {}) {
       handlers["session.idle"]({});
     },
   });
-  return { comments, summaries, run: () => review({ github, core: { summary }, repo: { owner: "test", repo: "node" }, number: 3, publish, coordinate }) };
+  return { comments, summaries, run: () => review({ github, core: { summary }, repo: { owner: "test", repo: "node" }, number: 3, coordinate }) };
 }
 
-for (const publish of [false, true]) test("preserves launch order and escapes findings, publish=" + publish, async () => {
-  const f = fixture({ publish });
+test("posts one escaped review in launch order with the rerun command", async () => {
+  const f = fixture();
   await f.run();
   assert.match(f.summaries[0], /base def head abc/);
   assert.doesNotMatch(f.summaries[0], /@team|<img>/);
   assert.match(f.summaries[0], /LOW consensus[\s\S]*Issue \| a \| b [\s\S]*90%/);
-  assert.deepEqual(f.comments, publish ? f.summaries : []);
+  assert.deepEqual(f.comments, f.summaries);
+  assert.equal(f.comments.length, 1);
+  assert.match(f.comments[0], /\/hanselman-review/);
 });
 
 for (const [option, error] of [["fallback", /Incomplete/], ["stale", /Stale/], ["malformed", /Missing consensus/]]) {

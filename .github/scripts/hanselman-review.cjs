@@ -1,4 +1,4 @@
-// Manual Windows Node review. Run Actions > Hanselman review with an open PR number.
+// Review a new Windows Node PR. Comment /hanselman-review to rerun on the current head.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -67,7 +67,7 @@ function render(rows, pair, hasFindings) {
       "|---|---|---|---|", ...lines].join("\n") : "None.")).join("\n\n");
 }
 
-module.exports = async function review({ github, core, repo, number, publish, coordinate = withCoordinator }) {
+module.exports = async function review({ github, core, repo, number, coordinate = withCoordinator }) {
   if (!Number.isSafeInteger(number) || number < 1) throw new Error("Expected a positive PR number.");
   const target = { ...repo, pull_number: number };
   const read = async () => (await github.rest.pulls.get(target)).data;
@@ -131,11 +131,12 @@ module.exports = async function review({ github, core, repo, number, publish, co
     if (result.complete !== true || typeof result.hasFindings !== "boolean") throw new Error("Incomplete review.");
     const report = render(result.rows, pair, result.hasFindings);
     if (report.length > 60000) throw new Error("Oversized consensus report.");
-    return "## Hanselman review (advisory, patch only)\n" + scope + "\n\n" + labels.join(" / ") + "\n\n" + report;
+    return "## Hanselman review (advisory, patch only)\n" + scope + "\n\n" + labels.join(" / ") + "\n\n" + report +
+      "\n\nPR author or maintainers: comment `/hanselman-review` to review the latest revision.";
   });
   await checkRevision();
   await core.summary.addRaw(body).write();
-  if (publish) await github.rest.issues.createComment({ ...repo, issue_number: number, body });
+  await github.rest.issues.createComment({ ...repo, issue_number: number, body });
 };
 
 module.exports.withCoordinator = withCoordinator;

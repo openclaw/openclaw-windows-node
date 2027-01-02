@@ -1,60 +1,55 @@
 name: Hanselman review
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/hanselman-review.yml
-      - .github/scripts/hanselman-review*.cjs
-      - .agents/skills/hanselman-code-review/**
-  workflow_dispatch:
-    inputs:
-      pr:
-        description: Open pull request number
-        required: true
-        type: number
-      publish:
-        description: Post the completed review as a PR comment
-        type: boolean
-        default: false
+  pull_request_target: # zizmor: ignore[dangerous-triggers] trusted main only; PR patches are data, never checked out or executed
+    types: [opened]
+    branches: [main]
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: read
 
 jobs:
-  check:
-    name: Hanselman skill and harness check
-    if: github.event_name == 'pull_request'
-    runs-on: windows-latest
-    timeout-minutes: 10
+  request:
+    if: >-
+      github.repository == 'openclaw/openclaw-windows-node' &&
+      ((github.event_name == 'pull_request_target' && github.event.pull_request.user.type == 'User') ||
+       (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+        github.event.issue.state == 'open' && github.event.comment.user.type == 'User' &&
+        github.event.comment.body == '/hanselman-review'))
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.request.outputs.number }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/github-script@v9
+        id: request
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Load the repository skill without credentials or inference
-        shell: pwsh
-        run: |
-          $env:REVIEW_DIR = Join-Path $env:RUNNER_TEMP (New-Guid)
-          npm install --prefix $env:REVIEW_DIR --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk@2.0.16
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test .github/scripts/hanselman-review.test.cjs
+          script: |
+            const { pull_request, issue, comment } = context.payload;
+            if (comment && comment.user.id !== issue.user.id) {
+              const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                ...context.repo, username: comment.user.login,
+              });
+              if (!["admin", "write", "maintain"].includes(data.permission)) return;
+            }
+            core.setOutput("number", (pull_request ?? issue).number);
 
   review:
+    needs: request
+    if: needs.request.outputs.number != ''
     permissions:
       contents: read
       pull-requests: write
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'openclaw/openclaw-windows-node' && github.ref == 'refs/heads/main'
     concurrency:
-      group: hanselman-${{ inputs.pr }}
+      group: hanselman-${{ needs.request.outputs.number }}
       cancel-in-progress: true
     runs-on: [openclaw-managed, windows, x64, azure]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: refs/heads/main
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -69,13 +64,11 @@ jobs:
       - uses: actions/github-script@v9
         env:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
-          PR_NUMBER: ${{ inputs.pr }}
-          PUBLISH: ${{ inputs.publish }}
+          PR_NUMBER: ${{ needs.request.outputs.number }}
         with:
           script: |
             const review = require('./.github/scripts/hanselman-review.cjs');
-            await review({ github, core, repo: context.repo, number: Number(process.env.PR_NUMBER),
-              publish: process.env.PUBLISH === 'true' });
+            await review({ github, core, repo: context.repo, number: Number(process.env.PR_NUMBER) });
       - if: always() && env.REVIEW_DIR != ''
         shell: pwsh
         run: Remove-Item -Recurse -Force -LiteralPath $env:REVIEW_DIR
