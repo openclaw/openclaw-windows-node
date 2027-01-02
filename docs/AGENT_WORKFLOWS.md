@@ -78,9 +78,13 @@ not in tracked source to bypass input limits.
 
 ### Run once with fresh external outputs
 
-Run from the reviewed repository root with Python 3.10+. This example requires
-PowerShell 7.3+, `Windows` or `Standard` argument passing, and native `python.exe`
-to preserve quoted requirements; PowerShell 5.1, `Legacy`, and batch shims are
+Run from the reviewed repository root. Use the Python version that the selected
+helper requires. The current catalog requires Python 3.11 or later. The
+[pinned shared skill][autoreview] supports Python 3.10 or later.
+
+This example requires PowerShell 7.3+, `Windows` or `Standard` argument passing,
+and native `python.exe` to preserve quoted requirements. PowerShell 5.1,
+`Legacy`, and batch shims are
 unsupported. Select your installed helper, replace both placeholders, and add
 required context arguments before launch. This uses Codex for committed plus
 dirty work; honor explicit engine choices and use the table for another scope.

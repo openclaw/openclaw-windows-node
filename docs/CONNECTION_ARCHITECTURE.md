@@ -43,6 +43,17 @@ configuration revision. A write-ahead pending flag is flushed before dispatch.
 An unacknowledged mutation remains pending across app restarts, with no blind
 replay or offline cleanup. A different Gateway cannot adopt the receipt.
 
+After a restart, automatic recovery resumes a pending publication only when the
+original Gateway shows exactly the route that write sends: the recorded provider
+shape for this listener, the owned primary and the empty Companion-added
+allowlist entry, at a changed revision. The runtime restarts the listener on its
+previous port, and inference through the Gateway settles the receipt. No write is
+replayed and no effort metadata is migrated. A pending withdrawal, a receipt that
+did not record the sent shape, an unchanged revision or any other route refuses
+the resume: nothing is quiesced or started, and the receipt waits for explicit
+recovery. A pending write left by an explicit Start or Use still needs explicit
+recovery after a restart.
+
 When a verified native endpoint already has an exact legacy provider, a failed
 read-only effort-support check retains that route and listener. A metadata
 migration whose write outcome or readback is unconfirmed also retains them. Publication still
@@ -61,6 +72,21 @@ or Restart re-enables recovery only after successful startup/publication.
 New first-Use bindings start disabled, so a clean failure cannot publish on
 reconnect. Older receipts default to enabled, preserving
 their prior startup behavior.
+
+If the Gateway rejects an endpoint-cycle withdrawal as stale, a masked key
+cannot distinguish an unrelated policy edit from a replacement credential.
+For an otherwise matching published route, `VerificationEndpoint` pins the saved
+listener without adopting the new revision. Cold startup and crash recovery use
+that port, never a fresh automatic port. A live Restart must verify the retained
+listener and confirm a guarded withdrawal before stopping it. Failure keeps the
+listener and reports unresolved ownership. An ordinary matching setup handoff
+joins an already running recovery before its own Gateway check, but a saved pin
+alone neither starts recovery nor requires managed success. Only successful inference
+through the original Gateway at a stable revision restores normal ownership.
+Refresh and cleanup cannot replay the rejected withdrawal. If the port is busy
+or verification fails, restore the original listener and retry Use Local AI.
+After complete manual withdrawal, Stop can confirm the absence of the provider
+and owned allowlist entry and the restored fallback without a Gateway write.
 
 When stopped intent survives an offline Stop, reconnect performs withdraw-only
 reconciliation under the runtime operation gate. It never starts the listener,
@@ -1072,10 +1098,14 @@ The tray composition root opts its `GatewayClientFactory` into `SupportsExecAppr
 because it attaches the chat approval handler to each managed operator client.
 The shared client defaults to no approval capability, so standalone CLI, validation,
 pairing and setup-only connections do not keep otherwise unroutable approvals pending.
-Only an opted-in operator-role handshake advertises `exec-approvals`; node-role
-bootstrap handshakes do not. This changes routing, not credentials or granted scopes:
-when a genuine tray approval handler is available, the Gateway can wait for its
-user decision instead of immediately expiring the request as having no approval route.
+Only an opted-in operator-role handshake advertises `exec-approvals`. The interactive
+tray also advertises `approvals` so the Gateway can deliver live system-agent and
+plugin requests to Inbox after its initial list reads. Those rows open Dashboard
+for review, while exec requests still open chat. Node-role bootstrap handshakes
+advertise neither capability. This changes routing, not credentials or granted
+scopes. If Companion is the only eligible recipient, a plugin request can now
+wait for review until timeout instead of failing immediately for lack of a route.
+The Inbox bell shows the request in Workspace; there is no separate plugin toast.
 
 ## Inbound pairing approval (operator)
 

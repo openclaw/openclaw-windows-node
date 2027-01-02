@@ -105,7 +105,8 @@ internal sealed record ChatHistoryRebuildPlan(
     int MaxHistorySequence,
     string? OlderCursor = null,
     ChatHistoryPageRequest? OlderPage = null,
-    string? OlderMessageId = null);
+    string? OlderMessageId = null,
+    string? InFlightRunId = null);
 
 internal sealed record ChatQueuedAdmission(
     string MessageId,

@@ -30,7 +30,7 @@ internal enum LocalAiSetupRoute
 internal sealed record LocalAiRecoveryTarget(
     string GatewayId,
     string DistroName,
-    int GatewayPort,
+    int GatewayPort, // 0 when recovery must read it from a Tailscale Serve gateway.
     string? ModelCatalogId,
     int? RequestedLocalAiPort);
 
@@ -48,7 +48,8 @@ internal static class LocalAiSetupRoutePolicy
         bool hasDistroDataDirectory,
         bool distroIsAppOwned,
         string? installedModelCatalogId = null,
-        int? installedRequestedLocalAiPort = null)
+        int? installedRequestedLocalAiPort = null,
+        bool usesTailscaleServe = false)
     {
         if (owners.Count == 1)
         {
@@ -59,16 +60,16 @@ internal static class LocalAiSetupRoutePolicy
                 distroIsAppOwned &&
                 Uri.TryCreate(owner.Url, UriKind.Absolute, out var uri) &&
                 uri.Port is > 0 and <= 65535 &&
-                GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
+                (usesTailscaleServe || GatewayRecordEditing.AreEquivalentLoopbackEndpoints(
                     owner.Url,
-                    $"ws://127.0.0.1:{uri.Port}"))
+                    $"ws://127.0.0.1:{uri.Port}")))
             {
                 return new(
                     LocalAiSetupRoute.Recovery,
                     new LocalAiRecoveryTarget(
                         owner.Id,
                         GatewayRecordEditing.ResolveManagedDistroName(owner)!.Trim(),
-                        uri.Port,
+                        usesTailscaleServe ? 0 : uri.Port,
                         installedModelCatalogId,
                         installedRequestedLocalAiPort));
             }

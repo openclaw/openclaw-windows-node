@@ -1078,6 +1078,8 @@ public sealed partial class ChatPage : Page
         _chatUrl = credential is { IsBootstrapToken: false }
             ? ChatSurfaceResolver.BuildChatUrl(credential.GatewayUrl, credential.Token)
             : null;
+        ErrorOpenBrowserButton.Visibility = _chatUrl is null ? Visibility.Collapsed : Visibility.Visible;
+        ErrorOpenConnectionButton.Visibility = _chatUrl is null ? Visibility.Visible : Visibility.Collapsed;
         ShowWebViewSurface(credential);
     }
 
@@ -1256,7 +1258,9 @@ public sealed partial class ChatPage : Page
                          e.WebErrorStatus == CoreWebView2WebErrorStatus.ServerUnreachable)
                 {
                     ChatPagePanelStates.ApplyShowingError(PanelHost);
-                    ErrorText.Text = string.Format(LocalizationHelper.GetString("ChatPage_CannotConnectToGateway"), credential.GatewayUrl);
+                    ErrorText.Text = string.Format(
+                        LocalizationHelper.GetString("ChatPage_CannotConnectToGateway"),
+                        GatewayUrlHelper.SanitizeForDisplay(credential.GatewayUrl));
                 }
             };
             WebView.CoreWebView2.NavigationCompleted += _navCompletedHandler;
@@ -1313,7 +1317,9 @@ public sealed partial class ChatPage : Page
             ready = await ProbeChatSurfaceAsync(_chatUrl!, TimeSpan.FromSeconds(30), cancellationToken);
             if (!ready)
             {
-                ShowChatReadinessFailure(string.Format(LocalizationHelper.GetString("ChatPage_TimedOutChat"), gatewayUrl));
+                ShowChatReadinessFailure(string.Format(
+                    LocalizationHelper.GetString("ChatPage_TimedOutChat"),
+                    GatewayUrlHelper.SanitizeForDisplay(gatewayUrl)));
                 Logger.Warn("[ChatPage] Timed out waiting for chat HTTP surface before navigation");
                 return;
             }
@@ -1429,7 +1435,9 @@ public sealed partial class ChatPage : Page
         if (!GatewayUrlHelper.TryNormalizeWebSocketUrl(gatewayUrl, out var normalizedUrl) ||
             !Uri.TryCreate(normalizedUrl, UriKind.Absolute, out var gatewayUri))
         {
-            errorMessage = string.Format(LocalizationHelper.GetString("ChatPage_InvalidGatewayUrl"), gatewayUrl);
+            errorMessage = string.Format(
+                LocalizationHelper.GetString("ChatPage_InvalidGatewayUrl"),
+                GatewayUrlHelper.SanitizeForDisplay(gatewayUrl));
             return false;
         }
 
@@ -1703,6 +1711,7 @@ public sealed partial class ChatPage : Page
     private async Task PickAndAttachFileAsync(
         Action<IReadOnlyList<ChatAttachment>> addAttachments)
     {
+        var fileName = "";
         try
         {
             if (_ownerWindow is null)
@@ -1723,6 +1732,7 @@ public sealed partial class ChatPage : Page
             foreach (var path in paths)
             {
                 Logger.Info($"[ChatPage] File selected: {path}");
+                fileName = Path.GetFileName(path);
                 attachments.Add(await ChatAttachment.FromFileAsync(path));
             }
             addAttachments(attachments);
@@ -1731,6 +1741,11 @@ public sealed partial class ChatPage : Page
         {
             Logger.Warn($"[ChatPage] Attachment rejected: {ex.Message}");
             await ShowAttachmentErrorAsync(ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warn($"[ChatPage] Attachment unreadable: {ex}");
+            await ShowAttachmentErrorAsync(LocalizationHelper.Format("ChatPage_AttachmentUnreadable", fileName));
         }
         catch (Exception ex)
         {

@@ -42,8 +42,23 @@ internal static class RtxSparkInferenceSelector
         {
             _ when totalBytes < s_boundary32_48 => SelectLargestFittingProfile(
                 LocalModelCatalog.Inkling2MiniIq3XxsModelId, totalBytes),
-            _ => Recipe(LocalModelCatalog.Qwen4_35BModelId),
+            _ when totalBytes < s_boundary48_64 => Recipe(LocalModelCatalog.Qwen4_35BModelId),
+            _ => SelectLargestFittingSparkProfile(LocalModelCatalog.Qwen4_35BModelId, totalBytes),
         };
+    }
+
+    /// <summary>
+    /// The model's largest RTX Spark profile whose requirement fits the CUDA-visible total,
+    /// or its first general profile when none fits.
+    /// </summary>
+    private static (LocalModelInfo Model, LocalInferenceRunProfile Profile) SelectLargestFittingSparkProfile(
+        string modelId,
+        long totalBytes)
+    {
+        (LocalModelInfo model, LocalInferenceRunProfile general) = Recipe(modelId);
+        LocalInferenceRunProfile? spark = LocalModelCatalog.GetRtxSparkProfiles(model).FirstOrDefault(profile =>
+            LocalInferenceQualificationPolicy.GetRequiredMemoryBytes(model, profile) <= totalBytes);
+        return (model, spark ?? general);
     }
 
     /// <summary>

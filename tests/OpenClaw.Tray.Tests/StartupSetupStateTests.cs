@@ -404,6 +404,100 @@ public class StartupSetupStateTests
     }
 
     [Fact]
+    public void ExistingGatewayInventory_CorruptActiveIdentityWithBootstrapToken_StillThrows()
+    {
+        using var temp = TempSettings.Create();
+        var settings = new SettingsManager(temp.Path);
+        var registry = new GatewayRegistry(temp.Path);
+        registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "corrupt-active",
+            Url = "wss://corrupt.example.com",
+            BootstrapToken = "bootstrap-token"
+        });
+        WriteCorruptIdentity(registry, "corrupt-active");
+        registry.SetActive("corrupt-active");
+
+        Assert.Throws<DeviceIdentityLoadException>(
+            () => StartupSetupState.RequiresSetup(settings, temp.Path, registry));
+        Assert.Throws<DeviceIdentityLoadException>(
+            () => SetupExistingGatewayClassifier.ClassifyWithoutWslProbe(registry, settings, temp.Path));
+    }
+
+    [Theory]
+    [InlineData("shared-token", null)]
+    [InlineData(null, "bootstrap-token")]
+    public void ExistingGatewayInventory_InactiveCorruptIdentityWithSavedToken_IsUsable(
+        string? sharedToken,
+        string? bootstrapToken)
+    {
+        using var temp = TempSettings.Create();
+        var settings = new SettingsManager(temp.Path);
+        var registry = new GatewayRegistry(temp.Path);
+        registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "corrupt-inactive",
+            Url = "wss://corrupt.example.com",
+            SharedGatewayToken = sharedToken,
+            BootstrapToken = bootstrapToken
+        });
+        WriteCorruptIdentity(registry, "corrupt-inactive");
+
+        Assert.False(StartupSetupState.RequiresSetup(settings, temp.Path, registry));
+        Assert.Equal(
+            SetupExistingGatewayKind.ExternalOnly,
+            SetupExistingGatewayClassifier.ClassifyWithoutWslProbe(registry, settings, temp.Path));
+    }
+
+    [Fact]
+    public void ExistingGatewayInventory_InactiveCorruptIdentityWithWhitespaceTokens_StillRequiresSetup()
+    {
+        using var temp = TempSettings.Create();
+        var settings = new SettingsManager(temp.Path);
+        var registry = new GatewayRegistry(temp.Path);
+        registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "corrupt-inactive",
+            Url = "wss://corrupt.example.com",
+            SharedGatewayToken = " ",
+            BootstrapToken = "\t"
+        });
+        WriteCorruptIdentity(registry, "corrupt-inactive");
+
+        Assert.True(StartupSetupState.RequiresSetup(settings, temp.Path, registry));
+        Assert.Equal(
+            SetupExistingGatewayKind.None,
+            SetupExistingGatewayClassifier.ClassifyWithoutWslProbe(registry, settings, temp.Path));
+    }
+
+    [Fact]
+    public void ExistingGatewayInventory_CorruptActiveIdentity_ThrowsBeforeInactiveSavedToken()
+    {
+        using var temp = TempSettings.Create();
+        var settings = new SettingsManager(temp.Path);
+        var registry = new GatewayRegistry(temp.Path);
+        registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "corrupt-inactive",
+            Url = "wss://inactive.example.com",
+            SharedGatewayToken = "shared-token"
+        });
+        WriteCorruptIdentity(registry, "corrupt-inactive");
+        registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "corrupt-active",
+            Url = "wss://corrupt.example.com"
+        });
+        WriteCorruptIdentity(registry, "corrupt-active");
+        registry.SetActive("corrupt-active");
+
+        Assert.Throws<DeviceIdentityLoadException>(
+            () => StartupSetupState.RequiresSetup(settings, temp.Path, registry));
+        Assert.Throws<DeviceIdentityLoadException>(
+            () => SetupExistingGatewayClassifier.ClassifyWithoutWslProbe(registry, settings, temp.Path));
+    }
+
+    [Fact]
     public void ExistingGatewayInventory_ValidatesCorruptActiveIdentityBeforeHealthyInactiveRecord()
     {
         using var temp = TempSettings.Create();
@@ -418,8 +512,7 @@ public class StartupSetupStateTests
         registry.AddOrUpdate(new GatewayRecord
         {
             Id = "corrupt-active",
-            Url = "wss://corrupt.example.com",
-            BootstrapToken = "bootstrap-token"
+            Url = "wss://corrupt.example.com"
         });
         var identityDir = registry.GetIdentityDirectory("corrupt-active");
         Directory.CreateDirectory(identityDir);
@@ -728,6 +821,13 @@ public class StartupSetupStateTests
         var settings = new SettingsManager(temp.Path) { GatewayUrl = gatewayUrl };
 
         Assert.True(StartupSetupState.RequiresSetup(settings, temp.Path));
+    }
+
+    private static void WriteCorruptIdentity(GatewayRegistry registry, string gatewayId)
+    {
+        var identityDir = registry.GetIdentityDirectory(gatewayId);
+        Directory.CreateDirectory(identityDir);
+        File.WriteAllText(Path.Combine(identityDir, "device-key-ed25519.json"), "{");
     }
 
     private static void StoreDeviceToken(string dataPath)

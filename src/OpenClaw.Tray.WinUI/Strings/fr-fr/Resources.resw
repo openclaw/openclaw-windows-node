@@ -3696,6 +3696,7 @@ MXC n'a pas pu être vérifié. Les commandes sont bloquées. Réparez l'install
   <data name="ChatPageDeveloperToolsToolTip.Content" xml:space="preserve">
     <value>Outils de développement</value>
   </data>
+  <data name="SettingsPage_AutoStartRemovalFailed.Message" xml:space="preserve"><value>Windows n’a pas pu confirmer la désactivation du démarrage automatique. OpenClaw peut encore démarrer à l’ouverture de session.</value></data>
   <data name="SettingsRow_AutoStart_Header.Text" xml:space="preserve">
     <value>Démarrer avec Windows</value>
   </data>
@@ -4855,6 +4856,9 @@ MXC n'a pas pu être vérifié. Les commandes sont bloquées. Réparez l'install
   <data name="ChatPage_AttachFile" xml:space="preserve">
     <value>Joindre un fichier</value>
   </data>
+  <data name="ChatPage_AttachmentUnreadable" xml:space="preserve">
+    <value>Impossible de lire « {0} ». S'il est ouvert dans un autre programme, fermez-le puis réessayez.</value>
+  </data>
   <data name="ChatPage_Cancel" xml:space="preserve">
     <value>Annuler</value>
   </data>
@@ -5752,6 +5756,9 @@ Ouvrir Canaux dans le tableau de bord web.</value>
   </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Échec de l'enregistrement</value>
+  </data>
+  <data name="ConfigPage_StatusSaveBlockedSentinelFormat" xml:space="preserve">
+    <value>Enregistrement bloqué. Un espace réservé caviardé est encore présent dans {0}. Remplacez-le par la vraie valeur, ou laissez le champ inchangé. La valeur n'a pas été envoyée.</value>
   </data>
   <data name="ConfigPage_StatusSaveRejectedMessage" xml:space="preserve">
     <value>La passerelle a rejeté la mise à jour de configuration. Vos modifications sont conservées.</value>
@@ -7495,7 +7502,11 @@ Après votre inscription, revenez dans Paramètres &gt; Windows Update et recher
   <data name="SandboxPage_WindowsCompatibilityText" xml:space="preserve"><value>Cette version de Windows ne fournit pas l'isolation MXC requise. Les commandes approuvées s'exécutent directement sur cet ordinateur. Les restrictions de fichiers, de réseau, de presse-papiers et d'interface Windows ne sont pas appliquées. Les autorisations enregistrées sont conservées et les approbations de commandes restent actives. Mettez Windows à jour pour activer l'isolation. La version minimale de Windows requise par Companion reste applicable.</value></data>
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>Le profil préféré {0} ne convient pas à ce matériel. La configuration peut utiliser {1} avec {2:N0} jetons de contexte. Vérifiez ce profil dans la configuration avant de l’installer.</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>Ce profil nécessite au moins {0} de mémoire vive système.</value></data>
+  <data name="LocalAi_Reason_SharedDiskSpace" xml:space="preserve"><value>Il faut {0} d’espace libre pour le moteur et le cache des modèles réunis.</value></data>
+  <data name="LocalAi_Reason_BothDiskSpace" xml:space="preserve"><value>Il faut {0} d’espace libre sur le volume du moteur et {1} sur celui du cache des modèles.</value></data>
   <data name="LocalAi_Reason_InsufficientDiskSpace" xml:space="preserve"><value>Ce profil nécessite au moins {0} libres sur les volumes du cache des modèles et du moteur.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_ModelCache" xml:space="preserve"><value>Le volume du cache des modèles nécessite {0} d’espace libre.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_Runtime" xml:space="preserve"><value>Le volume du moteur nécessite {0} d’espace libre.</value></data>
   <data name="Chat_Placement_Unknown" xml:space="preserve">
     <value>Non vérifié</value>
   </data>

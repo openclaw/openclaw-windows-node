@@ -114,29 +114,30 @@ function Get-ScheduledAlphaPromotionTag {
 }
 
 function Assert-PromotionApproval {
-    $environment = Invoke-PromotionApi -Path 'environments/stable-release'
+    param([switch]$DirectTag)
+    $name = if ($DirectTag) { 'release-signing' } else { 'stable-release' }
+    $environment = Invoke-PromotionApi -Path "environments/$name"
     $review = @($environment.protection_rules | Where-Object type -CEQ 'required_reviewers')
     if ($review.Count -ne 1 -or @($review[0].reviewers).Count -eq 0 -or $environment.can_admins_bypass -ne $false) {
-        throw 'Configure stable-release with required reviewers and no admin bypass before preparing a promotion.'
+        throw "Configure $name with required reviewers and no admin bypass before stable publication."
     }
-    if ($review[0].prevent_self_review -ne $true) {
-        $reviewers = @($review[0].reviewers)
-        # GitHub enforces active membership in this required team. Its immutable
-        # ID identifies openclaw/release-managers-openclaw, not another org team.
-        if ($reviewers.Count -ne 1 -or $reviewers[0].type -cne 'Team' -or
-            $reviewers[0].reviewer.id -ne 16590423) {
-            throw 'Self-review requires the OpenClaw release managers team as the only required reviewer.'
-        }
+    $reviewers = @($review[0].reviewers)
+    if ($reviewers.Count -ne 1 -or $reviewers[0].type -cne 'Team' -or $reviewers[0].reviewer.id -ne 16590423) {
+        throw 'Stable publication requires the OpenClaw release managers team as the only required reviewer.'
     }
+    if ($DirectTag) { return }
     if (-not $environment.deployment_branch_policy -or
         $environment.deployment_branch_policy.custom_branch_policies -ne $true) {
         throw 'Restrict stable-release deployments to the main branch.'
     }
     $policies = Invoke-PromotionApi -Path 'environments/stable-release/deployment-branch-policies'
     $branches = @($policies.branch_policies)
-    if ($policies.total_count -ne 1 -or $branches.Count -ne 1 -or
-        $branches[0].name -cne 'main' -or $branches[0].type -cne 'branch') {
-        throw 'The only stable-release deployment policy must be the exact main branch.'
+    $main = @($branches | Where-Object { $_.type -ceq 'branch' -and $_.name -ceq 'main' })
+    $tags = @($branches | Where-Object {
+        $_.type -ceq 'tag' -and $_.name -cmatch '\Av(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[1-9][0-9]*)?\z'
+    })
+    if ($policies.total_count -ne $branches.Count -or $main.Count -ne 1 -or $branches.Count -ne 1 + $tags.Count) {
+        throw 'Restrict stable-release to exact main and exact stable release tags.'
     }
 }
 

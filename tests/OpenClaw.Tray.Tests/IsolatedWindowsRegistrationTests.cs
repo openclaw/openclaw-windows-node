@@ -43,6 +43,10 @@ public sealed class IsolatedWindowsRegistrationTests
             source.Replace("\r\n", "\n"));
         Assert.Matches(@"if \(AppIdentity.IsIsolated\)\s+throw new AutoStartRefusedException", source);
         Assert.Matches(@"IsAutoStartEnabled\(\)\s*\{\s*if \(AppIdentity.IsIsolated\)\s+return false;", source);
+        Assert.Contains("AutoStartSettingsApplier.EnableUnpackaged(", source);
+        Assert.Contains("catch (AutoStartRefusedException)", source);
+        Assert.Contains("throw new AutoStartRefusedException(", source);
+        Assert.DoesNotContain("registry key unavailable", source);
     }
 
     [Fact]

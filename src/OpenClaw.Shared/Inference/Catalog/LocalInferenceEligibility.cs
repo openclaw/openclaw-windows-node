@@ -1,6 +1,6 @@
 // <summary>
 // Evaluates whether a pinned local inference plan fits the observed hardware and runtime prerequisites.
-// Stable total memory chooses capacity while free memory only reports launch readiness, never a new model.
+// Stable total memory chooses capacity while free memory only reports launch readiness on RTX Spark, never a new model.
 // Usage:
 //   LocalInferenceEligibilityResult result = LocalInferenceEligibility.Evaluate(hardware, requestedModelId);
 //   if (result.CanInstall) Install(result.Plan!);
@@ -44,8 +44,12 @@ public sealed record LocalInferenceEligibilityResult(
     long RequiredSystemMemoryBytes = 0,
     long? DetectedSystemMemoryBytes = null,
     long RequiredDiskBytes = 0,
-    long? AvailableDiskBytes = null)
+    long? AvailableDiskBytes = null,
+    LocalAiDiskShortfall DiskShortfall = LocalAiDiskShortfall.None)
 {
+    /// <summary>Per-destination requirements for a disk refusal, including unequal split floors.</summary>
+    public LocalAiDiskShortage? DiskShortage { get; init; }
+
     public bool CanInstall => Status is
         LocalInferenceEligibilityStatus.Eligible or
         LocalInferenceEligibilityStatus.EligibleButBusy;
@@ -217,9 +221,18 @@ public static class LocalInferenceEligibility
         LocalInferenceEligibilityFailureCode resourceFailure = managedProfile.CheckHostResources(hardware, installed);
         bool resourcesBlocked = selected.Status != LocalInferenceEligibilityStatus.Unsupported &&
             resourceFailure != LocalInferenceEligibilityFailureCode.None;
+        var shortfall = installed ? LocalAiDiskShortfall.None : managedProfile.DiskShortfall(hardware);
+        long requiredDiskBytes = installed ? 0 : managedProfile.RequiredDiskBytes(hardware);
+
+        // An idle discrete card already reads less free than total memory, so a low free reading
+        // still ranks adapters but only reports RTX Spark as busy.
+        LocalInferenceEligibilityStatus status =
+            selected.Status == LocalInferenceEligibilityStatus.EligibleButBusy && !selected.Gpu.IsRtxSpark
+                ? LocalInferenceEligibilityStatus.Eligible
+                : selected.Status;
 
         return new LocalInferenceEligibilityResult(
-            resourcesBlocked ? LocalInferenceEligibilityStatus.Unsupported : selected.Status,
+            resourcesBlocked ? LocalInferenceEligibilityStatus.Unsupported : status,
             resourcesBlocked ? resourceFailure : selected.FailureCode,
             LocalInferenceSelectionFailureCode.None,
             plan,
@@ -230,8 +243,21 @@ public static class LocalInferenceEligibility
             selected.FreeMemoryBytes,
             managedProfile.MinimumSystemMemoryBytes,
             hardware.TotalPhysicalMemoryBytes,
-            installed ? 0 : managedProfile.RequiredDiskBytes(hardware),
-            hardware.LocalAiDiskSpace?.AvailableBytes);
+            requiredDiskBytes,
+            installed ? hardware.LocalAiDiskSpace?.AvailableBytes : managedProfile.AvailableDiskBytes(hardware),
+            shortfall)
+        {
+            DiskShortage = resourcesBlocked && resourceFailure == LocalInferenceEligibilityFailureCode.InsufficientDiskSpace
+                ? shortfall switch
+                {
+                    LocalAiDiskShortfall.SharedVolume => new(SharedBytes: requiredDiskBytes),
+                    LocalAiDiskShortfall.RuntimeVolume => new(RuntimeBytes: requiredDiskBytes),
+                    LocalAiDiskShortfall.ModelCacheVolume => new(ModelCacheBytes: requiredDiskBytes),
+                    LocalAiDiskShortfall.BothVolumes => new(managedProfile.MinimumRuntimeDiskBytes, managedProfile.MinimumFreeDiskBytes),
+                    _ => null,
+                }
+                : null,
+        };
     }
 
     private static LocalInferenceEligibilityResult Unsupported(

@@ -12,17 +12,23 @@ namespace OpenClaw.SetupEngine;
 
 public sealed class CleanupStaleDistroStep : SetupStep
 {
+    // With mirrored networking, WSL keeps the port reserved on Windows while any TCP socket in its VM uses it.
+    // That includes closed connections, which Linux keeps for 60 seconds, even after the distro is unregistered.
+    private const int PortReleaseWaitSeconds = 75;
+
     private readonly IWslRegistrationInspector _registrationInspector;
+    private readonly TimeProvider _time;
 
     public CleanupStaleDistroStep()
         : this(new WindowsWslRegistrationInspector())
     {
     }
 
-    internal CleanupStaleDistroStep(IWslRegistrationInspector registrationInspector)
+    internal CleanupStaleDistroStep(IWslRegistrationInspector registrationInspector, TimeProvider? timeProvider = null)
     {
         _registrationInspector = registrationInspector ??
             throw new ArgumentNullException(nameof(registrationInspector));
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     public override string Id => "cleanup-distro";
@@ -87,7 +93,7 @@ public sealed class CleanupStaleDistroStep : SetupStep
 
         // Stop only the app-owned distro. Global WSL shutdown would disrupt unrelated distros.
         await ctx.Commands.RunAsync(WslConstants.WslExePath, ["--terminate", distro], TimeSpan.FromSeconds(30), ct: ct);
-        await Task.Delay(2000, ct); // Let port release
+        await Task.Delay(TimeSpan.FromSeconds(2), _time, ct); // Let port release
 
         var unregister = await ctx.Commands.RunAsync(WslConstants.WslExePath, ["--unregister", distro], TimeSpan.FromSeconds(60), ct: ct);
         if (unregister.ExitCode != 0)
@@ -109,7 +115,8 @@ public sealed class CleanupStaleDistroStep : SetupStep
 
             // Wait for port to be released
             ctx.Logger.Info("Waiting for port release after distro termination...");
-            await PreflightPortStep.WaitForPortFreeAsync(ctx.Config.GatewayPort, ctx.Config.Gateway.Bind, ctx.Logger, ct);
+            await PreflightPortStep.WaitForPortFreeAsync(
+                ctx.Config.GatewayPort, ctx.Config.Gateway.Bind, ctx.Logger, ct, PortReleaseWaitSeconds, _time);
             return StepResult.Ok($"Unregistered stale distro '{distro}'");
         }
 

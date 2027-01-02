@@ -42,7 +42,6 @@ internal interface ILlamaRuntimeAcquirer
 
 internal sealed class LlamaRuntimeInstaller : ILlamaRuntimeAcquirer
 {
-    private const int MaximumDeleteAttempts = 8;
     private readonly LocalAiArtifactInstaller _artifactInstaller;
     private readonly ILlamaRuntimeInspector _inspector;
     private readonly LocalAiVcRuntimeStager? _vcRuntimeStager;
@@ -217,32 +216,6 @@ internal sealed class LlamaRuntimeInstaller : ILlamaRuntimeAcquirer
                 out string cleanupError))
         {
             throw new InvalidDataException(cleanupError);
-        }
-    }
-
-    internal static void DeleteDirectoryWithRetry(
-        string deletePath,
-        Action<string>? delete = null,
-        Action<TimeSpan>? delay = null)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(deletePath);
-        delete ??= path => Directory.Delete(path, recursive: true);
-        delay ??= Thread.Sleep;
-
-        for (int attempt = 1; ; attempt++)
-        {
-            try
-            {
-                delete(deletePath);
-                return;
-            }
-            catch (Exception exception) when (
-                exception is IOException or UnauthorizedAccessException &&
-                attempt < MaximumDeleteAttempts)
-            {
-                int delayMilliseconds = Math.Min(100 << (attempt - 1), 1_000);
-                delay(TimeSpan.FromMilliseconds(delayMilliseconds));
-            }
         }
     }
 

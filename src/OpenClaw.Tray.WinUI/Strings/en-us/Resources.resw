@@ -3742,6 +3742,7 @@ MXC could not be verified. Commands are blocked. Repair the installation or retr
   <data name="ChatPageDeveloperToolsToolTip.Content" xml:space="preserve">
     <value>Developer Tools</value>
   </data>
+  <data name="SettingsPage_AutoStartRemovalFailed.Message" xml:space="preserve"><value>Windows could not confirm that startup was turned off. OpenClaw may still start when you sign in.</value></data>
   <data name="SettingsRow_AutoStart_Header.Text" xml:space="preserve">
     <value>Start with Windows</value>
   </data>
@@ -4859,6 +4860,9 @@ MXC could not be verified. Commands are blocked. Repair the installation or retr
   <data name="ChatPage_AttachFile" xml:space="preserve">
     <value>Attach file</value>
   </data>
+  <data name="ChatPage_AttachmentUnreadable" xml:space="preserve">
+    <value>"{0}" could not be read. If it is open in another program, close it there and try again.</value>
+  </data>
   <data name="ChatPage_Cancel" xml:space="preserve">
     <value>Cancel</value>
   </data>
@@ -5756,6 +5760,9 @@ Open Channels in the web dashboard.</value>
   </data>
   <data name="ConfigPage_StatusSaveFailedTitle" xml:space="preserve">
     <value>Save failed</value>
+  </data>
+  <data name="ConfigPage_StatusSaveBlockedSentinelFormat" xml:space="preserve">
+    <value>Save blocked. A redacted placeholder is still present at {0}. Replace it with the real value, or leave the field unchanged. The value was not sent.</value>
   </data>
   <data name="ConfigPage_StatusSaveRejectedMessage" xml:space="preserve">
     <value>The gateway rejected the config update. Your changes are preserved.</value>
@@ -7562,7 +7569,11 @@ After enrolling, return to Settings &gt; Windows Update and check for updates. I
   <data name="SandboxPage_WindowsCompatibilityText" xml:space="preserve"><value>This Windows version cannot provide the required MXC containment. Approved commands run directly on this computer. Sandbox file, network, clipboard and Windows UI restrictions are not enforced. Saved permissions are preserved and command approvals remain active. Update Windows to enable containment. Companion's own minimum Windows version still applies.</value></data>
   <data name="LocalAi_ProfileFallback" xml:space="preserve"><value>The preferred {0} profile does not fit this hardware. Setup can use {1} with {2:N0} context tokens. Review this profile in setup before installing.</value></data>
   <data name="LocalAi_Reason_InsufficientSystemMemory" xml:space="preserve"><value>This profile requires at least {0} of system RAM.</value></data>
+  <data name="LocalAi_Reason_SharedDiskSpace" xml:space="preserve"><value>Local AI needs {0} free for the runtime and model cache together.</value></data>
+  <data name="LocalAi_Reason_BothDiskSpace" xml:space="preserve"><value>The runtime volume needs {0} free and the model cache volume needs {1} free.</value></data>
   <data name="LocalAi_Reason_InsufficientDiskSpace" xml:space="preserve"><value>This profile requires at least {0} free on both the model cache and runtime volumes.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_ModelCache" xml:space="preserve"><value>The model cache volume needs {0} free.</value></data>
+  <data name="LocalAi_Reason_InsufficientDiskSpace_Runtime" xml:space="preserve"><value>The runtime volume needs {0} free.</value></data>
   <data name="Chat_Placement_Unknown" xml:space="preserve">
     <value>Not verified</value>
   </data>

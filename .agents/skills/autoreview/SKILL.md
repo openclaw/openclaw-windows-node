@@ -10,13 +10,15 @@ Read the complete installed `~/.agents/skills/autoreview/SKILL.md` and the refer
 it requires before reviewing. If installed at another operator-selected location,
 use that installation. This repository entrypoint contains no review implementation.
 
-If the skill is missing, report it. Installation requires separate authorization:
-reuse or clone `https://github.com/openclaw/agent-skills` and run
-`python3 scripts/install-skills autoreview` from that checkout. On Windows, use
-`python`; `--mode copy` is available when symlinks are unavailable.
+If the skill is missing, report it. Installation requires separate authorization.
+Use a current checkout of `https://github.com/openclaw/agent-skills`. Update an
+existing checkout or use a fresh clone if `scripts/install-skills.cjs` is missing.
+From that checkout, run `node scripts/install-skills.cjs autoreview`. The installer
+requires Node.js. On Windows, add `--mode copy` if directory symlinks are unavailable.
 
-Prefer the shared `scripts/autoreview` helper with Python from the repository being
-reviewed, preserving its working directory. Follow the
+Use a Python version supported by the selected `scripts/autoreview` helper.
+The current catalog requires Python 3.11 or later. Prefer to run the helper from
+the repository being reviewed and preserve that working directory. Follow the
 [Windows invocation and result-reading recipe](../../../docs/AGENT_WORKFLOWS.md#run-a-scoped-shared-review)
 before launch. Always use `--max-priority P3`, select mode/base explicitly, and
 supply required context. Check fresh final report/status, process outcome, and

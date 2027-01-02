@@ -33,7 +33,10 @@ public sealed class DesktopCompanionWindowTests(UIThreadFixture ui)
         {
             var presentation = new DesktopCompanionPresentation();
             using var host = new ReactorHostControl();
-            var props = new DesktopCompanionSurfaceProps(presentation, _ => { });
+            // Hold the Button as DesktopCompanionWindow does. Reactor preview.18 loses a Button's child when a GC
+            // takes its managed wrapper, then mounts a second mascot (microsoft/microsoft-ui-reactor#1559).
+            FrameworkElement? mascotButton = null;
+            var props = new DesktopCompanionSurfaceProps(presentation, element => mascotButton = element);
             host.Mount(_ => Microsoft.UI.Reactor.Factories.Component<DesktopCompanionSurface, DesktopCompanionSurfaceProps>(props));
             ui.Container.Children.Add(host);
             try
@@ -69,7 +72,11 @@ public sealed class DesktopCompanionWindowTests(UIThreadFixture ui)
                     Assert.Equal(OnboardingMascotMood.Happy, mascot.Mood);
                 }
             }
-            finally { ui.Container.Children.Clear(); }
+            finally
+            {
+                ui.Container.Children.Clear();
+                GC.KeepAlive(mascotButton);
+            }
         });
     }
 

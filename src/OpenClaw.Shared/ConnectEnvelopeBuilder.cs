@@ -363,7 +363,8 @@ internal static class ConnectEnvelopeBuilder
     // The Gateway sends live assistant text on both agent and chat streams unless
     // this is advertised. The native timeline renders the chat stream only.
     private const string ChatOnlyAssistantTextCapability = "chat-only-assistant-text";
-    // Advertising this cap keeps approvals routable, so headless clients must omit it.
+    private static readonly string[] DefaultOperatorCaps =
+        [ModelSelectionPolicyCapability, ChatHistoryQueueObservationCapability];
     private static readonly string[] OperatorCaps =
         ["exec-approvals", ModelSelectionPolicyCapability, ChatOnlyAssistantTextCapability, ChatHistoryQueueObservationCapability];
     private const string NodeClientId = "node-host";
@@ -400,11 +401,16 @@ internal static class ConnectEnvelopeBuilder
             WindowsClientMetadata.Platform,
             WindowsClientMetadata.DeviceFamily,
             OperatorDisplayName,
-            options.Role == "operator"
-                ? options.ClientIdentity == OperatorClientIdentity.Interactive
-                    ? [.. (options.SupportsExecApprovals ? OperatorCaps : [ModelSelectionPolicyCapability, ChatHistoryQueueObservationCapability]), "task-suggestions"]
-                    : options.SupportsExecApprovals ? OperatorCaps : [ModelSelectionPolicyCapability, ChatHistoryQueueObservationCapability]
-                : [],
+            options switch
+            {
+                { Role: not "operator" } => [],
+                // Only the interactive tray has an Inbox for system-agent and plugin review.
+                { ClientIdentity: OperatorClientIdentity.Interactive, SupportsExecApprovals: true } =>
+                    [.. OperatorCaps, "approvals", "task-suggestions"],
+                { ClientIdentity: OperatorClientIdentity.Interactive } => [.. DefaultOperatorCaps, "task-suggestions"],
+                { SupportsExecApprovals: true } => OperatorCaps,
+                _ => DefaultOperatorCaps
+            },
             [],
             new Dictionary<string, bool>(),
             options.Credential,

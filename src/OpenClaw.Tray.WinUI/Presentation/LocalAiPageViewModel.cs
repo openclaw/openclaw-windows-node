@@ -9,6 +9,7 @@
 
 using OpenClaw.Connection;
 using OpenClaw.Connection.LocalAi;
+using OpenClaw.Shared;
 using OpenClaw.Shared.Inference;
 using OpenClaw.Shared.Inference.Catalog;
 using OpenClawTray.Services;
@@ -58,7 +59,7 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
     private string _customModelReference = string.Empty;
     private bool _isSwitchingModel;
     private LocalAiModelSwitchProgress? _switchProgress;
-    private string? _switchError;
+    private (string Message, LocalAiDiskShortage? DiskShortage)? _switchError;
     private bool _switchCanceled;
     private LocalAiModelSwitchTarget? _pendingForceTarget;
     private CancellationTokenSource? _switchCancellation;
@@ -157,7 +158,10 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
         _ => "LocalAiPage_Gateway_Disconnected",
     };
 
-    public string? GatewayDetail => _gatewaySnapshot.GatewayName ?? _gatewaySnapshot.GatewayUrl;
+    public string? GatewayDetail => _gatewaySnapshot.GatewayName
+        ?? (_gatewaySnapshot.GatewayUrl is null
+            ? null
+            : GatewayUrlHelper.SanitizeForDisplay(_gatewaySnapshot.GatewayUrl));
     public string? ActionError => _actionError;
     /// <summary>
     /// A runtime action or model switch is running. Includes a switch started by another
@@ -238,7 +242,8 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
     public LocalAiModelSwitchProgress? SwitchProgress => _switchProgress;
     public bool CanCancelModelSwitch => _isSwitchingModel && _switchProgress?.Phase is null
         or LocalAiModelSwitchPhase.Resolving or LocalAiModelSwitchPhase.Downloading or LocalAiModelSwitchPhase.Verifying;
-    public string? SwitchError => _switchError;
+    public string? SwitchError => _switchError?.Message;
+    public LocalAiDiskShortage? SwitchDiskShortage => _switchError?.DiskShortage;
     public bool SwitchCanceled => _switchCanceled;
     public LocalAiModelSwitchTarget? FitWarning => _pendingForceTarget;
     public bool CanRepairConnection => !IsBusy && GatewayState is not
@@ -374,7 +379,7 @@ internal sealed class LocalAiPageViewModel : INavigationAware, IDisposable, INot
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException or HttpRequestException)
         {
-            _switchError = ex.Message;
+            _switchError = (ex.Message, (ex as LocalAiModelSwitchException)?.DiskShortage);
             return false;
         }
         finally

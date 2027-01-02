@@ -15,7 +15,7 @@
 //      points, symbolic links, and Windows device names.
 //   4. Atomically promotes the complete staging directory to the final
 //      install path with a single Directory.Move, and refuses to replace an
-//      existing install.
+//      existing install. Only that move is retried, for about two seconds.
 //   5. Caches verified archives in LocalAICache next to the Local AI tree
 //      (survives uninstall rollback). Cached entries are re-verified with a
 //      full SHA-256 check over the same open handle that extraction reads.
@@ -171,6 +171,8 @@ internal sealed class LocalAiArtifactInstaller
     private const int DownloadBufferSize = 128 * 1024;
     private const int DownloadProgressIntervalBytes = 4 * 1024 * 1024;
     private const int MaximumRedirects = 5;
+    private const int PromotionAttempts = 20;
+    private static readonly TimeSpan PromotionRetryDelay = TimeSpan.FromMilliseconds(100);
     private const int UnixFileTypeMask = 0xF000;
     private const int UnixRegularFile = 0x8000;
     private const int UnixDirectory = 0x4000;
@@ -413,8 +415,20 @@ internal sealed class LocalAiArtifactInstaller
                 Total: 1,
                 LocalAiArtifactProgressUnit.None));
 
-            Directory.Move(stagingDirectory, paths.InstallDirectory);
-            promoted = true;
+            // A virus scanner can briefly hold a file we just extracted, and Windows then refuses the move.
+            for (var attempt = 1; !promoted; attempt++)
+            {
+                try
+                {
+                    Directory.Move(stagingDirectory, paths.InstallDirectory);
+                    promoted = true;
+                }
+                catch (IOException ex) when (attempt < PromotionAttempts && (ex.HResult & 0xFFFF) is 5 or 32)
+                {
+                    await Task.Delay(PromotionRetryDelay, cancellationToken).ConfigureAwait(false);
+                    RevalidatePaths(localDataDirectory, component, paths, resolvedArchives, stagingDirectory);
+                }
+            }
 
             var result = new LocalAiArtifactInstallResult(
                 component,

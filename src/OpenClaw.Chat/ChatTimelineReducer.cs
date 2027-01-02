@@ -1466,9 +1466,16 @@ public static class ChatTimelineReducer
                 var adoptsPreamble = candidate.Presentation is
                     { MessageId: null, StreamItemId: not null, RunId: not null, IsImported: false } live &&
                     !incoming.IsImported && live.RunId == incoming.RunId && live.StreamItemId == incoming.StreamItemId;
+                // A saved row takes over the live reply it repeats exactly, or as the Gateway's cut copy.
+                const string cutMarker = "\n...(truncated)...";
+                var adoptsReply = incoming.MessageId is not null &&
+                    candidate.Presentation is { MessageId: null, StreamItemId: null, RunId: { } liveRun } &&
+                    liveRun == incoming.RunId && (candidate.Presentation.Phase ?? incoming.Phase) == incoming.Phase &&
+                    (candidate.Text.TrimEnd() == text.TrimEnd() || text.Length > cutMarker.Length && text.EndsWith(cutMarker, StringComparison.Ordinal) &&
+                        candidate.Text.StartsWith(text[..^cutMarker.Length], StringComparison.Ordinal));
                 if (candidate.Kind == ChatTimelineItemKind.Assistant &&
                     SameAssistantSegment(candidate.Presentation, incoming, ignorePhase: true) &&
-                    (adoptsPreamble || (incoming.MessageId is null || candidate.Presentation?.MessageId == incoming.MessageId) &&
+                    (adoptsPreamble || adoptsReply || (incoming.MessageId is null || candidate.Presentation?.MessageId == incoming.MessageId) &&
                         candidate.Presentation?.BlockId == incoming.BlockId) &&
                     candidate.Presentation?.StreamItemId == incoming.StreamItemId)
                 {
@@ -1476,7 +1483,7 @@ public static class ChatTimelineReducer
                     {
                         Entries = state.Entries.SetItem(index, candidate with
                         {
-                            Text = text, IsStreaming = streaming,
+                            Text = adoptsReply ? candidate.Text : text, IsStreaming = streaming,
                             Presentation = incoming with { Phase = incoming.Phase ?? candidate.Presentation?.Phase },
                         }),
                     };
@@ -1499,6 +1506,7 @@ public static class ChatTimelineReducer
             // the deltas-then-final case correctly because the streaming
             // preview remains marked IsStreaming=true.
             if (idx >= 0 && idx == state.Entries.Count - 1 &&
+                !(replace && streaming && StartsReplyAfterSavedRow(state.Entries, idx, presentation, text)) &&
                 (SameAssistantSegment(state.Entries[idx].Presentation, presentation) ||
                  CanRefineUnphasedStream(state.Entries[idx], presentation, text)))
             {
@@ -1534,7 +1542,7 @@ public static class ChatTimelineReducer
                     {
                         Text = fastPathText,
                         IsStreaming = streaming,
-                        Presentation = presentation ?? existing.Presentation,
+                        Presentation = KeepSavedId(existing, presentation, fastPathText),
                     })
                 };
             }
@@ -1614,7 +1622,7 @@ public static class ChatTimelineReducer
                         {
                             Text = mergedText,
                             IsStreaming = streaming,
-                            Presentation = presentation ?? candidate.Presentation,
+                            Presentation = KeepSavedId(candidate, presentation, mergedText),
                         })
                     };
                 }
@@ -1683,6 +1691,21 @@ public static class ChatTimelineReducer
         left?.AutomationRunId == right?.AutomationRunId &&
         (right?.TurnBoundary != true || left?.MessageId is not null && left.MessageId == right.MessageId);
 
+    // The final live frame repeats a saved reply without its ID; a reload still needs that ID to match the row.
+    private static OpenClaw.Shared.ChatMessagePresentation? KeepSavedId(
+        ChatTimelineItem entry, OpenClaw.Shared.ChatMessagePresentation? incoming, string text) =>
+        incoming is { MessageId: null } && entry.Presentation?.MessageId is { } savedId && entry.Text == text
+            ? incoming with { MessageId = savedId } : incoming ?? entry.Presentation;
+
+    // Live text has no message ID. Unless it still begins with the saved row's text, it is the next
+    // reply and must not overwrite that row.
+    private static bool StartsReplyAfterSavedRow(
+        System.Collections.Immutable.ImmutableList<ChatTimelineItem> entries, int savedIndex,
+        OpenClaw.Shared.ChatMessagePresentation? incoming, string text) =>
+        entries[savedIndex].Presentation?.MessageId is not null && incoming?.MessageId is null &&
+        !StripAssistantPrefix(entries, text, savedIndex, incoming)
+            .StartsWith(entries[savedIndex].Text, StringComparison.Ordinal);
+
     private static bool CanRefineUnphasedStream(
         ChatTimelineItem entry, OpenClaw.Shared.ChatMessagePresentation? incoming, string text,
         bool reconcilable = false) =>
@@ -1698,7 +1721,7 @@ public static class ChatTimelineReducer
     {
         // Explicit segments carry their own text, not the legacy flattened turn.
         // Stripping another phase/run's prefix would silently remove authored text.
-        if (presentation is { Phase: not null } or { BlockId: not null } or { StreamItemId: not null } ||
+        if (presentation is { Phase: not null } or { BlockId: not null } or { StreamItemId: not null } or { MessageId: not null } ||
             presentation?.TurnBoundary == true || presentation?.IsIndependent == true)
             return text;
         // Only the current turn can be peeled. Earlier turns' runs must not disable
@@ -1755,20 +1778,29 @@ public static class ChatTimelineReducer
     }
 
     /// <summary>
-    /// Walks back through <paramref name="entries"/> from the end (skipping the
-    /// entry at <paramref name="excludeIndex"/> if non-negative) looking for
-    /// the most recent Assistant entry within the current turn (stops at User).
-    /// If found, strips the longest common prefix between that entry's text
-    /// and <paramref name="cumulativeText"/>. Returns the original text when
-    /// no prior assistant is found in the turn or when the LCP is too short
-    /// to be confident it represents a genuine cumulative-for-turn prefix.
+    /// Walks the assistant entries in the current turn, oldest first, skipping
+    /// <paramref name="excludeIndex"/> when it is non-negative. A user row or
+    /// turn boundary stops the walk.
+    /// If found, strips a repeated earlier bubble from
+    /// <paramref name="cumulativeText"/>. A match has to cover at least 8
+    /// characters and at least half of that bubble, and it has to be the
+    /// whole bubble, the whole incoming frame, or a shared prefix that ends
+    /// at a newline while the stored bubble's unmatched tail starts with
+    /// whitespace. Otherwise a later reply that only shares an opening with an
+    /// earlier bubble keeps that opening. Text alone cannot always tell a new
+    /// reply from a repeated segment, so a reply that starts with the whole
+    /// earlier bubble is still peeled. Returns the original text when
+    /// no prior assistant is found in the turn or when the overlap is too
+    /// small to be a repeated segment.
     ///
-    /// Used by both the fast-path replace and the new-bubble create paths so
-    /// the same cumulative-prefix-strip rule applies regardless of which
-    /// branch UpsertAssistant takes. Longest-common-prefix (rather than a
-    /// plain StartsWith) is used because a prior bubble's stored text may
-    /// have been mutated by a late `agent.message.delta` append; the LCP
-    /// still matches everything up to the divergence point.
+    /// Used by the fast-path replace, scan-back reconcile and new-bubble
+    /// create paths so the same rule applies regardless of which branch
+    /// UpsertAssistant takes. The newline case is a compatibility heuristic
+    /// for a stored bubble that no longer matches the start of the frame,
+    /// for example one that grew a tail from a ChatMessageDeltaEvent. Live
+    /// assistant reply text currently arrives only as chat frames
+    /// (ChatEventMapper ignores agent assistant streams); commentary rows
+    /// from ChatPreambleEvent are separate assistant entries in the walk.
     ///
     /// CALLER CONTRACT — <paramref name="excludeIndex"/>: when this strip is
     /// applied to compute the merged text for an EXISTING assistant entry
@@ -1826,11 +1858,23 @@ public static class ChatTimelineReducer
             while (lcp < max && remaining[lcp] == prior.Text[lcp]) lcp++;
 
             // Require the common prefix to cover at least half of the
-            // prior bubble (allowing some late-append divergence) and be
-            // substantial in absolute terms to avoid false positives on
-            // short shared openings (e.g. "Let me "). lcp == remaining.Length
-            // is allowed: that's the duplicate-resend case described above.
-            if (lcp >= 8 && lcp * 2 >= prior.Text.Length)
+            // prior bubble and be substantial in absolute terms. That bar
+            // avoids false positives on short shared openings (e.g. "Let me ").
+            // Peel only when this frame repeats the whole bubble, when this
+            // frame is contained in that bubble (the duplicate resend above),
+            // or when a cumulative segment follows the shared prefix and the
+            // stored bubble's unmatched tail starts with whitespace (the
+            // compatibility case described above). A shared opening that
+            // stops on a punctuation mark, or that continues on the same
+            // line, is treated as a new reply.
+            var repeatsWholePrior = lcp == prior.Text.Length;
+            var incomingIsInsidePrior = lcp == remaining.Length;
+            var cumulativeSegmentFollows = lcp < remaining.Length &&
+                lcp < prior.Text.Length &&
+                char.IsWhiteSpace(prior.Text[lcp]) &&
+                (remaining[lcp] == '\n' || remaining[lcp] == '\r');
+            if (lcp >= 8 && lcp * 2 >= prior.Text.Length &&
+                (repeatsWholePrior || incomingIsInsidePrior || cumulativeSegmentFollows))
             {
                 // Strip the prior text and the boundary newline(s)
                 // introduced by cumulative framing — but NOT

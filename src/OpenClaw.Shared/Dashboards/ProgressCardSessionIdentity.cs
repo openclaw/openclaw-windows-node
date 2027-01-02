@@ -15,7 +15,8 @@ using System.Text.RegularExpressions;
 namespace OpenClaw.Shared.Dashboards;
 
 /// <summary>Session routing defaults from the Gateway hello (<c>snapshot.sessionDefaults</c>).</summary>
-public sealed record BoardSessionDefaults(string? DefaultAgentId, string? MainKey, string? MainSessionKey)
+public sealed record BoardSessionDefaults(string? DefaultAgentId, string? MainKey, string? MainSessionKey,
+    bool SelectionRequired = false)
 {
     /// <summary>Reads <c>snapshot.sessionDefaults</c> from a hello-ok payload; null when absent.</summary>
     public static BoardSessionDefaults? FromHello(JsonElement hello)
@@ -24,7 +25,8 @@ public sealed record BoardSessionDefaults(string? DefaultAgentId, string? MainKe
             !hello.TryGetProperty("snapshot", out var snapshot) || snapshot.ValueKind != JsonValueKind.Object ||
             !snapshot.TryGetProperty("sessionDefaults", out var defaults) || defaults.ValueKind != JsonValueKind.Object)
             return null;
-        return new(Read(defaults, "defaultAgentId"), Read(defaults, "mainKey"), Read(defaults, "mainSessionKey"));
+        return new(Read(defaults, "defaultAgentId"), Read(defaults, "mainKey"), Read(defaults, "mainSessionKey"),
+            defaults.TryGetProperty("selectionRequired", out var required) && required.ValueKind == JsonValueKind.True);
 
         static string? Read(JsonElement parent, string property) =>
             parent.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
