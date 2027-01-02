@@ -84,7 +84,12 @@ public sealed partial class SettingsPage : Page
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _savedIndicatorTimer;
     private void ShowSavedIndicator()
     {
-        SavedInfoBar.IsOpen = true;
+        // The InfoBar tells a screen reader when it opens. A later save while
+        // that bar is still visible does not open it again.
+        if (SavedInfoBar.IsOpen)
+            AutomationAnnouncer.Announce(SavedInfoBar, SavedInfoBar.Title);
+        else
+            SavedInfoBar.IsOpen = true;
         if (_savedIndicatorTimer == null)
         {
             _savedIndicatorTimer = DispatcherQueue.CreateTimer();
