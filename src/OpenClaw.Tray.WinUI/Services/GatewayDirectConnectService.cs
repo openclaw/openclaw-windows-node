@@ -346,10 +346,12 @@ internal sealed class GatewayDirectConnectService
         _reconcileRuntimeTunnel();
     }
 
-    internal void RestoreConnectionSettings(ConnectionSettingsSnapshot snapshot, ConnectionSettingsSnapshot expected)
+    internal void RestoreConnectionSettings(
+        ConnectionSettingsSnapshot snapshot, ConnectionSettingsSnapshot expected, bool startRuntime = true)
     {
         snapshot.Restore(_settings, expected);
-        _reconcileRuntimeTunnel();
+        if (startRuntime)
+            _reconcileRuntimeTunnel();
     }
 
     internal ConnectionSettingsSnapshot SynchronizeSettingsWithCommittedGateway(

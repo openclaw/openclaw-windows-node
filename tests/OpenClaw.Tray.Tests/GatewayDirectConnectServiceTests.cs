@@ -1003,6 +1003,29 @@ public sealed class GatewayDirectConnectServiceTests : IDisposable
     }
 
     [Fact]
+    public void RestoreConnectionSettings_StoppedRuntimeDoesNotStartTheTunnel()
+    {
+        var service = CreateService();
+        _settings.GatewayUrl = "wss://before.example";
+        _settings.UseSshTunnel = true;
+        _settings.SshTunnelUser = "before-user";
+        _settings.SshTunnelHost = "before.example";
+        _settings.SshTunnelSshPort = 22;
+        _settings.SshTunnelRemotePort = 18789;
+        _settings.SshTunnelLocalPort = 18790;
+        var before = service.CaptureConnectionSettings();
+        _settings.GatewayUrl = "wss://candidate.example";
+        _settings.UseSshTunnel = false;
+
+        service.RestoreConnectionSettings(before, service.CaptureConnectionSettings(), startRuntime: false);
+
+        Assert.Equal("wss://before.example", _settings.PersistedGatewayUrl);
+        Assert.True(_settings.UseSshTunnel);
+        Assert.Equal("before.example", _settings.SshTunnelHost);
+        Assert.Equal(0, _tunnelReconcileCount);
+    }
+
+    [Fact]
     public void SharedTokenRollback_PreservesNewerConnectionSettings()
     {
         var active = AddPreviousGateway();

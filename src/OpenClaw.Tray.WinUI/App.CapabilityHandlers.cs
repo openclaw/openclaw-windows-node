@@ -350,7 +350,10 @@ public partial class App
                 onNoActiveGateway: _ =>
                 {
                     if (beforeSettings is { } snapshot && candidateSettings is { } expected)
-                        _gatewayDirectConnectService.RestoreConnectionSettings(snapshot, expected);
+                        _gatewayDirectConnectService.RestoreConnectionSettings(
+                            snapshot,
+                            expected,
+                            startRuntime: _connectionManager?.StartRuntimeWithCommittedSettings != false);
                     return Task.CompletedTask;
                 },
                 cancellationToken: cancellationToken,

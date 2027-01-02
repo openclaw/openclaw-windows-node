@@ -40,7 +40,7 @@ public sealed class GatewayConnectionManager :
     private const string SettingsConflictKeepsRestoredCredentialsDetail =
         " Saved settings could not be updated. The rejected credentials were not restored.";
     private const string SettingsCleanupFailedDetail =
-        " Saved settings could not be cleared. Open Connection settings and remove the old address.";
+        " Saved settings could not be cleared. Open Connection settings and reconnect to a saved Gateway, or add one if the list is empty.";
     private const string UnverifiedListenerOwnershipMessage =
         "Managed local gateway port is owned by a different or unverified process";
     private const string UnverifiedGatewayAnswerMessage =
@@ -2398,6 +2398,19 @@ public sealed class GatewayConnectionManager :
                         }
 
                         throw new OperationCanceledException("The shared-token connection was stopped or replaced.");
+                    }
+
+                    if (outcome.Outcome == SetupCodeOutcome.ConnectionFailed &&
+                        _registry.GetSnapshot().ActiveId != record.Id)
+                    {
+                        var settingsDetail = await ReconcileStoppedSharedTokenAttemptSettingsAsync(
+                            record,
+                            previous,
+                            onGatewayCommitted,
+                            onNoActiveGateway,
+                            onRejectedSettingsCleared).ConfigureAwait(false);
+                        if (settingsDetail is not null)
+                            outcome = outcome with { ErrorMessage = (outcome.ErrorMessage ?? "") + settingsDetail };
                     }
                     return outcome;
                 }

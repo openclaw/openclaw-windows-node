@@ -367,7 +367,10 @@ public sealed class AppRefactorContractTests
         Assert.Contains("onAttemptStarted:", capabilityHandlers);
         Assert.Contains("CaptureConnectionSettings()", capabilityHandlers);
         Assert.Contains("onNoActiveGateway:", capabilityHandlers);
-        Assert.Contains("RestoreConnectionSettings(snapshot, expected)", capabilityHandlers);
+        Assert.Contains("RestoreConnectionSettings(", capabilityHandlers);
+        Assert.Contains(
+            "startRuntime: _connectionManager?.StartRuntimeWithCommittedSettings != false",
+            capabilityHandlers);
         Assert.DoesNotContain("if (result.GatewayCommitted)", capabilityHandlers);
     }
 
