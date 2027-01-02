@@ -2153,7 +2153,20 @@ public sealed class OpenClawChatDataProvider : IChatDataProvider, IChatAgentIden
             gate.RuntimeGeneration,
             assistantContent);
         PublishAssistantTransition(message, transition);
-        if (message.TranscriptIdleHint && _state.CanRecoverIdleSavedReply(message))
+        // A final envelope can follow a retired preview without a session.message
+        // snapshot. Reconcile from persisted history, never from speculative text.
+        if (transition.TurnComplete && message.IsFinal && !message.Yielded &&
+            !message.IsTranscriptSnapshot && !message.HasDisplayContentOverride &&
+            string.IsNullOrEmpty(message.Text) && assistantContent is null &&
+            message.ContentParts.Count == 0 && !string.IsNullOrWhiteSpace(message.RunId) &&
+            (transition.ActiveRunId is null || transition.ActiveRunId == message.RunId) &&
+            !transition.Snapshot!.Timelines[threadId].Entries.Any(entry =>
+                entry.Kind == ChatTimelineItemKind.Assistant &&
+                entry.Presentation?.RunId == message.RunId))
+        {
+            _ = LoadHistoryAsync(threadId, force: true);
+        }
+        else if (message.TranscriptIdleHint && _state.CanRecoverIdleSavedReply(message))
             _ = LoadHistoryAsync(threadId, force: true);
     }
 

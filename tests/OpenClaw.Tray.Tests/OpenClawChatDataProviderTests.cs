@@ -2144,6 +2144,36 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
         Assert.Empty(notifications);
     }
 
+    [Fact]
+    public async Task EmptyFinalWithoutTranscriptEvent_RecoversSavedAnswerAfterPreviewRetires()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider([MainSession()]);
+        await using var lifetime = provider;
+        await provider.LoadAsync();
+        bridge.RaiseStatus(ConnectionStatus.Connected);
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"start"}""", runId: "r"));
+        bridge.RaiseChat(AssistantDelta("Preview", "r"));
+        using var json = JsonDocument.Parse("""
+            {"messages":[{"role":"assistant","content":[{"type":"text","text":"Saved answer"}],
+              "__openclaw":{"id":"saved","runId":"r"}}]}
+            """);
+        var history = ParseHistoryPayload(json.RootElement);
+        bridge.HistoryBehavior = _ => Task.FromResult(history);
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", RunId = "r", Role = "assistant", State = "delta",
+            ReplacesStreamText = true, Text = "",
+        });
+        bridge.RaiseAgent(MakeAgentEvent("lifecycle", """{"phase":"end"}""", runId: "r"));
+        bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", RunId = "r", Role = "assistant", State = "final", Text = "",
+        });
+        var answer = Assert.Single(snapshots[^1].Timelines["main"].Entries,
+            entry => entry.Kind == ChatTimelineItemKind.Assistant);
+        Assert.Equal("Saved answer", answer.Text);
+    }
+
     private static ChatHistoryInfo RecoveryHistory(bool truncated, string text, string messageId = "result-message",
         string callId = "call", string runId = "r")
     {
