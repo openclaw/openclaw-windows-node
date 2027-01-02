@@ -3948,6 +3948,52 @@ public class GatewayConnectionManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task ConnectWithSharedTokenAsync_SwitchSettlesAnInFlightTokenRejection()
+    {
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-a",
+            Url = "wss://old.example",
+            BootstrapToken = "boot-a"
+        });
+        _registry.AddOrUpdate(new GatewayRecord
+        {
+            Id = "gw-switch",
+            Url = "wss://switch.example",
+            BootstrapToken = "boot-switch"
+        });
+        _registry.SetActive("gw-a");
+        _registry.Save();
+        var authEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseAuth = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var receiptWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _manager.BeforeSharedTokenAuthenticationLease = async () =>
+        {
+            authEntered.TrySetResult();
+            await releaseAuth.Task;
+        };
+        _manager.SharedTokenReceiptWaitStarted = () => receiptWait.TrySetResult();
+        _resolver.OperatorCredential = new GatewayCredential(
+            "pending", false, CredentialResolver.SourceSharedGatewayToken);
+        var attempt = _manager.ConnectWithSharedTokenAsync("wss://old.example", "rejected-token");
+        await WaitUntilAsync(() =>
+            _factory.CreatedClients.Count == 1 &&
+            _factory.CreatedClients[0].DialFirstCalls >= 1);
+        _factory.CreatedClients[0].SimulateAuthFailed("gateway token mismatch");
+        await authEntered.Task.WaitAsync(StepTimeout);
+        var switched = _manager.SwitchGatewayAsync("gw-switch");
+        await receiptWait.Task.WaitAsync(StepTimeout);
+        releaseAuth.TrySetResult();
+        await switched.WaitAsync(StepTimeout);
+        var result = await attempt.WaitAsync(StepTimeout);
+        Assert.Equal(SetupCodeOutcome.ConnectionFailed, result.Outcome);
+        Assert.False(result.GatewayCommitted);
+        Assert.Equal("gw-switch", _registry.ActiveGatewayId);
+        Assert.Equal("boot-a", _registry.GetById("gw-a")?.BootstrapToken);
+        Assert.Null(_registry.GetById("gw-a")?.SharedGatewayToken);
+    }
+
+    [Fact]
     public async Task ConnectWithSharedTokenAsync_DefaultWindowSwitchKeepsTheStagedCredential()
     {
         _registry.AddOrUpdate(new GatewayRecord

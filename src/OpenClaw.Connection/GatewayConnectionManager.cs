@@ -2711,15 +2711,7 @@ public sealed class GatewayConnectionManager :
                         await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
                         transitionLockHeld = true;
                     }
-                    if (switchPreempted && !admission.Task.IsCompleted)
-                    {
-                        if (!_disposed &&
-                            Interlocked.Read(ref _generation) != generation &&
-                            NewerConnectOwnsLifecycle())
-                            newerOwner = true;
-                        return outcome;
-                    }
-                    if ((timedOut || cancelled) &&
+                    if ((switchPreempted || timedOut || cancelled) &&
                         !admission.Task.IsCompleted &&
                         TryGetInWindowAuthHandler(generation, observationStartedAt, timeout, out var pendingHandler))
                     {
@@ -2742,6 +2734,14 @@ public sealed class GatewayConnectionManager :
                             await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
                             transitionLockHeld = true;
                         }
+                    }
+                    if (switchPreempted && !admission.Task.IsCompleted)
+                    {
+                        if (!_disposed &&
+                            Interlocked.Read(ref _generation) != generation &&
+                            NewerConnectOwnsLifecycle())
+                            newerOwner = true;
+                        return outcome;
                     }
                     if (admission.Task.IsCompletedSuccessfully)
                     {
