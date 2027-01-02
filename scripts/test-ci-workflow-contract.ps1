@@ -444,6 +444,7 @@ foreach ($token in @(
         "./scripts/test-agent-skills-validator.ps1",
         "./scripts/validate-test-timing-patterns.ps1",
         "./scripts/test-proof-evidence.ps1",
+        "./scripts/test-proof-pool-routing.ps1",
         "./scripts/test-agent-readiness.ps1",
         "./scripts/test-ci-change-classifier.ps1",
         "./scripts/test-ci-gate-results.ps1",

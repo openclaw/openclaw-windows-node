@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "policy": "Only verifiedCapabilities with run evidence and maintainer approvedPools make a runner eligible for a proof pool. runsOn labels and unverifiedClaims never satisfy requiredCapabilities.",
+  "runners": [
+    {
+      "id": "rtx-isv-n1x-2",
+      "runsOn": ["openclaw-managed", "windows", "arm64", "rtx-isv-n1x-2"],
+      "declaredBy": ".github/workflows/hardware-validation.yml",
+      "verifiedCapabilities": [],
+      "approvedPools": [],
+      "unverifiedClaims": ["NVIDIA RTX device", "MXC-capable Windows image"]
+    },
+    {
+      "id": "rtx-isv-n1x-3",
+      "runsOn": ["openclaw-managed", "windows", "arm64", "rtx-isv-n1x-3"],
+      "declaredBy": ".github/workflows/hardware-validation.yml",
+      "verifiedCapabilities": [],
+      "approvedPools": [],
+      "unverifiedClaims": ["NVIDIA RTX device", "MXC-capable Windows image"]
+    },
+    {
+      "id": "rtx-isv-n1x-6",
+      "runsOn": ["openclaw-managed", "windows", "arm64", "rtx-isv-n1x-6"],
+      "declaredBy": ".github/workflows/hardware-validation.yml",
+      "verifiedCapabilities": [],
+      "approvedPools": [],
+      "unverifiedClaims": ["NVIDIA RTX device", "MXC-capable Windows image"]
+    },
+    {
+      "id": "azure-mxc-1",
+      "runsOn": ["openclaw-managed", "windows", "x64", "azure"],
+      "declaredBy": ".github/workflows/hardware-validation.yml",
+      "verifiedCapabilities": [],
+      "approvedPools": [],
+      "unverifiedClaims": ["MXC-capable Windows image"]
+    }
+  ]
+}

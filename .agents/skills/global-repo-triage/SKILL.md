@@ -197,6 +197,8 @@ PR bodies must contain:
 - `## Real behavior proof`
 
 Proof declarations schedule work. They do not prove it ran.
+Use the [routing report](../../../docs/PROOF_POOLS.md#route-a-pool-to-an-approved-ci-runner)
+before delegating a pool to a CI runner; runner labels alone never qualify one.
 
 ## 5. Apply the OpenClaw validation floor
 

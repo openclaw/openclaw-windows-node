@@ -36,6 +36,67 @@ Every pool is `maintainer-scheduled`, requires approval, and is
 entry. It must not weaken a command, convert a skip into a pass, or substitute a
 different pool without updating the PR declaration.
 
+## Route a pool to an approved CI runner
+
+A reviewer can delegate a previously local proof to a CI Windows runner only
+when that runner's profile in
+[`.github/proof-runners.json`](../.github/proof-runners.json) verifies every
+capability the pool requires and a maintainer approved the runner for that
+pool. Runner labels and hardware claims are not capabilities. An RTX or
+MXC-capable image does not, by itself, establish a WSL-visible supported GPU,
+an interactive desktop with capture consent, Smart App Control enforcement,
+installer authority, or a specific architecture.
+
+Each `verifiedCapabilities` entry names an inventory capability, an `https`
+reference to the run or record that verified it, and `verifiedUtc`. Each
+`approvedPools` entry names the pool, `approvedBy`, and an `https` approval
+reference. An approval may list `automatedCommands` only for that pool's
+`manual` commands when the runner actually supplies the same evidence.
+Otherwise manual commands stay manual. The checked-in profiles record the
+runners declared by `hardware-validation.yml` with no verified capabilities
+or approvals, so every pool currently reports `blocked`.
+
+Generate the read-only report from a checkout of the PR head:
+
+```powershell
+.\scripts\Get-ProofPoolRouting.ps1 `
+  -HeadSha (git rev-parse HEAD) `
+  -PoolId windows-wsl-mxc, windows-winui-interactive `
+  -EvidenceSummaryPath '.\TestResults\ProofPools\winui-accessibility\<invocation-id>\evidence-summary.json' `
+  -MissingScenario 'windows-wsl-mxc=No E2E asserts the new denied-path message.'
+```
+
+For each pool the report lists eligible runners, the concrete reasons other
+runners are ineligible, each command's status, and `blockedReasons`:
+
+- `existing-test-not-run`: an inventory `proof-test` exists but has no valid
+  evidence at this head. Request a run.
+- `runner-command-not-run`: a host or repository command the router cannot
+  validate. A reviewer checks its evidence against the pool policy.
+- `manual-required`: no approved runner supplies this manual evidence.
+- `execution-evidence-valid`: a summary passed `Test-ProofEvidence` for this
+  pool, command, and head. It is not host-capability or visual proof.
+
+The pool `state` is one of:
+
+- `author-follow-up`: `-MissingScenario` names behavior no existing command
+  covers. The author adds the regression test; a runner cannot supply it.
+- `ready-to-request`: an eligible runner exists. `request` carries `poolId`,
+  `headSha`, the runner, outstanding commands, and a `<pool-id>@<head>` reuse key.
+- `blocked`: outstanding runner work has no eligible runner.
+- `manual-required`: only manual evidence remains.
+- `execution-evidence-recorded`: every runner command has valid evidence;
+  reviewer acceptance is still required.
+
+Only evidence summaries count. Dispatch records, skipped or stale results,
+summaries for another head, and summaries for a pool that was not requested
+are listed under `rejectedEvidence`. Validate evidence from a checkout at the
+requested head; otherwise it is rejected as `local-checkout-not-at-head`.
+`completePoolProof` is always false. The report does not dispatch, lease, or
+authorize a run; each request still needs explicit maintainer approval.
+`.\scripts\test-proof-pool-routing.ps1` covers matched, blocked, manual,
+missing-scenario, and rejected-evidence cases.
+
 ## Declare pools in a PR
 
 Declare every applicable pool under the PR template's `## Evidence` section,
