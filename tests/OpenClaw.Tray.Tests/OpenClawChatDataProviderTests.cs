@@ -8285,6 +8285,60 @@ public class OpenClawChatDataProviderTests(ITestOutputHelper output)
             e.Kind == ChatTimelineItemKind.Assistant && e.Text == "fresh response");
     }
 
+    // A Gateway run that fails before it starts, for example while its provider cools down, sends an error
+    // and no start (observed on 2026.12.24).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SessionResetCompletion_RunThatFailsBeforeItStartsEndsTheTurn(bool echoArrivesFirst)
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        await provider.LoadAsync();
+        bridge.RaiseSessionCommandCompleted(new SessionCommandResult { Method = "sessions.reset", Ok = true, Key = "main" });
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "failed-run", Status = "started" });
+        await provider.SendMessageAsync("main", "hello");
+        Assert.True(snapshots[^1].Timelines["main"].TurnActive);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        void Echo() => bridge.RaiseChat(new ChatMessageInfo
+        {
+            SessionKey = "main", Role = "user", Text = "hello", State = "final", Ts = now,
+        });
+        if (echoArrivesFirst)
+            Echo();
+        var error = MakeAgentEvent("lifecycle", """{"phase":"error","error":"The model provider rejected the key."}""", runId: "failed-run");
+        error.Ts = now;
+        bridge.RaiseAgent(error);
+        if (!echoArrivesFirst)
+            Echo();
+
+        var timeline = snapshots[^1].Timelines["main"];
+        Assert.False(timeline.TurnActive);
+        Assert.Equal(["hello", "The model provider rejected the key."], timeline.Entries.Select(entry => entry.Text));
+        await provider.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SessionResetCompletion_LateFailureOfAStoppedRunDoesNotEndTheNextTurn()
+    {
+        var (bridge, provider, snapshots, _) = CreateProvider(new[] { MainSession() });
+        await provider.LoadAsync();
+        bridge.RaiseSessionCommandCompleted(new SessionCommandResult { Method = "sessions.reset", Ok = true, Key = "main" });
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "stopped-run", Status = "started" });
+        await provider.SendMessageAsync("main", "first");
+        await provider.StopResponseAsync("main");
+        bridge.SendResults.Enqueue(new ChatSendResult { RunId = "next-run", Status = "started" });
+        await provider.SendMessageAsync("main", "second");
+
+        var error = MakeAgentEvent("lifecycle", """{"phase":"error","error":"late failure"}""", runId: "stopped-run");
+        error.Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        bridge.RaiseAgent(error);
+
+        var timeline = snapshots[^1].Timelines["main"];
+        Assert.True(timeline.TurnActive);
+        Assert.DoesNotContain(timeline.Entries, entry => entry.Text == "late failure");
+        await provider.DisposeAsync();
+    }
+
     [Fact]
     public async Task SessionResetCompletion_PreResetSendResultAfterResetDoesNotReopenGate()
     {
