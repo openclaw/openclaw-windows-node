@@ -41,6 +41,9 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
     /// </summary>
     public const string ControlUiRequestMethod = "http:control-ui";
 
+    /// <summary>Page served at <c>/chat</c> for web chat; null leaves that route rejected.</summary>
+    public string? WebChatDocument { get; set; }
+
     /// <summary>
     /// Flat colour of the authenticated scenario profile's photo. It is neither a Windows accent nor the
     /// initials fallback, so finding it in a rendered window proves the photo was decoded.
@@ -1135,6 +1138,12 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
                 }
                 if (await TryServeAvatarAsync(stream, head, connection.Token))
                     return;
+                if (WebChatDocument is { } webChat && RequestPath(head)?.Split('?', 2)[0] == "/chat" &&
+                    !head.Any(line => line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase)))
+                {
+                    await WriteHttpAsync(stream, 200, "text/html; charset=utf-8", webChat, null, connection.Token);
+                    return;
+                }
                 if (await TryRefuseControlUiAsync(stream, head, connection.Token))
                     return;
                 socket = await UpgradeAsync(stream, head, connection.Token);
@@ -1301,6 +1310,8 @@ public sealed class FixtureGatewayServer : IAsyncDisposable
             catch (WebSocketException) when (activeConnection is null ||
                 socket?.State is WebSocketState.Aborted or WebSocketState.Closed) { }
             catch (IOException) when (connection.IsCancellationRequested) { }
+            // A browser opens spare connections that it may close without sending a request.
+            catch (EndOfStreamException) when (socket is null && WebChatDocument is not null) { }
             catch (InvalidDataException) when (socket is null)
             {
                 Complete(Record("<upgrade>", null), "error:INVALID_UPGRADE", unexpected: true);

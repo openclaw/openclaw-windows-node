@@ -49,6 +49,23 @@ public sealed partial class GatewayFixtureUiTests
         });
     }
 
+    [GatewayFixtureUiFact]
+    [Trait("Category", "GatewayFixture")]
+    public async Task WebChat_ReceivesGatewayLinkRequestsAndRefusesCredentialedUrls()
+    {
+        await WithAppAsync(async run =>
+        {
+            run.Gateway.WebChatDocument = """
+                <!doctype html><link rel="icon" href="data:,"><script>
+                window.chrome.webview.postMessage("https://user@link.example/");
+                </script>
+                """;
+            await run.InvokeAsync("app.navigate", new { page = "chat" });
+            await WaitUiAsync(run, () => TrayLogLines(run).Any(line => line.Contains("Web chat link request refused.")),
+                "the web chat page's link request reached Companion");
+        }, configureProfile: profile => UseLegacyWebChat(profile, record => record));
+    }
+
     private static async Task OpenWebChatErrorAsync(GatewayFixtureRun run, string expectedError)
     {
         await run.InvokeAsync("app.navigate", new { page = "chat" });
