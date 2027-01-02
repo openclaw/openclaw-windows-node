@@ -178,7 +178,7 @@ Sources: [working indicator](https://github.com/openclaw/openclaw/blob/1fe2aa03f
 | [x] | Exec approvals | Existing native permission cards | Existing `ChatApprovalState` / `PermissionRequestCard`; not merged with question answers |
 | [ ] | Resource previews, thumbnail/resource selection, secret-store authorization | Missing | Explicit web-chat-required explanation; native does not guess authorization or send a secret as ordinary chat |
 | [x] | Independent recovery and not-found retirement | Missing | Coalesced refresh publishes each recovered question independently. Structured `error.details.reason=QUESTION_NOT_FOUND` retires the prompt as unavailable, not as an invented answer/expiry |
-| [ ] | Web's full recovery retry schedule | Missing | Native retries read-only recovery after 1, 2 and 4 seconds, then leaves explicit refresh and web-chat guidance. Unlike web's repeated 4-second polling, retries are bounded per reconnect/manual refresh. Answers are never automatically resubmitted |
+| [x] | Web's full recovery retry schedule | Missing | Native retries read-only recovery after 1, 2 and 4 seconds, then every 4 seconds while connected, like web. Unlike web, a FORBIDDEN `question.list` stops these retries until the connection changes; a submission the Gateway rejects as already terminal still reads that question once with `question.get`. Answers are never automatically resubmitted |
 
 Sources: [question wire schema](https://github.com/openclaw/openclaw/blob/1fe2aa03fe4fb4f53ac11290562f9b60acc45e91/packages/gateway-protocol/src/schema/questions.ts),
 [question owner](https://github.com/openclaw/openclaw/blob/1fe2aa03fe4fb4f53ac11290562f9b60acc45e91/ui/src/app/question-prompt.ts),

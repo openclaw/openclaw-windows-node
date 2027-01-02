@@ -76,6 +76,271 @@ public sealed class ChatQuestionCoordinatorTests
         Assert.Equal(7, calls);
     }
 
+    [Fact]
+    public void ForbiddenList_StopsPollingUntilReconnect()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway { List = () => Task.FromException<GatewayQuestionList>(
+            GatewayRequestErrors.Create("Session-scoped access requires a verified user profile.", "FORBIDDEN", null)) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        Assert.Equal(1, gateway.Lists);
+
+        // An unchanged denial is not retried on the transient-failure backoff.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, gateway.Lists);
+
+        gateway.Status(false);
+        gateway.Status(true);
+        Assert.Equal(2, gateway.Lists);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(2, gateway.Lists);
+    }
+
+    private const string RaceTimeoutVariable = "OPENCLAW_TRAY_TEST_QUESTION_RACE_TIMEOUT_SECONDS";
+    // A lost wake-up never completes, so a generous bound does not weaken the interleaving;
+    // it only absorbs scheduling latency on loaded runners.
+    private static readonly TimeSpan RaceHangGuard =
+        int.TryParse(Environment.GetEnvironmentVariable(RaceTimeoutVariable), out var seconds) && seconds > 0
+            ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromSeconds(30);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ForbiddenList_StartRacingConnectedCallbackDoesNotReadDeniedConnectionAgain(bool startReadsLast)
+    {
+        // Start and the Connected callback can both admit an automatic read once the callback has cleared any
+        // earlier denial. Whichever of the two reads second must not read a connection the first found denied.
+        // A Connected event that arrives only after a refusal is a connection change and reads once more.
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        // Only the first read is refused, so another read would fail transiently and resume polling.
+        gateway.List = () => gateway.Lists == 1
+            ? Task.FromException<GatewayQuestionList>(Forbidden())
+            : Task.FromException<GatewayQuestionList>(new TimeoutException());
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        if (startReadsLast)
+        {
+            // Start's connection check outside its lock is held while the callback's read is refused.
+            gateway.ConnectedRead = read =>
+            {
+                if (read == 2)
+                    gateway.Status(true);
+            };
+            owner.Start();
+        }
+        else
+        {
+            // The callback is held between admitting its connection and reading, while Start's read is refused.
+            using var checking = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            using var started = new ManualResetEventSlim();
+            gateway.ConnectedRead = read =>
+            {
+                if (read != 2)
+                    return;
+                checking.Set();
+                Assert.True(resume.Wait(RaceHangGuard));
+            };
+            var starting = Task.Factory.StartNew(() =>
+            {
+                try { owner.Start(); }
+                finally { started.Set(); }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Assert.True(checking.Wait(RaceHangGuard));
+            var held = 0;
+            owner.Changed += (_, _) =>
+            {
+                if (Interlocked.Exchange(ref held, 1) != 0)
+                    return;
+                resume.Set();
+                Assert.True(started.Wait(RaceHangGuard));
+            };
+            gateway.Status(true);
+            await starting.WaitAsync(RaceHangGuard);
+        }
+
+        // Step through the whole transient-failure backoff, then idle a minute.
+        foreach (var seconds in new[] { 1, 2, 4, 4, 4, 60 })
+            clock.Advance(TimeSpan.FromSeconds(seconds));
+        Assert.Equal(1, gateway.Lists);
+
+        // A new connection reads again and keeps the transient-failure backoff.
+        gateway.Status(false);
+        gateway.Status(true);
+        Assert.Equal(2, gateway.Lists);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, gateway.Lists);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(4, gateway.Lists);
+    }
+
+    [Fact]
+    public void UnavailableProfileList_KeepsTransientBackoff()
+    {
+        // The Gateway reports a profile it cannot load yet as retryable UNAVAILABLE, not as a FORBIDDEN denial.
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway { List = () => Task.FromException<GatewayQuestionList>(GatewayRequestErrors.Create(
+            "Authenticated profile is unavailable.", "UNAVAILABLE", "AUTHENTICATED_PROFILE_UNAVAILABLE")) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        foreach (var (seconds, lists) in new[] { (1, 2), (2, 3), (4, 4), (4, 5) })
+        {
+            clock.Advance(TimeSpan.FromSeconds(seconds));
+            Assert.Equal(lists, gateway.Lists);
+        }
+    }
+
+    [Fact]
+    public async Task ForbiddenList_CancelsRetryArmedWhileItWasInFlight()
+    {
+        var clock = new ManualTimeProvider();
+        var list = new TaskCompletionSource<GatewayQuestionList>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.List = () => list.Task;
+        var refreshing = owner.RefreshAsync();
+        // The protocol error arms a retry before the read is refused.
+        gateway.ProtocolError();
+
+        list.SetException(Forbidden());
+        await refreshing;
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(2, gateway.Lists);
+    }
+
+    [Theory]
+    [InlineData("question")]
+    [InlineData("protocol")]
+    [InlineData("resolution")]
+    public void ForbiddenList_LaterQuestionActivityDoesNotReadAgainUntilReconnect(string activity)
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway();
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        gateway.Request(Request("request-2"));
+        gateway.List = () => Task.FromException<GatewayQuestionList>(Forbidden());
+        gateway.Status(false);
+        gateway.Status(true);
+        var lists = gateway.Lists;
+        Assert.All(owner.Snapshot().Prompts, prompt => Assert.Equal(ChatQuestionCoordinator.ReadError, prompt.Error));
+
+        switch (activity)
+        {
+            case "protocol":
+                gateway.ProtocolError();
+                break;
+            case "question":
+                gateway.Request(Request("request-3"));
+                break;
+            default:
+                // The Gateway settles one prompt while the other is still unread.
+                gateway.ResolveEvent("request-1", "expired");
+                Assert.Equal("expired",
+                    owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == "request-1").Request.Status);
+                break;
+        }
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(lists, gateway.Lists);
+        Assert.Equal(0, gateway.Reads);
+        var unread = owner.Snapshot().Prompts.Single(prompt => prompt.Request.Id == "request-2");
+        Assert.True(unread.NeedsRefresh);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, unread.Error);
+
+        gateway.Status(false);
+        gateway.Status(true);
+        Assert.Equal(lists + 1, gateway.Lists);
+    }
+
+    [Fact]
+    public void ForbiddenList_QuestionExpiringUnreadShowsReadErrorWithoutReading()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway { List = () => Task.FromException<GatewayQuestionList>(Forbidden()) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request() with { ExpiresAtMs = clock.GetUtcNow().AddSeconds(30).ToUnixTimeMilliseconds() });
+
+        clock.Advance(TimeSpan.FromSeconds(31));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var expired = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(expired.LocallyExpired);
+        // Nothing reads its outcome, so the panel must not keep promising a status check.
+        Assert.Equal(ChatQuestionCoordinator.ReadError, expired.Error);
+        Assert.Equal(1, gateway.Lists);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ForbiddenList_UncertainAnswerShowsReadErrorAndKeepsFenceUntilReadSucceeds(bool alreadyTerminal)
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway
+        {
+            List = () => Task.FromException<GatewayQuestionList>(Forbidden()),
+            Resolve = (_, _) => Task.FromException<string>(
+                alreadyTerminal ? new GatewayQuestionAlreadyTerminalException() : new TimeoutException()),
+            Get = id => Task.FromResult(Request(id)),
+        };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        // ALREADY_TERMINAL reads that question directly once; a lost reply relies on question.list, which stays refused.
+        var reads = alreadyTerminal ? 1 : 0;
+        Assert.Equal(reads, gateway.Reads);
+
+        // A denied connection cannot check the unconfirmed answer, so it shows the read error at once.
+        var prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(prompt.AwaitingResolution);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, prompt.Error);
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal(1, gateway.Resolutions);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, gateway.Lists);
+        Assert.Equal(reads, gateway.Reads);
+
+        gateway.List = () => Task.FromResult(new GatewayQuestionList(true, [Request()]));
+        gateway.Status(false);
+        gateway.Status(true);
+        prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(prompt.NeedsRefresh);
+        Assert.Equal("The answer was not confirmed. Checking its status.", prompt.Error);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(3, gateway.Lists);
+    }
+
+    [Fact]
+    public async Task ForbiddenList_DenialDuringUncertainAnswerRecoveryShowsReadError()
+    {
+        var clock = new ManualTimeProvider();
+        var gateway = new Gateway { Resolve = (_, _) => Task.FromException<string>(new TimeoutException()) };
+        using var owner = new ChatQuestionCoordinator(gateway, clock);
+        owner.Start();
+        gateway.Request(Request());
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal("The answer was not confirmed. Checking its status.", Assert.Single(owner.Snapshot().Prompts).Error);
+
+        // The read that would settle the answer is refused, so nothing is left checking it.
+        gateway.List = () => Task.FromException<GatewayQuestionList>(Forbidden());
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(2, gateway.Lists);
+        var prompt = Assert.Single(owner.Snapshot().Prompts);
+        Assert.True(prompt.AwaitingResolution);
+        Assert.Equal(ChatQuestionCoordinator.ReadError, prompt.Error);
+        await owner.SubmitAsync("session-a", "main", "request-1", null);
+        Assert.Equal(1, gateway.Resolutions);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(2, gateway.Lists);
+    }
+
+    private static InvalidOperationException Forbidden() =>
+        GatewayRequestErrors.Create("Session-scoped access requires a verified user profile.", "FORBIDDEN", null);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1392,7 +1657,18 @@ public sealed class ChatQuestionCoordinatorTests
 
     private sealed class Gateway : IChatQuestionGateway
     {
-        public bool IsConnected { get; private set; } = true;
+        private bool _connected = true;
+        private int _connectedReads;
+        // Runs at a numbered connection check, where a Gateway callback thread could interleave.
+        internal Action<int>? ConnectedRead;
+        public bool IsConnected
+        {
+            get
+            {
+                ConnectedRead?.Invoke(Interlocked.Increment(ref _connectedReads));
+                return _connected;
+            }
+        }
         public event EventHandler<ConnectionStatus>? StatusChanged;
         public event EventHandler<GatewayQuestionEvent>? QuestionReceived;
         public event EventHandler? QuestionProtocolError;
@@ -1427,7 +1703,7 @@ public sealed class ChatQuestionCoordinatorTests
         internal void ProtocolError() => QuestionProtocolError?.Invoke(this, EventArgs.Empty);
         internal void Status(bool connected)
         {
-            IsConnected = connected;
+            _connected = connected;
             StatusChanged?.Invoke(this, connected ? ConnectionStatus.Connected : ConnectionStatus.Disconnected);
         }
     }
