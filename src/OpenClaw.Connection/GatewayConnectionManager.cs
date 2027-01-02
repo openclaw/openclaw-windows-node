@@ -2247,6 +2247,12 @@ public sealed class GatewayConnectionManager :
                         "The shared-token connection was cancelled before it saved a gateway.");
                 }
 
+                if (inheritsUnadmitted && _unadmittedSharedTokenAdmitted)
+                {
+                    inheritsUnadmitted = false;
+                    previous = live;
+                }
+
                 var previousActiveId = previous.ActiveId;
                 var observedState = CurrentSnapshot.OperatorState;
                 var previousState = inheritsUnadmitted && _unadmittedSharedTokenRecoveryGatewayId is not null
@@ -2289,37 +2295,57 @@ public sealed class GatewayConnectionManager :
                     _logger.Warn($"[ConnMgr] Failed to persist shared-token gateway update: {ex.Message}");
                     if (inheritsUnadmitted)
                     {
-                        var restoredPriorSelection = false;
+                        GatewayRegistrySnapshot actual;
                         try
                         {
-                            var saved = _registry.ReplaceSnapshotAndSave(committed, preWrite);
-                            restoredPriorSelection = string.Equals(
-                                saved.ActiveId, preWrite.ActiveId, StringComparison.Ordinal);
+                            actual = _registry.ReplaceSnapshotAndSave(committed, preWrite);
                         }
                         catch (Exception rollbackError)
                         {
                             _logger.Warn($"[ConnMgr] Shared-token settings failure could not restore the pending gateway: {rollbackError.Message}");
-                            restoredPriorSelection = string.Equals(
-                                _registry.GetSnapshot().ActiveId, preWrite.ActiveId, StringComparison.Ordinal);
+                            actual = _registry.GetSnapshot();
                         }
-                        if (!restoredPriorSelection)
+                        if (SameActiveGatewayRecord(actual, preWrite))
                         {
+                            _unadmittedSharedTokenBaseline = ownedBaseline;
+                            _unadmittedSharedTokenCandidateId = ownedCandidateId;
+                            _unadmittedSharedTokenEpoch = ownedEpoch;
+                            _unadmittedSharedTokenRecoveryGatewayId = ownedRecoveryGatewayId;
+                            _unadmittedSharedTokenRecoveryState = ownedRecoveryState;
+                            _unadmittedSharedTokenAdmitted = ownedAdmitted;
+                            sharedTokenAttemptEpoch = 0;
                             return new SetupCodeResult(
                                 SetupCodeOutcome.ConnectionFailed,
                                 ex.Message,
-                                GatewayCommitted: true);
+                                GatewayCommitted: false);
                         }
-                        _unadmittedSharedTokenBaseline = ownedBaseline;
-                        _unadmittedSharedTokenCandidateId = ownedCandidateId;
-                        _unadmittedSharedTokenEpoch = ownedEpoch;
-                        _unadmittedSharedTokenRecoveryGatewayId = ownedRecoveryGatewayId;
-                        _unadmittedSharedTokenRecoveryState = ownedRecoveryState;
-                        _unadmittedSharedTokenAdmitted = ownedAdmitted;
-                        sharedTokenAttemptEpoch = 0;
+
+                        var winner = actual.ActiveId is { } winnerId
+                            ? actual.Records.FirstOrDefault(saved => saved.Id == winnerId)
+                            : null;
+                        if (winner is not null && onGatewayCommitted is not null)
+                        {
+                            try
+                            {
+                                await onGatewayCommitted(winner, CancellationToken.None).ConfigureAwait(false);
+                            }
+                            catch (Exception settingsError)
+                            {
+                                _logger.Warn($"[ConnMgr] Shared-token settings could not follow the saved gateway: {settingsError.Message}");
+                            }
+                        }
+                        var priorRecord = preWrite.ActiveId is { } priorId
+                            ? preWrite.Records.FirstOrDefault(saved => saved.Id == priorId)
+                            : null;
+                        var connectedToPrior = _activeGatewayRecordId is not null &&
+                            string.Equals(_activeGatewayRecordId, preWrite.ActiveId, StringComparison.Ordinal);
+                        if (connectedToPrior &&
+                            (winner is null || priorRecord is null || !SameGatewayRecord(winner, priorRecord)))
+                            await DisconnectCoreAsync().ConfigureAwait(false);
                         return new SetupCodeResult(
                             SetupCodeOutcome.ConnectionFailed,
                             ex.Message,
-                            GatewayCommitted: false);
+                            GatewayCommitted: true);
                     }
 
                     // The settings callback already restores its prior values when it fails.
@@ -2974,6 +3000,19 @@ public sealed class GatewayConnectionManager :
 
     private static bool SameGatewayRecord(GatewayRecord left, GatewayRecord right) =>
         (left with { LastConnected = null }) == (right with { LastConnected = null });
+
+    private static bool SameActiveGatewayRecord(GatewayRegistrySnapshot actual, GatewayRegistrySnapshot expected)
+    {
+        if (!string.Equals(actual.ActiveId, expected.ActiveId, StringComparison.Ordinal))
+            return false;
+        var saved = actual.ActiveId is { } savedId
+            ? actual.Records.FirstOrDefault(record => record.Id == savedId)
+            : null;
+        var wanted = expected.ActiveId is { } wantedId
+            ? expected.Records.FirstOrDefault(record => record.Id == wantedId)
+            : null;
+        return saved is not null && wanted is not null && SameGatewayRecord(saved, wanted);
+    }
 
     private static bool IsActiveCandidate(GatewayRecord candidate, GatewayRegistrySnapshot snapshot) =>
         snapshot.ActiveId == candidate.Id &&
