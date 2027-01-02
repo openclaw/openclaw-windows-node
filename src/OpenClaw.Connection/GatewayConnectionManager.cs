@@ -2469,8 +2469,13 @@ public sealed class GatewayConnectionManager :
                                 return false;
                             var saved = _registry.ReplaceSnapshotAndSave(liveNow, cleaned);
                             RetirePendingAttemptEpoch(sharedTokenAttemptEpoch);
-                            return !string.Equals(saved.ActiveId, record.Id, StringComparison.Ordinal) &&
-                                !saved.Records.Any(existing => existing.Id == record.Id);
+                            if (string.Equals(saved.ActiveId, record.Id, StringComparison.Ordinal))
+                                return false;
+                            var savedRow = saved.Records.FirstOrDefault(existing => existing.Id == record.Id);
+                            return savedRow is null ||
+                                savedRow.SharedGatewayToken != record.SharedGatewayToken ||
+                                savedRow.BootstrapToken != record.BootstrapToken ||
+                                savedRow.SshTunnel != record.SshTunnel;
                         }
                         catch (Exception ex)
                         {
@@ -2887,8 +2892,17 @@ public sealed class GatewayConnectionManager :
                                     throw new InvalidOperationException(CurrentSnapshot.OperatorError);
                                 return rollback;
                             }
+                            var generationBeforeRecovery = Interlocked.Read(ref _generation);
                             var recovery = await ConnectAndObserveAsync(restoreLiveGatewayId).ConfigureAwait(false);
+                            var recoveryGeneration = generationBeforeRecovery + 1;
+                            var inBudget = observationStart is { } receiptStart &&
+                                _credentialHandoffTimeProvider.GetElapsedTime(receiptStart) <= timeout;
+                            var recoveredGateway = string.Equals(
+                                    CurrentSnapshot.GatewayId, restoreLiveGatewayId, StringComparison.Ordinal) &&
+                                Interlocked.Read(ref _generation) == recoveryGeneration;
                             var recovered = recovery.Outcome == SetupCodeOutcome.Success &&
+                                inBudget &&
+                                recoveredGateway &&
                                 (CurrentSnapshot.OperatorState == RoleConnectionState.Connected ||
                                     admittedOperatorNeedsConfirmation &&
                                     await ConfirmRecoveredOperatorAsync(restoreLiveGatewayId).ConfigureAwait(false));
