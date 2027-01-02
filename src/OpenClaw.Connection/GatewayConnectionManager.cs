@@ -138,9 +138,7 @@ public sealed class GatewayConnectionManager :
     private GatewayConnectionSnapshot _lastTelemetrySnapshot = GatewayConnectionSnapshot.Idle;
     private long _pendingOperatorFailureGeneration;
     private GatewayErrorKind? _pendingOperatorFailureKind;
-    private long _admissionFailureGeneration;
-    private long? _admissionFailureTimestamp;
-    private TaskCompletionSource? _pendingSharedTokenAuthHandler;
+    private readonly Dictionary<long, AdmissionReceipt> _admissionReceipts = new();
     private GatewayRegistrySnapshot? _unadmittedSharedTokenBaseline;
     private string? _unadmittedSharedTokenCandidateId;
     private string? _unadmittedSharedTokenRecoveryGatewayId;
@@ -950,6 +948,7 @@ public sealed class GatewayConnectionManager :
                 _ = HandleHandshakeSucceededAsync(gen);
                 MarkUnadmittedSharedTokenAdmission(
                     subscribedGatewayId, sharedTokenOperatorEpoch, sharedTokenOperatorGatewayId, RoleConnectionState.Connected);
+                NoteAdmissionSuccess(gen);
                 admission?.TrySetResult(new(SetupCodeOutcome.Success, GatewayCommitted: true));
                 ObserveBackgroundFault(
                     ReconcileGatewayUpdateAsync(lifecycle.DataClient, gen, subscribedGatewayId, operatorOperationCancellation),
@@ -2896,7 +2895,7 @@ public sealed class GatewayConnectionManager :
                             var recovery = await ConnectAndObserveAsync(restoreLiveGatewayId).ConfigureAwait(false);
                             var recoveryGeneration = generationBeforeRecovery + 1;
                             var inBudget = observationStart is { } receiptStart &&
-                                _credentialHandoffTimeProvider.GetElapsedTime(receiptStart) <= timeout;
+                                AdmissionSuccessIsWithinObservation(recoveryGeneration, receiptStart, timeout);
                             var recoveredGateway = string.Equals(
                                     CurrentSnapshot.GatewayId, restoreLiveGatewayId, StringComparison.Ordinal) &&
                                 Interlocked.Read(ref _generation) == recoveryGeneration;
@@ -3096,7 +3095,7 @@ public sealed class GatewayConnectionManager :
         rolledBack = source;
         var committedCandidate = committed.Records.FirstOrDefault(record => record.Id == candidate.Id);
         var sourceCandidate = source.Records.FirstOrDefault(record => record.Id == candidate.Id);
-        if (committedCandidate is null || sourceCandidate is null || !SameGatewayRecord(committedCandidate, sourceCandidate))
+        if (committedCandidate is null || sourceCandidate is null || !SameRejectedCredential(committedCandidate, sourceCandidate))
             return false;
 
         var records = source.Records.ToList();
@@ -3109,7 +3108,11 @@ public sealed class GatewayConnectionManager :
         else
         {
             var index = records.FindIndex(record => record.Id == candidate.Id);
-            records[index] = restoredCandidate;
+            records[index] = restoredCandidate with
+            {
+                FriendlyName = sourceCandidate.FriendlyName,
+                OperatorAuthentication = sourceCandidate.OperatorAuthentication
+            };
         }
 
         if (rollbackBaselineRowId is not null &&
@@ -3205,6 +3208,13 @@ public sealed class GatewayConnectionManager :
 
     private static bool SameGatewayRecord(GatewayRecord left, GatewayRecord right) =>
         (left with { LastConnected = null }) == (right with { LastConnected = null });
+
+    private static bool SameRejectedCredential(GatewayRecord left, GatewayRecord right) =>
+        string.Equals(left.Id, right.Id, StringComparison.Ordinal) &&
+        string.Equals(left.Url, right.Url, StringComparison.Ordinal) &&
+        left.SharedGatewayToken == right.SharedGatewayToken &&
+        left.BootstrapToken == right.BootstrapToken &&
+        left.SshTunnel == right.SshTunnel;
 
     private static bool SameActiveGatewayRecord(GatewayRegistrySnapshot actual, GatewayRegistrySnapshot expected)
     {
@@ -3891,12 +3901,9 @@ public sealed class GatewayConnectionManager :
     {
         lock (_operatorFailureLock)
         {
-            if (_admissionFailureGeneration != generation || _admissionFailureTimestamp is null)
-            {
-                _admissionFailureGeneration = generation;
-                _admissionFailureTimestamp = _credentialHandoffTimeProvider.GetTimestamp();
-            }
-            _pendingSharedTokenAuthHandler = handlerDone;
+            var receipt = AdmissionReceiptSlot(generation);
+            receipt.Timestamp ??= _credentialHandoffTimeProvider.GetTimestamp();
+            receipt.Handler = handlerDone;
         }
     }
 
@@ -3905,11 +3912,12 @@ public sealed class GatewayConnectionManager :
     {
         lock (_operatorFailureLock)
         {
-            handler = _pendingSharedTokenAuthHandler?.Task;
-            if (handler is null ||
-                _admissionFailureGeneration != generation ||
-                _admissionFailureTimestamp is not long stamp)
+            handler = null;
+            if (!_admissionReceipts.TryGetValue(generation, out var receipt) ||
+                receipt.Handler is null ||
+                receipt.Timestamp is not long stamp)
                 return false;
+            handler = receipt.Handler.Task;
             return _credentialHandoffTimeProvider.GetElapsedTime(observationStart, stamp) <= timeout;
         }
     }
@@ -3918,11 +3926,47 @@ public sealed class GatewayConnectionManager :
     {
         lock (_operatorFailureLock)
         {
-            if (_admissionFailureGeneration == generation && _admissionFailureTimestamp is not null)
-                return;
-            _admissionFailureGeneration = generation;
-            _admissionFailureTimestamp = _credentialHandoffTimeProvider.GetTimestamp();
+            var receipt = AdmissionReceiptSlot(generation);
+            receipt.Timestamp ??= _credentialHandoffTimeProvider.GetTimestamp();
         }
+    }
+
+    private void NoteAdmissionSuccess(long generation)
+    {
+        lock (_operatorFailureLock)
+        {
+            var receipt = AdmissionReceiptSlot(generation);
+            receipt.SuccessTimestamp ??= _credentialHandoffTimeProvider.GetTimestamp();
+        }
+    }
+
+    private bool AdmissionSuccessIsWithinObservation(long generation, long observationStart, TimeSpan timeout)
+    {
+        lock (_operatorFailureLock)
+        {
+            if (!_admissionReceipts.TryGetValue(generation, out var receipt) ||
+                receipt.SuccessTimestamp is not long stamp)
+                return false;
+            return _credentialHandoffTimeProvider.GetElapsedTime(observationStart, stamp) <= timeout;
+        }
+    }
+
+    private AdmissionReceipt AdmissionReceiptSlot(long generation)
+    {
+        if (!_admissionReceipts.TryGetValue(generation, out var receipt))
+        {
+            receipt = new AdmissionReceipt();
+            _admissionReceipts[generation] = receipt;
+        }
+
+        return receipt;
+    }
+
+    private sealed class AdmissionReceipt
+    {
+        public long? Timestamp { get; set; }
+        public long? SuccessTimestamp { get; set; }
+        public TaskCompletionSource? Handler { get; set; }
     }
 
     private bool NewerConnectOwnsLifecycle()
@@ -3940,7 +3984,8 @@ public sealed class GatewayConnectionManager :
     {
         lock (_operatorFailureLock)
         {
-            if (_admissionFailureGeneration != generation || _admissionFailureTimestamp is not long stamp)
+            if (!_admissionReceipts.TryGetValue(generation, out var receipt) ||
+                receipt.Timestamp is not long stamp)
                 return false;
             return _credentialHandoffTimeProvider.GetElapsedTime(observationStart, stamp) > timeout;
         }
@@ -4677,7 +4722,9 @@ public sealed class GatewayConnectionManager :
             return;
         }
 
-        if (string.Equals(gatewayId, _unadmittedSharedTokenCandidateId, StringComparison.Ordinal))
+        if (operatorEpoch != 0 &&
+            operatorEpoch == _unadmittedSharedTokenEpoch &&
+            string.Equals(gatewayId, _unadmittedSharedTokenCandidateId, StringComparison.Ordinal))
         {
             _unadmittedSharedTokenAdmitted = true;
             RetirePendingAttemptEpoch(operatorEpoch);
