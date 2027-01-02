@@ -219,6 +219,7 @@ public sealed class AutomationsTextTests
     [InlineData("pt-br")]
     [InlineData("zh-cn")]
     [InlineData("zh-tw")]
+    [InlineData("ru-ru")]
     public void ObjectCopy_UsesTypographicQuotesWithoutExamplePlaceholdersInEveryLocale(string locale)
     {
         var catalog = XDocument.Load(Path.Combine(TestRepositoryPaths.GetRepositoryRoot(),

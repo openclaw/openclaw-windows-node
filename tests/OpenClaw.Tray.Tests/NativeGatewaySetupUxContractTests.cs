@@ -121,6 +121,7 @@ public sealed class NativeGatewaySetupUxContractTests
             ["pt-br"] = "{0} min",
             ["zh-cn"] = "{0} 分钟",
             ["zh-tw"] = "{0} 分鐘",
+            ["ru-ru"] = "{0} мин",
         };
         var root = TestRepositoryPaths.GetRepositoryRoot();
         var strings = Path.Combine(root, "src", "OpenClaw.Tray.WinUI", "Strings");
@@ -486,6 +487,7 @@ public sealed class NativeGatewaySetupUxContractTests
     [InlineData("pt-br", "capacidade de sessão isolada", "não garante sua disponibilidade", "WSL", "Gateway existente", "Se precisar atualizar o Windows")]
     [InlineData("zh-cn", "隔离会话功能", "并不保证此功能可用", "WSL", "现有 Gateway", "如果需要更新 Windows")]
     [InlineData("zh-tw", "隔離工作階段功能", "並不保證此功能可用", "WSL", "現有 Gateway", "如果需要更新 Windows")]
+    [InlineData("ru-ru", "сеанса изоляции", "не гарантирует её наличие", "WSL", "существующему gateway", "Если нужно обновить Windows")]
     public void Welcome_NativeUnavailableGuidanceExplainsCapabilityAndAlternativesEvenOnNewerWindows(
         string locale, string capability, string noGuarantee, string wsl, string existing, string conditionalUpdate)
     {
@@ -510,6 +512,7 @@ public sealed class NativeGatewaySetupUxContractTests
     [InlineData("pt-br", "Opções avançadas", "reinstalação limpa", "variar conforme o dispositivo", "reabrir esta página")]
     [InlineData("zh-cn", "高级选项", "全新安装系统", "因设备而异", "重新打开此页面")]
     [InlineData("zh-tw", "進階選項", "全新安裝系統", "因裝置而異", "重新開啟此頁面")]
+    [InlineData("ru-ru", "дополнительных параметров", "чистой переустановки", "может зависеть от устройства", "снова открыть эту страницу")]
     public void Welcome_NativeUnavailableGuidanceIncludesEnrollmentTradeoffAndRecheck(
         string locale, string advancedOptions, string cleanReinstall, string rollout, string reopen)
     {

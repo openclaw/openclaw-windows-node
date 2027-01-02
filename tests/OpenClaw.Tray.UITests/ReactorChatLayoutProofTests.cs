@@ -160,6 +160,7 @@ public sealed partial class ReactorChatLayoutProofTests(UIThreadFixture ui)
     [InlineData("pt-br", "Escolha onde esta sessão será executada e diga o que fazer.", "O que você pode fazer?")]
     [InlineData("zh-cn", "选择此会话的运行位置，然后说明要执行的任务。", "你能做什么？")]
     [InlineData("zh-tw", "選擇此工作階段的執行位置，再說明要做什麼。", "你能做什麼？")]
+    [InlineData("ru-ru", "Выберите, где будет работать этот сеанс, затем скажите, что делать.", "Что вы умеете?")]
     public async Task Welcome_BundledCopyUsesUiLanguageAndSendsSelectedPrompt(string language, string hint, string prompt)
     {
         var previousLanguage = LocalizationHelper.CurrentLanguage;

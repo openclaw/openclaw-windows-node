@@ -1503,7 +1503,7 @@ Gateway credentials are registry-backed. Setup codes and QR payloads create or u
 
 ## Localization
 
-All user-visible strings use localization helpers with the `Onboarding_*` key namespace. Setup library pages use `SetupLocalization`; tray surfaces use `LocalizationHelper`. Supported languages are discovered from the `Strings/<locale>/Resources.resw` directories; the current locales are English, French, Dutch, Brazilian Portuguese, Chinese Simplified, and Chinese Traditional.
+All user-visible strings use localization helpers with the `Onboarding_*` key namespace. Setup library pages use `SetupLocalization`; tray surfaces use `LocalizationHelper`. Supported languages are discovered from the `Strings/<locale>/Resources.resw` directories; the current locales are English, French, Dutch, Brazilian Portuguese, Chinese Simplified, Chinese Traditional, and Russian.
 
 Translations are AI-generated following the repo convention. Technical terms (Gateway, Token, Node Mode) are kept in English across all locales.
 

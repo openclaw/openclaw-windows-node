@@ -231,7 +231,7 @@ public sealed class SessionTitleFormatterTests
     public void SessionLocalizationResources_CoverGeneratedTitlesAndSubtitleLabels()
     {
         var root = TestRepositoryPaths.GetRepositoryRoot();
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ru-ru" })
         {
             var resources = File.ReadAllText(Path.Combine(
                 root,

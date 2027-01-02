@@ -273,7 +273,7 @@ public sealed class ConnectionPageProtocolCompatibilityTests
     public void LocalizedProtocolCopy_UsesExpectedRangeAndCurrentPlaceholders()
     {
         var root = TestRepositoryPaths.GetRepositoryRoot();
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ru-ru" })
         {
             var document = XDocument.Load(Path.Combine(
                 root,
@@ -340,7 +340,7 @@ public sealed class ConnectionPageProtocolCompatibilityTests
         Assert.Contains("stored data schema is older", olderGuidance, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("package is older than the stored data schema", olderGuidance, StringComparison.OrdinalIgnoreCase);
 
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "zh-cn", "zh-tw", "pt-br", "ru-ru" })
         {
             var document = XDocument.Load(Path.Combine(
                 root,

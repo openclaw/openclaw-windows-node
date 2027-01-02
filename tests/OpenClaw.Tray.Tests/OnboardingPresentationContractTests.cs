@@ -258,9 +258,9 @@ public sealed class OnboardingPresentationContractTests
     }
 
     [Fact]
-    public void NewSetupCopy_IsAvailableInAllSixLocales()
+    public void NewSetupCopy_IsAvailableInAllLocales()
     {
-        string[] locales = ["en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw"];
+        string[] locales = ["en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw", "ru-ru"];
         var sets = locales.Select(locale =>
             XDocument.Parse(Read($@"src\OpenClaw.Tray.WinUI\Strings\{locale}\Resources.resw"))
                 .Descendants("data")
@@ -372,7 +372,7 @@ public sealed class OnboardingPresentationContractTests
     public void EveryInstallRequirement_HasLocalizedBlockerReasonAndAction()
     {
         string[] requirements = ["ManagedWslRoute", "WslInspection", "Replacement", "LocalAi", "NetworkingConsent", "Tailscale"];
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw", "ru-ru" })
         {
             var strings = XDocument.Parse(Read($@"src\OpenClaw.Tray.WinUI\Strings\{locale}\Resources.resw"))
                 .Descendants("data").ToDictionary(data => data.Attribute("name")!.Value, data => data.Element("value")!.Value);

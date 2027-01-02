@@ -336,7 +336,7 @@ comparison without recording or advancing the notification baseline.
 
 Review `Chat_ZeroState_WelcomeSubtitle`, `Chat_ZeroState_RecentChats`, and
 `Chat_Welcome_*` in `src/OpenClaw.Tray.WinUI/Strings/*/Resources.resw`. Update all
-six languages in one focused Windows PR, link existing coverage, or explain why
+seven languages in one focused Windows PR, link existing coverage, or explain why
 no copy update is needed. Welcome text stays bundled with Companion, independent
 of Gateway version. This path requires no new App, upstream sender, Copilot token,
 agent task, or welcome-copy RPC.

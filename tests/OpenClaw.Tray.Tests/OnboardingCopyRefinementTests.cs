@@ -41,7 +41,7 @@ public sealed class OnboardingCopyRefinementTests
     [Fact]
     public void RetiredSetupResources_AreRemovedWithoutLosingCurrentRecoveryOrSettingsCopy()
     {
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw", "ru-ru" })
         {
             var strings = Strings(locale);
             foreach (var prefix in new[] { "Onboarding_V2_Privacy", "Onboarding_V3_WindowsAccess",
@@ -101,7 +101,7 @@ public sealed class OnboardingCopyRefinementTests
         var link = Assert.Single(welcome.Descendants(), element => element.Name.LocalName == "HyperlinkButton");
         Assert.Equal("https://trust.openclaw.ai", link.Attribute("NavigateUri")!.Value);
         Assert.Contains(link.Attribute("NavigateUri")!.Value, Read("SECURITY.md"));
-        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw" })
+        foreach (var locale in new[] { "en-us", "fr-fr", "nl-nl", "pt-br", "zh-cn", "zh-tw", "ru-ru" })
         {
             var localized = Strings(locale);
             foreach (var key in strings.Keys.Where(key => key.StartsWith("Onboarding_Copy_", StringComparison.Ordinal)))
