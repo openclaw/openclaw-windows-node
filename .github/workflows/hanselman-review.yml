@@ -1,0 +1,53 @@
+name: Hanselman review
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open pull request number
+        required: true
+        type: number
+      publish:
+        description: Post the completed review as a PR comment
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    if: github.repository == 'openclaw/openclaw-windows-node' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: hanselman-${{ inputs.pr }}
+      cancel-in-progress: true
+    runs-on: [openclaw-managed, windows, x64, azure]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Prepare isolated Copilot runtime
+        shell: pwsh
+        run: |
+          $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP (New-Guid))
+          "REVIEW_DIR=$($dir.FullName)" >> $env:GITHUB_ENV
+          npm install --prefix $dir.FullName --ignore-scripts --no-audit --no-fund @microsoft/copilot-sdk@2.0.16
+      - uses: actions/github-script@v9
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr }}
+          PUBLISH: ${{ inputs.publish }}
+        with:
+          script: |
+            const review = require('./.github/scripts/hanselman-review.cjs');
+            await review({ github, core, repo: context.repo, number: Number(process.env.PR_NUMBER),
+              publish: process.env.PUBLISH === 'true' });
+      - if: always() && env.REVIEW_DIR != ''
+        shell: pwsh
+        run: Remove-Item -Recurse -Force -LiteralPath $env:REVIEW_DIR
