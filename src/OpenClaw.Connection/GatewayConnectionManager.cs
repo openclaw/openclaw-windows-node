@@ -2682,6 +2682,7 @@ public sealed class GatewayConnectionManager :
                     var timedOut = false;
                     var cancelled = false;
                     var switchPreempted = false;
+                    var deliverSavedBeforeDeadline = false;
                     try
                     {
                         while (true)
@@ -2756,11 +2757,54 @@ public sealed class GatewayConnectionManager :
                     }
                     finally
                     {
-                        if (SharedTokenObservationReacquire is not null)
-                            await SharedTokenObservationReacquire().ConfigureAwait(false);
-                        await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
-                        transitionLockHeld = true;
+                        if (callerDeadlineUtc is null)
+                        {
+                            if (SharedTokenObservationReacquire is not null)
+                                await SharedTokenObservationReacquire().ConfigureAwait(false);
+                            await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
+                            transitionLockHeld = true;
+                        }
+                        else
+                        {
+                            var lockBudget = RemainingObservation();
+                            if (lockBudget > TimeSpan.Zero && SharedTokenObservationReacquire is not null)
+                            {
+                                var reacquire = SharedTokenObservationReacquire();
+                                using var delayCancel = new CancellationTokenSource();
+                                var delay = Task.Delay(lockBudget, delayCancel.Token);
+                                if (await Task.WhenAny(reacquire, delay).ConfigureAwait(false) != reacquire)
+                                {
+                                    deliverSavedBeforeDeadline = true;
+                                    _ = reacquire.ContinueWith(
+                                        static task => _ = task.Exception,
+                                        CancellationToken.None,
+                                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                                        TaskScheduler.Default);
+                                }
+                                else
+                                {
+                                    delayCancel.Cancel();
+                                    await reacquire.ConfigureAwait(false);
+                                }
+                            }
+                            else if (lockBudget <= TimeSpan.Zero && SharedTokenObservationReacquire is not null)
+                            {
+                                deliverSavedBeforeDeadline = true;
+                            }
+
+                            if (!deliverSavedBeforeDeadline)
+                            {
+                                lockBudget = RemainingObservation();
+                                var wait = lockBudget <= TimeSpan.Zero ? TimeSpan.Zero : lockBudget;
+                                if (!await _transitionSemaphore.WaitAsync(wait).ConfigureAwait(false))
+                                    deliverSavedBeforeDeadline = true;
+                                else
+                                    transitionLockHeld = true;
+                            }
+                        }
                     }
+                    if (deliverSavedBeforeDeadline)
+                        return await FinishIfRemoved(new(SetupCodeOutcome.Success, GatewayCommitted: true)).ConfigureAwait(false);
                     if ((switchPreempted || timedOut || cancelled) &&
                         !admission.Task.IsCompleted &&
                         TryGetInWindowAuthHandler(generation, observationStartedAt, timeout, out var pendingHandler))
@@ -2921,6 +2965,15 @@ public sealed class GatewayConnectionManager :
                     failure = ex.Message;
                 }
 
+                if (lifecycleLeaseDisposed)
+                {
+                    var acquired = TryAcquireGatewayLifecycleLease();
+                    if (acquired is not null)
+                    {
+                        lifecycleLease = acquired;
+                        lifecycleLeaseDisposed = false;
+                    }
+                }
                 var restoredId = previous.ActiveId;
                 var restoredAllowsRuntime = restoredId is not null &&
                     (string.Equals(restoredId, recordId, StringComparison.Ordinal)
