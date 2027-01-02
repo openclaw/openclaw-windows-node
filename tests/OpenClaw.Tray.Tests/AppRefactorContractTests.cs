@@ -367,10 +367,13 @@ public sealed class AppRefactorContractTests
         Assert.Contains("onAttemptStarted:", capabilityHandlers);
         Assert.Contains("CaptureConnectionSettings()", capabilityHandlers);
         Assert.Contains("onNoActiveGateway:", capabilityHandlers);
-        Assert.Contains("RestoreConnectionSettings(", capabilityHandlers);
+        var noActiveStart = capabilityHandlers.IndexOf("onNoActiveGateway:", StringComparison.Ordinal);
+        var noActiveEnd = capabilityHandlers.IndexOf("cancellationToken: cancellationToken", noActiveStart, StringComparison.Ordinal);
+        var noActiveGateway = capabilityHandlers[noActiveStart..noActiveEnd];
+        Assert.Contains("RestoreConnectionSettings(", noActiveGateway);
         Assert.Contains(
             "startRuntime: _connectionManager?.StartRuntimeWithCommittedSettings != false",
-            capabilityHandlers);
+            noActiveGateway);
         Assert.DoesNotContain("if (result.GatewayCommitted)", capabilityHandlers);
     }
 

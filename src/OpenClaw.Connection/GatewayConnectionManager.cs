@@ -2400,8 +2400,7 @@ public sealed class GatewayConnectionManager :
                         throw new OperationCanceledException("The shared-token connection was stopped or replaced.");
                     }
 
-                    if (outcome.Outcome == SetupCodeOutcome.ConnectionFailed &&
-                        _registry.GetSnapshot().ActiveId != record.Id)
+                    if (_registry.GetSnapshot().ActiveId != record.Id)
                     {
                         var settingsDetail = await ReconcileStoppedSharedTokenAttemptSettingsAsync(
                             record,
@@ -2409,6 +2408,13 @@ public sealed class GatewayConnectionManager :
                             onGatewayCommitted,
                             onNoActiveGateway,
                             onRejectedSettingsCleared).ConfigureAwait(false);
+                        if (outcome.Outcome != SetupCodeOutcome.ConnectionFailed)
+                        {
+                            outcome = new SetupCodeResult(
+                                SetupCodeOutcome.ConnectionFailed,
+                                "The shared-token connection was stopped or replaced.",
+                                GatewayCommitted: true);
+                        }
                         if (settingsDetail is not null)
                             outcome = outcome with { ErrorMessage = (outcome.ErrorMessage ?? "") + settingsDetail };
                     }
@@ -2735,7 +2741,10 @@ public sealed class GatewayConnectionManager :
             }
 
             if (onNoActiveGateway is not null)
+            {
+                StartRuntimeWithCommittedSettings = false;
                 await onNoActiveGateway(CancellationToken.None).ConfigureAwait(false);
+            }
             return null;
         }
         catch (Exception settingsError)
